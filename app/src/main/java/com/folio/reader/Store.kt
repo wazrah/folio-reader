@@ -1,0 +1,189 @@
+package com.folio.reader
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+
+/** One PDF in the library. Per-book reading options live here too. */
+class Book(
+    val id: String,
+    var title: String,
+    var addedAt: Long,
+    var lastOpenedAt: Long = 0,
+    var pageCount: Int = 0,
+    var page: Int = 0,
+    var pageOffset: Float = 0f,
+    var encrypted: Boolean = false,
+    var rtl: Boolean = false,
+    var coverAlone: Boolean = true,
+    var trim: Boolean = false,
+    /**
+     * Trim boxes: 8 floats (l,t,r,b for even pages, then odd pages), all 0/1 when there is
+     * nothing to trim, or null if not measured yet. Older 4-float values get re-measured.
+     */
+    var crop: FloatArray? = null,
+) {
+    val progress: Float get() = if (pageCount <= 0) 0f else (page + 1f) / pageCount
+
+    fun toJson(): String = JSONObject().apply {
+        put("id", id); put("title", title); put("addedAt", addedAt); put("lastOpenedAt", lastOpenedAt)
+        put("pageCount", pageCount); put("page", page); put("pageOffset", pageOffset.toDouble())
+        put("encrypted", encrypted); put("rtl", rtl); put("coverAlone", coverAlone); put("trim", trim)
+        crop?.let { c -> put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } }) }
+    }.toString()
+
+    companion object {
+        fun fromJson(s: String): Book? = try {
+            val o = JSONObject(s)
+            Book(
+                id = o.getString("id"),
+                title = o.optString("title", "Untitled"),
+                addedAt = o.optLong("addedAt"),
+                lastOpenedAt = o.optLong("lastOpenedAt"),
+                pageCount = o.optInt("pageCount"),
+                page = o.optInt("page"),
+                pageOffset = o.optDouble("pageOffset", 0.0).toFloat(),
+                encrypted = o.optBoolean("encrypted"),
+                rtl = o.optBoolean("rtl"),
+                coverAlone = o.optBoolean("coverAlone", true),
+                trim = o.optBoolean("trim"),
+                crop = o.optJSONArray("crop")?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } },
+            )
+        } catch (e: Exception) {
+            null
+        }
+    }
+}
+
+/** Library index + the private copies of imported PDFs. */
+object Library {
+    private fun prefs(c: Context) = c.getSharedPreferences("library", Context.MODE_PRIVATE)
+    fun booksDir(c: Context) = File(c.filesDir, "books").apply { mkdirs() }
+    fun thumbsDir(c: Context) = File(c.filesDir, "thumbs").apply { mkdirs() }
+    fun file(c: Context, id: String) = File(booksDir(c), "$id.pdf")
+    fun thumb(c: Context, id: String) = File(thumbsDir(c), "$id.jpg")
+
+    fun all(c: Context): List<Book> = prefs(c).all.values
+        .mapNotNull { (it as? String)?.let(Book::fromJson) }
+        .filter { file(c, it.id).exists() }
+        .sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+
+    fun get(c: Context, id: String): Book? = prefs(c).getString(id, null)?.let(Book::fromJson)
+
+    fun save(c: Context, b: Book) {
+        prefs(c).edit().putString(b.id, b.toJson()).apply()
+    }
+
+    fun remove(c: Context, id: String) {
+        prefs(c).edit().remove(id).apply()
+        file(c, id).delete()
+        thumb(c, id).delete()
+        Secrets.forget(c, id)
+        Session.passwords.remove(id)
+    }
+}
+
+/** App-wide reading preferences. */
+class Settings(c: Context) {
+    private val p = c.getSharedPreferences("settings", Context.MODE_PRIVATE)
+
+    var theme: String
+        get() = p.getString("theme", "paper")!!
+        set(v) = p.edit().putString("theme", v).apply()
+    var warmth: Int
+        get() = p.getInt("warmth", 45)
+        set(v) = p.edit().putInt("warmth", v).apply()
+    var dim: Int
+        get() = p.getInt("dim", 4)
+        set(v) = p.edit().putInt("dim", v).apply()
+    var scrollMode: Boolean
+        get() = p.getBoolean("scrollMode", false)
+        set(v) = p.edit().putBoolean("scrollMode", v).apply()
+    /** 0 = auto (two pages when unfolded), 1 = always one, 2 = always two. */
+    var pages: Int
+        get() = p.getInt("pages", 0)
+        set(v) = p.edit().putInt("pages", v).apply()
+    var grayscale: Boolean
+        get() = p.getBoolean("grayscale", false)
+        set(v) = p.edit().putBoolean("grayscale", v).apply()
+    var texture: Boolean
+        get() = p.getBoolean("texture", false)
+        set(v) = p.edit().putBoolean("texture", v).apply()
+    /** 2 = paper curl, 1 = slide, 0 = none (instant, e-ink style). */
+    var turnStyle: Int
+        get() = p.getInt("turnStyle", if (p.getBoolean("animate", true)) 2 else 0)
+        set(v) = p.edit().putInt("turnStyle", v).apply()
+    var volumeKeys: Boolean
+        get() = p.getBoolean("volumeKeys", true)
+        set(v) = p.edit().putBoolean("volumeKeys", v).apply()
+    var keepScreenOn: Boolean
+        get() = p.getBoolean("keepScreenOn", true)
+        set(v) = p.edit().putBoolean("keepScreenOn", v).apply()
+}
+
+/** Passwords typed during this app session (not persisted unless the user asked). */
+object Session {
+    val passwords = HashMap<String, String>()
+}
+
+/**
+ * Remembered PDF passwords, encrypted with an AES-256-GCM key that lives in the
+ * Android Keystore (hardware-backed on Samsung phones) and never leaves it.
+ */
+object Secrets {
+    private const val ALIAS = "folio_password_key"
+    private fun prefs(c: Context) = c.getSharedPreferences("secrets", Context.MODE_PRIVATE)
+
+    private fun key(): SecretKey {
+        val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        gen.init(
+            KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+        )
+        return gen.generateKey()
+    }
+
+    fun has(c: Context, id: String) = prefs(c).contains(id)
+
+    fun put(c: Context, id: String, password: String) {
+        try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            val ct = cipher.doFinal(password.toByteArray(Charsets.UTF_8))
+            val v = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP)
+            prefs(c).edit().putString(id, v).apply()
+        } catch (e: Exception) {
+            // Keystore unavailable: simply don't remember.
+        }
+    }
+
+    fun get(c: Context, id: String): String? {
+        val v = prefs(c).getString(id, null) ?: return null
+        return try {
+            val (iv, ct) = v.split(":").let { Base64.decode(it[0], Base64.NO_WRAP) to Base64.decode(it[1], Base64.NO_WRAP) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(ct), Charsets.UTF_8)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun forget(c: Context, id: String) {
+        prefs(c).edit().remove(id).apply()
+    }
+}

@@ -1,0 +1,1487 @@
+package com.folio.reader
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapShader
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.util.LruCache
+import android.util.TypedValue
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.animation.AccelerateDecelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.widget.OverScroller
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sign
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+/**
+ * The page surface. Two layouts:
+ *  - scroll: one continuous column of pages, fit to width
+ *  - book: one "spread" at a time (one page, or two side by side when there is room),
+ *    turned by tapping the edges, dragging (with a paper-curl that follows the finger),
+ *    or volume keys.
+ * Pages are rendered by PDFium on white and re-coloured at draw time
+ * (white -> paper colour, black -> ink colour), so themes switch instantly.
+ */
+class ReaderView(context: Context) : View(context) {
+
+    companion object {
+        const val TURN_NONE = 0
+        const val TURN_SLIDE = 1
+        const val TURN_CURL = 2
+        private val FULL_CROP = floatArrayOf(0f, 0f, 1f, 1f)
+    }
+
+    interface Listener {
+        fun onPageChanged(first: Int, last: Int, count: Int)
+        fun onMenuTap()
+    }
+
+    var listener: Listener? = null
+    /** While the toolbar is open every tap just closes it. */
+    var menuOpen = false
+    var turnStyle = TURN_CURL
+    var message: String? = "Opening…"
+        set(v) { field = v; invalidate() }
+
+    private val density get() = resources.displayMetrics.density
+    private fun dp(v: Float) = v * density
+
+    // ---------------- document ----------------
+    private var doc: PdfDoc? = null
+    private var count = 0
+    private var pw = FloatArray(0)
+    private var ph = FloatArray(0)
+    /** 8 floats: l,t,r,b for even-index pages then for odd-index pages (normalized), or null. */
+    private var crop: FloatArray? = null
+    private var cropGen = 0
+
+    // ---------------- options ----------------
+    private var scrollMode = false
+    private var pagesSetting = 0
+    private var rtl = false
+    private var coverAlone = true
+    private var paper = Color.WHITE
+    private var ink = Color.BLACK
+    private var dark = false
+    private var backPaper = Color.WHITE
+
+    // ---------------- paints ----------------
+    private val pagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val backPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+    private val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.SERIF }
+    private val fillPaint = Paint()
+    private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val spinePaint = Paint()
+    private val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private var texturePaint: Paint? = null
+
+    // ---------------- safe area (camera cut-out) ----------------
+    private var insetL = 0
+    private var insetT = 0
+    private var insetR = 0
+    private var insetB = 0
+    private val footerH get() = dp(24f) + insetB
+
+    // ---------------- layout ----------------
+    private var laidOut = false
+    private var layoutGen = 0
+    private var colX = 0f
+    private var colW = 0f
+    private var tops = FloatArray(0)
+    private var heights = FloatArray(0)
+    private var contentH = 0f
+    private var twoUp = false
+    private var spreads: Array<IntArray> = emptyArray()
+    private var spreadOf = IntArray(0)
+    private var cur = 0
+    private var pendingPos: Pair<Int, Float>? = null
+    private var reportedFirst = -1
+    private var reportedLast = -1
+
+    // ---------------- view transform ----------------
+    private var zoom = 1f
+    private var sx = 0f
+    private var sy = 0f
+    private var turnX = 0f
+    private var dragX = 0f
+    private var turnAnim: ValueAnimator? = null
+    private var zoomAnim: ValueAnimator? = null
+    private val scroller = OverScroller(context)
+    private var touching = false
+    private var scaling = false
+    private var turnDragging = false
+    private var downX = 0f
+    private var downY = 0f
+
+    // ---------------- page curl ----------------
+    /** A turn between spread [from] and [from]+1. forward = started on [from]. */
+    private class CurlTurn(
+        val from: Int,
+        val forward: Boolean,
+        val flipY: Boolean,
+        val vertical: Boolean,
+        val a0x: Float,
+        val a0y: Float,
+        val gain: Float,
+    )
+
+    private class Sheet(
+        val rect: RectF,
+        val two: Boolean,
+        val underPage: Int,
+        val underRect: RectF?,
+        val backPage: Int,
+        val backRect: RectF?,
+        val spineX: Float,
+    )
+
+    private var curl: CurlTurn? = null
+    private var curlAx = 0f
+    private var curlAy = 0f
+    private var curlAnim: ValueAnimator? = null
+    private var curlDragging = false
+    private val geo = CurlGeometry()
+    private val pathT = Path()
+    private val pathB = Path()
+    private val pathStrip = Path()
+    private val curlMatrix = Matrix()
+    private val foldMatrix = Matrix()
+    private val spineMatrix = Matrix()
+    private val pts = FloatArray(22)
+
+    // ---------------- Mix (one big page, the facing page peeking in) ----------------
+    /** 0 = reading the spread's first page, 1 = its second page (animated in between). */
+    private var peekT = 0f
+    private var peekAnim: ValueAnimator? = null
+    private var peekDragging = false
+    private var peekStartT = 0f
+
+    // ---------------- bitmaps ----------------
+    private val cache = object : LruCache<String, Bitmap>(
+        (Runtime.getRuntime().maxMemory() / 3).coerceAtMost(320L * 1024 * 1024).toInt()
+    ) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
+    private val latestKey = HashMap<Int, String>()
+    private val inFlight = HashSet<String>()
+    @Volatile private var wanted: Set<String> = emptySet()
+
+    private class Patch(val page: Int, val zoom: Float, val rect: RectF, val bmp: Bitmap, val gen: Int)
+    private val patches = ArrayList<Patch>()
+    @Volatile private var patchGen = 0
+
+    private val dst = RectF()
+    private val dst2 = RectF()
+
+    // =====================================================================
+    // Public API
+    // =====================================================================
+
+    fun setDocument(d: PdfDoc, crop: FloatArray?, page: Int, frac: Float) {
+        doc = d
+        count = d.pageCount
+        pw = d.pw
+        ph = d.ph
+        this.crop = crop
+        cropGen++
+        cache.evictAll(); latestKey.clear(); patches.clear(); inFlight.clear()
+        reportedFirst = -1; reportedLast = -1
+        message = if (count == 0) "This PDF has no pages" else null
+        pendingPos = page to frac
+        relayout()
+        if (laidOut) applyPosition(page, frac)
+        invalidate()
+        scheduleRender()
+    }
+
+    fun release() {
+        turnAnim?.cancel(); zoomAnim?.cancel(); curlAnim?.cancel(); scroller.forceFinished(true)
+        doc = null
+        cache.evictAll(); latestKey.clear(); patches.clear()
+    }
+
+    fun setScrollMode(v: Boolean) { if (v != scrollMode) keepingPosition { scrollMode = v } }
+    fun setPagesSetting(v: Int) { if (v != pagesSetting) keepingPosition { pagesSetting = v } }
+    fun setBookOptions(rtl: Boolean, coverAlone: Boolean) {
+        if (rtl != this.rtl || coverAlone != this.coverAlone) keepingPosition { this.rtl = rtl; this.coverAlone = coverAlone }
+    }
+    fun setCrop(c: FloatArray?) = keepingPosition {
+        crop = c; cropGen++
+        cache.evictAll(); latestKey.clear(); patches.clear()
+    }
+
+    fun setSafeInsets(l: Int, t: Int, r: Int, b: Int) {
+        if (l == insetL && t == insetT && r == insetR && b == insetB) return
+        keepingPosition { insetL = l; insetT = t; insetR = r; insetB = b }
+    }
+
+    fun setLook(look: Look, grayscale: Boolean, texture: Boolean) {
+        paper = look.paper; ink = look.ink; dark = look.dark
+        pagePaint.colorFilter =
+            if (!grayscale && paper == Color.WHITE && ink == Color.BLACK) null
+            else ColorMatrixColorFilter(duotone(paper, ink, grayscale))
+        // The underside of a sheet: a touch darker, with the text faintly showing through.
+        backPaper = blend(paper, ink, if (dark) 0.07f else 0.04f)
+        backPaint.colorFilter = ColorMatrixColorFilter(duotone(backPaper, blend(backPaper, ink, 0.22f), grayscale))
+        texturePaint = if (texture) makeTexture() else null
+        invalidate()
+    }
+
+    /** First page shown + how far into it (0..1), for saving/restoring the reading spot. */
+    fun position(): Pair<Int, Float> {
+        if (!laidOut) return pendingPos ?: (0 to 0f)
+        return if (scrollMode) {
+            val y = (sy + insetT) / zoom
+            val p = pageAtY(y)
+            p to ((y - tops[p]) / heights[p]).coerceIn(0f, 1f)
+        } else if (mixActive(cur) && peekT >= 0.5f) {
+            spreads[cur][1] to 0f
+        } else {
+            spreads[cur][0] to 0f
+        }
+    }
+
+    fun currentRange(): Pair<Int, Int> {
+        if (!laidOut) return 0 to 0
+        return if (scrollMode) {
+            val p = pageAtY((sy + height * 0.4f) / zoom); p to p
+        } else if (mixActive(cur)) {
+            val p = spreads[cur][if (peekT >= 0.5f) 1 else 0]; p to p
+        } else {
+            val s = spreads[cur]; s.min() to s.max()
+        }
+    }
+
+    fun goTo(page: Int) {
+        turnAnim?.end()
+        curlAnim?.end()
+        scroller.forceFinished(true)
+        applyPosition(page, 0f)
+    }
+
+    fun next() = step(1)
+    fun prev() = step(-1)
+
+    // =====================================================================
+    // Colour helpers
+    // =====================================================================
+
+    /** out = ink + (paper - ink) * in/255 : white becomes paper, black becomes ink. */
+    private fun duotone(p: Int, i: Int, grayscale: Boolean): ColorMatrix {
+        val m = ColorMatrix()
+        if (grayscale) m.setSaturation(0f)
+        val pr = Color.red(p).toFloat(); val pg = Color.green(p).toFloat(); val pb = Color.blue(p).toFloat()
+        val ir = Color.red(i).toFloat(); val ig = Color.green(i).toFloat(); val ib = Color.blue(i).toFloat()
+        m.postConcat(
+            ColorMatrix(
+                floatArrayOf(
+                    (pr - ir) / 255f, 0f, 0f, 0f, ir,
+                    0f, (pg - ig) / 255f, 0f, 0f, ig,
+                    0f, 0f, (pb - ib) / 255f, 0f, ib,
+                    0f, 0f, 0f, 1f, 0f,
+                )
+            )
+        )
+        return m
+    }
+
+    private fun blend(a: Int, b: Int, t: Float): Int = Color.rgb(
+        (Color.red(a) + (Color.red(b) - Color.red(a)) * t).roundToInt(),
+        (Color.green(a) + (Color.green(b) - Color.green(a)) * t).roundToInt(),
+        (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t).roundToInt(),
+    )
+
+    // =====================================================================
+    // Layout
+    // =====================================================================
+
+    /** Offset of the crop box (even pages vs odd pages) for page [i]. */
+    private fun co(i: Int) = if (i % 2 == 0) 0 else 4
+    private fun ew(i: Int): Float { val c = crop ?: return pw[i]; val o = co(i); return pw[i] * (c[o + 2] - c[o]) }
+    private fun eh(i: Int): Float { val c = crop ?: return ph[i]; val o = co(i); return ph[i] * (c[o + 3] - c[o + 1]) }
+
+    private inline fun keepingPosition(block: () -> Unit) {
+        val pos = position()
+        block()
+        relayout()
+        applyPosition(pos.first, pos.second)
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        val pos = position()
+        relayout()
+        applyPosition(pos.first, pos.second)
+        // Let a page be peeled from its lower corners without triggering the system Back
+        // gesture (Android allows up to 200dp per screen edge).
+        val ex = min(dp(200f), h / 3f).roundToInt()
+        val ew = dp(32f).roundToInt()
+        systemGestureExclusionRects = listOf(
+            android.graphics.Rect(0, h - ex, ew, h),
+            android.graphics.Rect(w - ew, h - ex, w, h),
+        )
+    }
+
+    private fun cancelTurns() {
+        turnAnim?.cancel(); turnAnim = null
+        curlAnim?.cancel(); curlAnim = null
+        curl = null; curlDragging = false
+        turnX = 0f; dragX = 0f; turnDragging = false
+        peekAnim?.cancel(); peekAnim = null
+        peekDragging = false
+        peekT = if (peekT >= 0.5f) 1f else 0f
+    }
+
+    private fun relayout() {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0 || count == 0) { laidOut = false; return }
+        layoutGen++
+        patches.clear()
+        cancelTurns()
+        zoomAnim?.cancel(); zoomAnim = null
+        scroller.forceFinished(true)
+        zoom = 1f; sx = 0f; sy = 0f
+
+        var asp = 0f
+        for (i in 0 until count) asp += ew(i) / eh(i)
+        asp /= count
+        twoUp = when (pagesSetting) {
+            1 -> false
+            2 -> true
+            else -> w / density >= 580f && w > h * 0.7f && asp < 1.0f
+        }
+
+        // continuous column
+        val side = if (crop != null) dp(10f).roundToInt() else 0
+        colX = (insetL + side).toFloat()
+        colW = (w - insetL - insetR - 2 * side).toFloat()
+        val gap = dp(8f)
+        if (tops.size != count) { tops = FloatArray(count); heights = FloatArray(count) }
+        var y = insetT.toFloat()
+        for (i in 0 until count) {
+            tops[i] = y
+            heights[i] = colW * eh(i) / ew(i)
+            y += heights[i] + gap
+        }
+        contentH = y - gap + footerH
+
+        // book spreads
+        val list = ArrayList<IntArray>()
+        if (!twoUp) {
+            for (i in 0 until count) list.add(intArrayOf(i))
+        } else {
+            var i = 0
+            if (coverAlone) { list.add(intArrayOf(0)); i = 1 }
+            while (i < count) {
+                list.add(if (i + 1 < count) intArrayOf(i, i + 1) else intArrayOf(i))
+                i += 2
+            }
+        }
+        spreads = list.toTypedArray()
+        spreadOf = IntArray(count)
+        spreads.forEachIndexed { s, a -> a.forEach { spreadOf[it] = s } }
+        cur = cur.coerceIn(0, spreads.size - 1)
+        laidOut = true
+    }
+
+    private fun applyPosition(page: Int, frac: Float) {
+        if (!laidOut) { pendingPos = page to frac; return }
+        pendingPos = null
+        val p = page.coerceIn(0, count - 1)
+        zoom = 1f; sx = 0f; patches.clear()
+        if (scrollMode) {
+            sy = tops[p] + frac.coerceIn(0f, 1f) * heights[p] - insetT
+            clamp()
+        } else {
+            cur = spreadOf[p]
+            sy = 0f
+            peekAnim?.cancel(); peekAnim = null
+            peekT = if (spreads[cur].size == 2 && spreads[cur][1] == p) 1f else 0f
+        }
+        checkPage()
+        invalidate()
+        scheduleRender()
+    }
+
+    private fun pageAtY(y: Float): Int {
+        var lo = 0
+        var hi = count - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (tops[mid] <= y) lo = mid else hi = mid - 1
+        }
+        return lo
+    }
+
+    private fun colRect(i: Int) = RectF(colX, tops[i], colX + colW, tops[i] + heights[i])
+
+    /** "Mix": pages at single-page size, the facing page peeking in at the side. */
+    private val mix get() = pagesSetting == 3 && twoUp
+
+    /** Area that spreads are laid out in (zoom 1, view coordinates). */
+    private fun spreadArea(): RectF {
+        // Two pages side by side are usually limited by the screen width, so keep the
+        // side margins thin; a trimmed page gets a little breathing room.
+        val mx = if (crop != null) dp(6f) else dp(2f)
+        val my = dp(10f)
+        return RectF(insetL + mx, insetT + my, width - insetR - mx, height - footerH)
+    }
+
+    private fun spreadHeight(s: Int, aw: Float, ah: Float): Float {
+        val pages = spreads[s]
+        if (mix) {
+            // every page as big as it would be on its own
+            var maxAsp = 0f
+            for (p in pages) maxAsp = max(maxAsp, ew(p) / eh(p))
+            return floor(min(ah, aw / maxAsp))
+        }
+        var asp = 0f
+        for (p in pages) asp += ew(p) / eh(p)
+        if (twoUp && pages.size == 1) asp *= 2f // lone cover / last page: same size as a pair
+        return floor(min(ah, aw / asp))
+    }
+
+    /** How far (px) a Mix spread slides between its two pages; 0 when it fits on screen. */
+    private fun peekRange(s: Int): Float {
+        if (!mix || !spreadExists(s) || spreads[s].size != 2) return 0f
+        val a = spreadArea()
+        val hh = spreadHeight(s, a.width(), a.height())
+        var total = 0f
+        for (p in spreads[s]) total += floor(hh * ew(p) / eh(p))
+        return max(0f, total - a.width())
+    }
+
+    private fun mixActive(s: Int) = peekRange(s) > 1f
+
+    /** Page rectangles (zoom 1, view coordinates) for one spread, in display order (left to right). */
+    private fun spreadRects(s: Int): List<Pair<Int, RectF>> {
+        val pages = spreads[s]
+        val a = spreadArea()
+        val aw = a.width()
+        val ah = a.height()
+        val hh = spreadHeight(s, aw, ah)
+        var total = 0f
+        for (p in pages) total += floor(hh * ew(p) / eh(p))
+        var x0 = a.left + (aw - total) / 2f
+        if (mix && pages.size == 2 && total > aw + 1f) {
+            // slide so the page being read is fully on screen, the other one peeking in
+            val dispT = if (rtl) 1f - peekT else peekT
+            x0 += (total - aw) / 2f * (1f - 2f * dispT)
+        }
+        var x = floor(x0)
+        val y = floor(a.top + (ah - hh) / 2f)
+        val order = if (rtl) pages.reversedArray() else pages
+        return order.map { p ->
+            val w = floor(hh * ew(p) / eh(p))
+            val rect = RectF(x, y, x + w, y + hh)
+            x += w
+            p to rect
+        }
+    }
+
+    private fun visible(): List<Pair<Int, RectF>> {
+        if (!laidOut) return emptyList()
+        if (!scrollMode) return spreadRects(cur)
+        val out = ArrayList<Pair<Int, RectF>>()
+        val top = sy / zoom
+        val bot = (sy + height) / zoom
+        var i = pageAtY(top)
+        while (i < count && tops[i] <= bot) {
+            if (tops[i] + heights[i] >= top) out.add(i to colRect(i))
+            i++
+        }
+        return out
+    }
+
+    private fun maxX() = max(0f, width * zoom - width)
+    private fun maxY() = if (scrollMode) max(0f, contentH * zoom - height) else max(0f, height * zoom - height)
+    private fun clamp() {
+        sx = sx.coerceIn(0f, maxX())
+        sy = sy.coerceIn(0f, maxY())
+    }
+
+    private fun checkPage() {
+        if (!laidOut) return
+        val (a, b) = currentRange()
+        if (a != reportedFirst || b != reportedLast) {
+            reportedFirst = a; reportedLast = b
+            listener?.onPageChanged(a, b, count)
+        }
+    }
+
+    private fun afterMove() {
+        checkPage()
+        invalidate()
+        scheduleRender()
+    }
+
+    // =====================================================================
+    // Page turning (shared)
+    // =====================================================================
+
+    private fun spreadExists(s: Int) = s >= 0 && s < spreads.size
+
+    private fun step(d: Int) {
+        if (!laidOut) return
+        if (scrollMode) {
+            val target = (sy + (height - footerH - insetT) * 0.92f * d).coerceIn(0f, maxY())
+            scroller.forceFinished(true)
+            if (turnStyle != TURN_NONE) {
+                scroller.startScroll(sx.roundToInt(), sy.roundToInt(), 0, (target - sy).roundToInt(), 260)
+                postInvalidateOnAnimation()
+            } else {
+                sy = target; afterMove()
+            }
+            return
+        }
+        turnAnim?.end()
+        curlAnim?.end()
+        peekAnim?.end()
+        if (curlDragging || peekDragging) return
+        if (zoom > 1f) { zoom = 1f; sx = 0f; sy = 0f; patches.clear() }
+        // Mix: first slide across to the other page of this spread, then turn the page.
+        if (mixActive(cur)) {
+            if (d > 0 && peekT < 0.5f) { animatePeek(1f); return }
+            if (d < 0 && peekT >= 0.5f) { animatePeek(0f); return }
+        }
+        val target = cur + d
+        if (!spreadExists(target)) return
+        // after turning forward you start on the new spread's first page; going back, its last
+        val want = if (d > 0) 0f else 1f
+        when (turnStyle) {
+            TURN_CURL -> curlTurn(d > 0)
+            TURN_SLIDE -> {
+                if (!mixActive(cur)) peekT = want
+                val dir = if ((d > 0) != rtl) -1f else 1f
+                animateSlide(dir * width) { cur = target; turnX = 0f; dragX = 0f; settlePeek(want); checkPage() }
+            }
+            else -> { cur = target; peekT = want; checkPage(); invalidate(); scheduleRender() }
+        }
+    }
+
+    // =====================================================================
+    // Mix: sliding between the two pages of a spread
+    // =====================================================================
+
+    private fun animatePeek(to: Float, instant: Boolean = turnStyle == TURN_NONE) {
+        peekAnim?.cancel()
+        peekAnim = null
+        if (instant || abs(peekT - to) < 0.001f) {
+            peekT = to
+            checkPage(); invalidate(); scheduleRender()
+            return
+        }
+        val a = ValueAnimator.ofFloat(peekT, to)
+        a.duration = (140 + 220 * abs(to - peekT)).toLong()
+        a.interpolator = DecelerateInterpolator(1.4f)
+        a.addUpdateListener { peekT = it.animatedValue as Float; invalidate() }
+        a.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (peekAnim === a) peekAnim = null
+                checkPage(); invalidate(); scheduleRender()
+            }
+        })
+        peekAnim = a
+        a.start()
+    }
+
+    /** After landing on a new spread, bring the right page into focus. */
+    private fun settlePeek(want: Float) {
+        if (mixActive(cur) && abs(peekT - want) > 0.001f) animatePeek(want, instant = false)
+        else peekT = want
+    }
+
+    private fun endPeekDrag(vx: Float) {
+        peekDragging = false
+        val vxc = if (rtl) -vx else vx
+        val fl = dp(350f)
+        val to = when {
+            vxc < -fl -> 1f
+            vxc > fl -> 0f
+            else -> if (peekT >= 0.5f) 1f else 0f
+        }
+        animatePeek(to, instant = false)
+    }
+
+    private fun tapTurn(zone: Int) {
+        val forward = if (rtl) zone < 0 else zone > 0
+        step(if (forward) 1 else -1)
+    }
+
+    // =====================================================================
+    // Slide turning
+    // =====================================================================
+
+    /** Which spread slides in when the current one is pushed in direction [dir]. */
+    private fun neighborFor(dir: Float): Int {
+        if (dir == 0f) return -1
+        val forward = if (rtl) dir > 0 else dir < 0
+        return if (forward) cur + 1 else cur - 1
+    }
+
+    private fun endSlideDrag(vx: Float) {
+        turnDragging = false
+        val w = width.toFloat()
+        val target = neighborFor(turnX)
+        val fling = abs(vx) > dp(350f) && sign(vx) == sign(turnX)
+        val commit = turnX != 0f && spreadExists(target) && (abs(turnX) > w * 0.18f || fling)
+        if (commit) {
+            val want = if (target > cur) 0f else 1f
+            animateSlide(sign(turnX) * w) { cur = target; turnX = 0f; dragX = 0f; settlePeek(want); checkPage() }
+        } else {
+            animateSlide(0f) { turnX = 0f; dragX = 0f }
+        }
+    }
+
+    private fun animateSlide(to: Float, end: () -> Unit) {
+        turnAnim?.cancel()
+        turnAnim = null
+        if (turnX == to) { end(); invalidate(); scheduleRender(); return }
+        val a = ValueAnimator.ofFloat(turnX, to)
+        a.duration = (140 + 160 * abs(to - turnX) / max(1, width)).toLong()
+        a.interpolator = DecelerateInterpolator(1.5f)
+        a.addUpdateListener { turnX = it.animatedValue as Float; invalidate() }
+        a.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) { cancelled = true }
+            override fun onAnimationEnd(animation: Animator) {
+                if (turnAnim === a) turnAnim = null
+                if (!cancelled) end()
+                invalidate()
+                scheduleRender()
+            }
+        })
+        turnAnim = a
+        a.start()
+    }
+
+    // =====================================================================
+    // Curl turning
+    // =====================================================================
+
+    /** Which sheet lifts when going from spread [from] to [from]+1, and what shows under/behind it. */
+    private fun sheetFor(from: Int): Sheet {
+        val fr = spreadRects(from)
+        val tr = spreadRects(from + 1)
+        if (fr.size == 2 && tr.size == 2) {
+            // A real book: the outer page lifts and lands on the other side of the spine.
+            return if (!rtl) Sheet(RectF(fr[1].second), true, tr[1].first, tr[1].second, tr[0].first, tr[0].second, fr[1].second.left)
+            else Sheet(RectF(fr[0].second), true, tr[0].first, tr[0].second, tr[1].first, tr[1].second, fr[0].second.right)
+        }
+        // One page per screen: the whole screen is the sheet.
+        return Sheet(RectF(0f, 0f, width.toFloat(), height.toFloat()), false, -1, null, -1, null, if (rtl) width.toFloat() else 0f)
+    }
+
+    private fun startCurlDrag(totalDx: Float): Boolean {
+        val dxc = if (rtl) -totalDx else totalDx
+        val forward = dxc < 0
+        val from = if (forward) cur else cur - 1
+        if (from < 0 || from + 1 >= spreads.size) return false
+        peekAnim?.end()
+        if (!mixActive(cur)) peekT = if (forward) 0f else 1f
+        val sh = sheetFor(from)
+        val w = sh.rect.width()
+        val h = sh.rect.height()
+        val y0 = (downY - sh.rect.top) / h
+        // Grab near a corner = peel that corner; grab the middle = turn the whole edge.
+        val flipY = y0 < 0.33f
+        val vertical = !flipY && y0 <= 0.67f
+        val lift = if (vertical) h * 0.04f else 1f
+        val c = CurlTurn(
+            from = from,
+            forward = forward,
+            flipY = flipY,
+            vertical = vertical,
+            a0x = if (forward) w else -w,
+            a0y = h - lift,
+            gain = if (forward || sh.two) 1f else 2f,
+        )
+        curl = c
+        curlAx = c.a0x
+        curlAy = c.a0y
+        curlDragging = true
+        return true
+    }
+
+    private fun updateCurlDrag(x: Float, y: Float) {
+        val c = curl ?: return
+        val sh = sheetFor(c.from)
+        val w = sh.rect.width()
+        val h = sh.rect.height()
+        val dxc = if (rtl) -(x - downX) else (x - downX)
+        val dyc = if (c.flipY) -(y - downY) else (y - downY)
+        curlAx = (c.a0x + dxc * c.gain).coerceIn(-w, w - 0.5f)
+        curlAy = if (c.vertical) c.a0y else (c.a0y + dyc).coerceIn(-0.1f * h, h - 1f)
+        invalidate()
+        scheduleRender()
+    }
+
+    private fun endCurlDrag(vx: Float) {
+        curlDragging = false
+        val c = curl ?: return
+        val w = sheetFor(c.from).rect.width()
+        val vxc = if (rtl) -vx else vx
+        val p = (w - curlAx) / (2f * w)
+        val fl = dp(350f)
+        val turned = if (c.forward) vxc < -fl || (p > 0.12f && vxc < fl)
+        else !(vxc > fl || (p < 0.88f && vxc > -fl))
+        animateCurl(if (turned) -w else w, arc = 0f)
+    }
+
+    /** Tap / key turn: the page lifts from the bottom edge and arcs over. */
+    private fun curlTurn(forward: Boolean) {
+        val from = if (forward) cur else cur - 1
+        if (from < 0 || from + 1 >= spreads.size) return
+        if (!mixActive(cur)) peekT = if (forward) 0f else 1f
+        val sh = sheetFor(from)
+        val w = sh.rect.width()
+        val h = sh.rect.height()
+        curl = CurlTurn(from, forward, flipY = false, vertical = true, a0x = 0f, a0y = h, gain = 1f)
+        curlAx = if (forward) w - 1f else -w
+        curlAy = h
+        animateCurl(if (forward) -w else w, arc = 0.12f)
+    }
+
+    private fun animateCurl(toX: Float, arc: Float) {
+        val c = curl ?: return
+        curlAnim?.cancel()
+        val h = sheetFor(c.from).rect.height()
+        val w = sheetFor(c.from).rect.width()
+        val x0 = curlAx
+        val y0 = curlAy
+        val y1 = h
+        val turned = toX < 0
+        val a = ValueAnimator.ofFloat(0f, 1f)
+        val frac = abs(toX - x0) / (2f * w)
+        a.duration = if (arc > 0f) 520L else (160 + 340 * frac).toLong()
+        a.interpolator = if (arc > 0f) AccelerateDecelerateInterpolator() else DecelerateInterpolator(1.3f)
+        a.addUpdateListener {
+            val t = it.animatedValue as Float
+            curlAx = x0 + (toX - x0) * t
+            curlAy = y0 + (y1 - y0) * t - h * arc * sin(PI * t).toFloat()
+            invalidate()
+        }
+        a.addListener(object : AnimatorListenerAdapter() {
+            private var cancelled = false
+            override fun onAnimationCancel(animation: Animator) { cancelled = true }
+            override fun onAnimationEnd(animation: Animator) {
+                if (curlAnim === a) curlAnim = null
+                if (!cancelled && curl === c) {
+                    cur = if (turned) c.from + 1 else c.from
+                    curl = null
+                    settlePeek(if (turned) 0f else 1f)
+                    checkPage()
+                }
+                invalidate()
+                scheduleRender()
+            }
+        })
+        curlAnim = a
+        a.start()
+    }
+
+    private fun drawCurl(c: Canvas, t: CurlTurn) {
+        val sh = sheetFor(t.from)
+        val sheet = sh.rect
+        val w = sheet.width()
+        val h = sheet.height()
+        val p = ((w - curlAx) / (2f * w)).coerceIn(0f, 1f)
+        val kappa = 0.5f * minOf(1f, 2f * (1f - p), 8f * p)
+        val strength = (kappa / 0.5f).coerceIn(0f, 1f)
+        geo.compute(curlAx, curlAy, w, h, kappa)
+
+        // 1. the spread we are turning away from
+        drawSpread(c, t.from, 0f, pagePaint)
+        if (!geo.valid) return
+
+        // canonical sheet frame -> screen (mirrored for right-to-left books / top corners)
+        curlMatrix.setScale(if (rtl) -1f else 1f, if (t.flipY) -1f else 1f)
+        curlMatrix.postTranslate(if (rtl) sheet.right else sheet.left, if (t.flipY) sheet.bottom else sheet.top)
+
+        val g = geo
+        pathT.reset()
+        pathT.moveTo(g.cx, g.cy)
+        pathT.quadTo(g.ex, g.ey, g.bx, g.by)
+        pathT.lineTo(g.ax, g.ay)
+        pathT.lineTo(g.kx, g.ky)
+        pathT.quadTo(g.hx, g.hy, g.jx, g.jy)
+        pathT.lineTo(w, h)
+        pathT.close()
+        pathT.transform(curlMatrix)
+
+        pathB.reset()
+        pathB.moveTo(g.cx, g.cy)
+        pathB.lineTo(g.dx, g.dy)
+        pathB.lineTo(g.ix, g.iy)
+        pathB.lineTo(g.jx, g.jy)
+        pathB.lineTo(w, h)
+        pathB.close()
+        pathB.transform(curlMatrix)
+
+        // screen-space points: a, e, h, d, f, g, i
+        pts[0] = g.ax; pts[1] = g.ay
+        pts[2] = g.ex; pts[3] = g.ey
+        pts[4] = g.hx; pts[5] = g.hy
+        pts[6] = g.dx; pts[7] = g.dy
+        pts[8] = w; pts[9] = h
+        pts[10] = g.gx; pts[11] = g.gy
+        pts[12] = g.ix; pts[13] = g.iy
+        curlMatrix.mapPoints(pts, 0, pts, 0, 7)
+        val ax = pts[0]; val ay = pts[1]
+        val ex = pts[2]; val ey = pts[3]
+        val hx = pts[4]; val hy = pts[5]
+        val dx = pts[6]; val dy = pts[7]
+        val fx = pts[8]; val fy = pts[9]
+        val gx = pts[10]; val gy = pts[11]
+        val ix = pts[12]; val iy = pts[13]
+
+        // unit normal of the crease, pointing towards the lifted corner's original spot
+        var nx = fx - gx
+        var ny = fy - gy
+        val nl = hypot(nx, ny).coerceAtLeast(0.001f)
+        nx /= nl; ny /= nl
+        val lift = hypot(fx - ax, fy - ay)
+        val shadowA = if (dark) 150 else 95
+
+        // 2. what the sheet reveals underneath
+        c.save()
+        c.clipRect(sheet)
+        c.clipPath(pathT)
+        c.clipPath(pathB)
+        fillPaint.color = paper
+        c.drawRect(sheet, fillPaint)
+        if (sh.two) {
+            drawPage(c, sh.underPage, sh.underRect!!, 0f, pagePaint)
+            drawSpine(c, sh.spineX, sheet.top, sheet.bottom, 0f)
+        } else {
+            drawSpread(c, t.from + 1, 0f, pagePaint)
+        }
+        val wb = min(dp(42f), lift * 0.3f).coerceAtLeast(1f)
+        shadePaint.shader = LinearGradient(
+            dx, dy, dx + nx * wb, dy + ny * wb,
+            Themes.withAlpha(Color.BLACK, (shadowA * strength).roundToInt()), 0, Shader.TileMode.CLAMP
+        )
+        c.drawPaint(shadePaint)
+        c.restore()
+
+        // reflection across the crease: where each point of the sheet lands when folded over
+        val ux0 = hx - ex
+        val uy0 = hy - ey
+        val ul = hypot(ux0, uy0).coerceAtLeast(0.001f)
+        val ux = ux0 / ul
+        val uy = uy0 / ul
+        val m11 = ux * ux - uy * uy
+        val m12 = 2f * ux * uy
+        val m22 = uy * uy - ux * ux
+        foldMatrix.setValues(
+            floatArrayOf(
+                m11, m12, ex - (m11 * ex + m12 * ey),
+                m12, m22, ey - (m12 * ex + m22 * ey),
+                0f, 0f, 1f,
+            )
+        )
+
+        // 3. the folded-over part of the sheet casts a soft shadow on whatever is under it
+        //    (the flat part of this page, or the facing page when it crosses the spine)
+        castShadow(c, sheet, ax, ay, dx, dy, ix, iy, lift, strength)
+
+        // 4. the back of the sheet, folded over (never larger than the sheet itself)
+        c.save()
+        c.clipPath(pathT)
+        c.clipOutPath(pathB)
+        c.concat(foldMatrix)
+        c.clipRect(sheet)
+        c.concat(foldMatrix) // a reflection is its own inverse: back to screen space
+        c.save()
+        c.concat(foldMatrix)
+        if (sh.two) {
+            // the next left-hand page, printed on the back of this sheet
+            spineMatrix.setScale(-1f, 1f, sh.spineX, 0f)
+            c.concat(spineMatrix)
+            fillPaint.color = paper
+            c.drawRect(sh.backRect!!, fillPaint)
+            drawPage(c, sh.backPage, sh.backRect, 0f, pagePaint)
+            drawSpine(c, sh.spineX, sh.backRect.top, sh.backRect.bottom, 0f)
+        } else {
+            // the underside of the page: the print faintly shows through, mirrored
+            fillPaint.color = backPaper
+            c.drawRect(sheet, fillPaint)
+            drawSpread(c, t.from, 0f, backPaint)
+        }
+        c.restore()
+        val wf = min(dp(34f), lift * 0.25f).coerceAtLeast(1f)
+        shadePaint.shader = LinearGradient(
+            dx, dy, dx - nx * wf, dy - ny * wf,
+            Themes.withAlpha(Color.BLACK, ((if (dark) 110 else 60) * strength).roundToInt()), 0, Shader.TileMode.CLAMP
+        )
+        c.drawPaint(shadePaint)
+        c.restore()
+    }
+
+    private val flapPoly = FloatArray(20)
+    private val quad = FloatArray(8)
+
+    /**
+     * Soft shadow along the outer edges of the folded-over flap. The flap outline is the sheet
+     * reflected across the crease, cut by the curl line d-i; every edge except that cut gets a
+     * gradient band on its outside.
+     */
+    private fun castShadow(
+        c: Canvas, sheet: RectF, ax: Float, ay: Float,
+        dx: Float, dy: Float, ix: Float, iy: Float, lift: Float, strength: Float,
+    ) {
+        val alpha = ((if (dark) 120 else 60) * strength).roundToInt()
+        if (alpha <= 0) return
+        quad[0] = sheet.left; quad[1] = sheet.top
+        quad[2] = sheet.right; quad[3] = sheet.top
+        quad[4] = sheet.right; quad[5] = sheet.bottom
+        quad[6] = sheet.left; quad[7] = sheet.bottom
+        foldMatrix.mapPoints(quad)
+        // half-plane on the flap's side of the curl line d-i
+        var nx = -(iy - dy)
+        var ny = ix - dx
+        val nl = hypot(nx, ny)
+        if (nl < 1e-3f) return
+        nx /= nl; ny /= nl
+        if (nx * (ax - dx) + ny * (ay - dy) < 0) { nx = -nx; ny = -ny }
+        fun side(x: Float, y: Float) = (x - dx) * nx + (y - dy) * ny
+        // Sutherland–Hodgman: clip the reflected sheet to that half-plane
+        var n = 0
+        for (k in 0 until 4) {
+            val px = quad[2 * k]; val py = quad[2 * k + 1]
+            val qx = quad[(2 * k + 2) % 8]; val qy = quad[(2 * k + 3) % 8]
+            val sp = side(px, py); val sq = side(qx, qy)
+            if (sp >= 0) { flapPoly[2 * n] = px; flapPoly[2 * n + 1] = py; n++ }
+            if ((sp >= 0) != (sq >= 0)) {
+                val t = sp / (sp - sq)
+                flapPoly[2 * n] = px + (qx - px) * t; flapPoly[2 * n + 1] = py + (qy - py) * t; n++
+            }
+        }
+        if (n < 3) return
+        var cx = 0f; var cy = 0f
+        for (k in 0 until n) { cx += flapPoly[2 * k]; cy += flapPoly[2 * k + 1] }
+        cx /= n; cy /= n
+        val w = min(dp(18f), lift * 0.12f).coerceAtLeast(1f)
+        for (k in 0 until n) {
+            val px = flapPoly[2 * k]; val py = flapPoly[2 * k + 1]
+            val qx = flapPoly[(2 * k + 2) % (2 * n)]; val qy = flapPoly[(2 * k + 3) % (2 * n)]
+            if (abs(side(px, py)) < 0.5f && abs(side(qx, qy)) < 0.5f) continue // the curl itself
+            val ex = qx - px
+            val ey = qy - py
+            val l = hypot(ex, ey)
+            if (l < 1f) continue
+            var mx = -ey / l
+            var my = ex / l
+            if (mx * (cx - px) + my * (cy - py) > 0) { mx = -mx; my = -my }
+            pathStrip.reset()
+            pathStrip.moveTo(px, py)
+            pathStrip.lineTo(qx, qy)
+            pathStrip.lineTo(qx + mx * w, qy + my * w)
+            pathStrip.lineTo(px + mx * w, py + my * w)
+            pathStrip.close()
+            c.save()
+            c.clipPath(pathStrip)
+            shadePaint.shader = LinearGradient(
+                px, py, px + mx * w, py + my * w,
+                Themes.withAlpha(Color.BLACK, alpha), 0, Shader.TileMode.CLAMP
+            )
+            c.drawPaint(shadePaint)
+            c.restore()
+        }
+    }
+
+    // =====================================================================
+    // Zoom
+    // =====================================================================
+
+    private fun toggleZoom(x: Float, y: Float) {
+        if (!laidOut) return
+        val from = zoom
+        val to = if (zoom > 1.2f) 1f else 2.5f
+        val cx = (x + sx) / zoom
+        val cy = (y + sy) / zoom
+        zoomAnim?.cancel()
+        val a = ValueAnimator.ofFloat(from, to)
+        a.duration = 220
+        a.interpolator = DecelerateInterpolator()
+        a.addUpdateListener {
+            zoom = it.animatedValue as Float
+            sx = cx * zoom - x; sy = cy * zoom - y
+            clamp(); afterMove()
+        }
+        a.addListener(object : AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: Animator) {
+                if (zoomAnim === a) zoomAnim = null
+                if (zoom <= 1.001f) { zoom = 1f; patches.clear(); clamp() }
+                invalidate(); scheduleRender()
+            }
+        })
+        zoomAnim = a
+        a.start()
+    }
+
+    // =====================================================================
+    // Touch
+    // =====================================================================
+
+    /** -1 = left edge, 1 = right edge, 0 = middle (menu). */
+    private fun zone(x: Float): Int {
+        val f = x / width
+        return if (f < 0.28f) -1 else if (f > 0.72f) 1 else 0
+    }
+
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(e: MotionEvent): Boolean {
+            if (!scroller.isFinished) scroller.forceFinished(true)
+            return true
+        }
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (menuOpen || !laidOut) return false
+            val z = zone(e.x)
+            if (z != 0) { tapTurn(z); return true }
+            return false
+        }
+
+        override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (menuOpen || zone(e.x) == 0 || !laidOut) listener?.onMenuTap()
+            return true
+        }
+
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (menuOpen || !laidOut) return true
+            val z = zone(e.x)
+            if (z != 0) tapTurn(z) else toggleZoom(e.x, e.y)
+            return true
+        }
+
+        override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (scaling || e2.pointerCount > 1 || !laidOut || zoomAnim != null) return false
+            if (!scrollMode && zoom <= 1.001f) {
+                // Mix: dragging towards the other page of this spread slides across to it
+                if (mixActive(cur) && curl == null && !turnDragging && curlAnim == null && turnAnim == null) {
+                    if (!peekDragging) {
+                        val tdx = e2.x - downX
+                        val tdy = e2.y - downY
+                        if (abs(tdx) < abs(tdy) * 0.6f) return true
+                        val forward = (if (rtl) -tdx else tdx) < 0
+                        if ((forward && peekT < 0.5f) || (!forward && peekT >= 0.5f)) {
+                            peekAnim?.cancel(); peekAnim = null
+                            peekDragging = true
+                            peekStartT = peekT
+                        }
+                    }
+                    if (peekDragging) {
+                        val dxc = if (rtl) -(e2.x - downX) else (e2.x - downX)
+                        peekT = (peekStartT - dxc / peekRange(cur)).coerceIn(0f, 1f)
+                        invalidate()
+                        scheduleRender()
+                        return true
+                    }
+                }
+                if (turnStyle == TURN_CURL) {
+                    if (curlAnim != null) return true
+                    if (curl == null) {
+                        val tdx = e2.x - downX
+                        val tdy = e2.y - downY
+                        if (abs(tdx) < abs(tdy) * 0.6f) return true
+                        if (!startCurlDrag(tdx)) return true
+                    }
+                    if (curlDragging) updateCurlDrag(e2.x, e2.y)
+                    return true
+                }
+                if (turnAnim != null) return true
+                turnDragging = true
+                dragX -= dx
+                turnX = if (spreadExists(neighborFor(dragX))) dragX else dragX * 0.25f
+                invalidate()
+                scheduleRender()
+            } else {
+                sx += dx; sy += dy
+                clamp(); afterMove()
+            }
+            return true
+        }
+
+        override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
+            if (scaling || !laidOut) return false
+            if (peekDragging) { endPeekDrag(vx); return true }
+            if (curlDragging) { endCurlDrag(vx); return true }
+            if (turnDragging) { endSlideDrag(vx); return true }
+            if (!scrollMode && zoom <= 1.001f) return false
+            scroller.fling(
+                sx.roundToInt(), sy.roundToInt(), (-vx).roundToInt(), (-vy).roundToInt(),
+                0, maxX().roundToInt(), 0, maxY().roundToInt()
+            )
+            postInvalidateOnAnimation()
+            return true
+        }
+    })
+
+    private var lastFx = 0f
+    private var lastFy = 0f
+
+    private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
+            if (!laidOut) return false
+            scaling = true
+            if (turnX != 0f || turnDragging || curl != null || peekDragging || peekAnim != null) cancelTurns()
+            zoomAnim?.cancel(); zoomAnim = null
+            scroller.forceFinished(true)
+            lastFx = d.focusX; lastFy = d.focusY
+            return true
+        }
+
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            val cx = (lastFx + sx) / zoom
+            val cy = (lastFy + sy) / zoom
+            zoom = (zoom * d.scaleFactor).coerceIn(1f, 6f)
+            sx = cx * zoom - d.focusX
+            sy = cy * zoom - d.focusY
+            lastFx = d.focusX; lastFy = d.focusY
+            clamp(); afterMove()
+            return true
+        }
+
+        override fun onScaleEnd(d: ScaleGestureDetector) {
+            scaling = false
+            if (zoom < 1.04f) { zoom = 1f; clamp(); patches.clear() }
+            invalidate(); scheduleRender()
+        }
+    }).apply { isQuickScaleEnabled = false }
+
+    override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            touching = true
+            patchGen++
+            downX = ev.x
+            downY = ev.y
+            if (turnAnim == null) dragX = turnX
+        }
+        scaleDetector.onTouchEvent(ev)
+        gestures.onTouchEvent(ev)
+        if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
+            touching = false
+            if (peekDragging) endPeekDrag(0f)
+            if (curlDragging) endCurlDrag(0f)
+            if (turnDragging) endSlideDrag(0f)
+            scheduleRender()
+        }
+        return true
+    }
+
+    override fun computeScroll() {
+        if (scroller.computeScrollOffset()) {
+            sx = scroller.currX.toFloat()
+            sy = scroller.currY.toFloat()
+            clamp()
+            checkPage()
+            scheduleRender()
+            postInvalidateOnAnimation()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        super.onDetachedFromWindow()
+        turnAnim?.cancel(); zoomAnim?.cancel(); curlAnim?.cancel(); peekAnim?.cancel()
+    }
+
+    // =====================================================================
+    // Drawing
+    // =====================================================================
+
+    override fun onDraw(c: Canvas) {
+        c.drawColor(paper)
+        if (!laidOut) {
+            message?.let {
+                footPaint.textAlign = Paint.Align.CENTER
+                footPaint.textSize = sp(16f)
+                footPaint.color = Themes.withAlpha(ink, 140)
+                c.drawText(it, width / 2f, height / 2f, footPaint)
+            }
+            return
+        }
+        if (scrollMode) {
+            val vis = visible()
+            for ((p, r) in vis) drawPage(c, p, r, 0f, pagePaint)
+            linePaint.color = Themes.withAlpha(ink, 34)
+            linePaint.strokeWidth = max(1f, dp(0.75f))
+            for ((p, r) in vis) if (p > 0) {
+                val y = (r.top - dp(4f)) * zoom - sy
+                val inset = r.width() * 0.08f
+                c.drawLine((r.left + inset) * zoom - sx, y, (r.right - inset) * zoom - sx, y, linePaint)
+            }
+        } else {
+            val t = curl
+            if (t != null && zoom == 1f) {
+                drawCurl(c, t)
+            } else {
+                if (turnX != 0f) {
+                    val n = neighborFor(turnX)
+                    if (spreadExists(n)) drawSpread(c, n, turnX + if (turnX < 0) width else -width, pagePaint)
+                }
+                drawSpread(c, cur, turnX, pagePaint)
+            }
+        }
+        texturePaint?.let { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), it) }
+        drawFooter(c)
+    }
+
+    private fun drawSpread(c: Canvas, s: Int, dx: Float, paint: Paint) {
+        val rects = spreadRects(s)
+        for ((p, r) in rects) drawPage(c, p, r, dx, paint)
+        if (rects.size == 2) {
+            val r0 = rects[0].second
+            drawSpine(c, r0.right, r0.top, r0.bottom, dx)
+        }
+    }
+
+    /** A soft gutter shadow where two pages meet. */
+    private fun drawSpine(c: Canvas, spine: Float, top: Float, bottom: Float, dx: Float) {
+        val x = spine * zoom - sx + dx
+        val w = dp(16f) * zoom
+        spinePaint.shader = LinearGradient(
+            x - w, 0f, x + w, 0f,
+            intArrayOf(0, Themes.withAlpha(Color.BLACK, if (dark) 70 else 30), 0),
+            floatArrayOf(0f, 0.5f, 1f), Shader.TileMode.CLAMP
+        )
+        c.drawRect(x - w, top * zoom - sy, x + w, bottom * zoom - sy, spinePaint)
+    }
+
+    private fun drawPage(c: Canvas, p: Int, r: RectF, dx: Float, paint: Paint) {
+        val l = r.left * zoom - sx + dx
+        val t = r.top * zoom - sy
+        val rr = r.right * zoom - sx + dx
+        val b = r.bottom * zoom - sy
+        dst.set(l, t, rr, b)
+        val bw = r.width().roundToInt()
+        var bmp = cache.get(baseKey(p, bw))
+        if (bmp != null && zoom == 1f && bmp.width == bw) {
+            // pixel-exact placement keeps text razor sharp
+            val x0 = l.roundToInt().toFloat()
+            val y0 = t.roundToInt().toFloat()
+            dst.set(x0, y0, x0 + bmp.width, y0 + bmp.height)
+        }
+        if (bmp == null) bmp = latestKey[p]?.let { cache.get(it) }
+        if (bmp != null) {
+            c.drawBitmap(bmp, null, dst, paint)
+        } else {
+            linePaint.color = Themes.withAlpha(ink, 26)
+            linePaint.strokeWidth = max(1f, dp(1f))
+            linePaint.style = Paint.Style.STROKE
+            c.drawRect(dst, linePaint)
+            linePaint.style = Paint.Style.FILL
+        }
+        if (zoom > 1.001f) {
+            for (pt in patches) {
+                if (pt.page != p || pt.gen != layoutGen) continue
+                val k = zoom / pt.zoom
+                dst2.set(pt.rect.left * k - sx + dx, pt.rect.top * k - sy, pt.rect.right * k - sx + dx, pt.rect.bottom * k - sy)
+                c.save()
+                c.clipRect(dst)
+                c.drawBitmap(pt.bmp, null, dst2, paint)
+                c.restore()
+            }
+        }
+    }
+
+    private fun drawFooter(c: Canvas) {
+        val (a, b) = currentRange()
+        val left = if (b > a) "Pages ${a + 1}–${b + 1} of $count" else "Page ${a + 1} of $count"
+        val pct = "${((b + 1) * 100f / count).roundToInt()}%"
+        val top = height - footerH
+        if (scrollMode || zoom > 1f) {
+            fillPaint.color = paper
+            c.drawRect(0f, top, width.toFloat(), height.toFloat(), fillPaint)
+        }
+        footPaint.textSize = sp(12f)
+        footPaint.color = Themes.withAlpha(ink, 150)
+        val y = height - insetB - dp(8f)
+        val pad = dp(26f)
+        footPaint.textAlign = Paint.Align.LEFT
+        c.drawText(left, insetL + pad, y, footPaint)
+        footPaint.textAlign = Paint.Align.RIGHT
+        c.drawText(pct, width - insetR - pad, y, footPaint)
+    }
+
+    private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)
+
+    private fun makeTexture(): Paint {
+        val n = 256
+        val bmp = Bitmap.createBitmap(n, n, Bitmap.Config.ARGB_8888)
+        val rnd = java.util.Random(11)
+        val px = IntArray(n * n)
+        val darkA = if (dark) 14 else 18
+        val lightA = if (dark) 10 else 12
+        for (i in px.indices) {
+            px[i] = if (rnd.nextBoolean()) Color.argb(rnd.nextInt(darkA), 60, 45, 25)
+            else Color.argb(rnd.nextInt(lightA), 255, 255, 255)
+        }
+        bmp.setPixels(px, 0, n, 0, 0, n, n)
+        val shader = BitmapShader(bmp, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT)
+        shader.setLocalMatrix(Matrix().apply { setScale(1.5f, 1.5f) })
+        return Paint(Paint.FILTER_BITMAP_FLAG).apply { this.shader = shader }
+    }
+
+    // =====================================================================
+    // Rendering
+    // =====================================================================
+
+    private fun baseKey(p: Int, w: Int) = "$p:$w:$cropGen"
+
+    private val renderTask = Runnable { updateRenders() }
+
+    private fun scheduleRender() {
+        removeCallbacks(renderTask)
+        post(renderTask)
+    }
+
+    private fun isIdle() = !touching && !scaling && scroller.isFinished &&
+        turnAnim == null && zoomAnim == null && curlAnim == null && curl == null && turnX == 0f &&
+        peekAnim == null && !peekDragging
+
+    private fun updateRenders() {
+        val d = doc ?: return
+        if (!laidOut) return
+        val need = LinkedHashMap<String, Pair<Int, RectF>>()
+        fun add(p: Int, r: RectF) {
+            if (p in 0 until count) need.putIfAbsent(baseKey(p, r.width().roundToInt()), p to r)
+        }
+        val vis = visible()
+        vis.forEach { add(it.first, it.second) }
+        if (!scrollMode) {
+            curl?.let { t ->
+                for (s in intArrayOf(t.from, t.from + 1)) if (spreadExists(s)) spreadRects(s).forEach { add(it.first, it.second) }
+            }
+            if (turnX != 0f) neighborFor(turnX).let { s -> if (spreadExists(s)) spreadRects(s).forEach { add(it.first, it.second) } }
+            for (s in intArrayOf(cur + 1, cur - 1, cur + 2)) if (spreadExists(s)) spreadRects(s).forEach { add(it.first, it.second) }
+        } else if (vis.isNotEmpty()) {
+            val a = vis.first().first
+            val b = vis.last().first
+            for (p in intArrayOf(b + 1, b + 2, a - 1)) if (p in 0 until count) add(p, colRect(p))
+        }
+        wanted = HashSet(need.keys)
+        val cg = cropGen
+        val cr = crop
+        for ((key, pr) in need) {
+            if (cache.get(key) != null || key in inFlight) continue
+            inFlight.add(key)
+            val (p, r) = pr
+            val bw = r.width().roundToInt()
+            val bh = r.height().roundToInt()
+            d.submit {
+                val bmp = if (key in wanted) renderBase(d, p, bw, bh, cr) else null
+                post {
+                    inFlight.remove(key)
+                    if (bmp != null && cg == cropGen && doc === d) {
+                        cache.put(key, bmp)
+                        latestKey[p] = key
+                        invalidate()
+                    } else if (bmp == null && key in wanted) {
+                        scheduleRender()
+                    }
+                }
+            }
+        }
+        if (zoom > 1.01f) {
+            if (isIdle()) requestPatches(d, vis)
+        } else if (patches.isNotEmpty()) {
+            patches.clear()
+        }
+    }
+
+    /** Maps page points so the (cropped) page fills a w x h box whose top-left is at (ox, oy). */
+    private fun pageMatrix(d: PdfDoc, p: Int, c: FloatArray?, w: Float, h: Float, ox: Float, oy: Float): Matrix {
+        val cc = c ?: FULL_CROP
+        val o = if (c != null) co(p) else 0
+        val l = cc[o]
+        val t = cc[o + 1]
+        val r = cc[o + 2]
+        val b = cc[o + 3]
+        val kx = w / (d.pw[p] * (r - l))
+        val ky = h / (d.ph[p] * (b - t))
+        return Matrix().apply {
+            setScale(kx, ky)
+            postTranslate(ox - l * d.pw[p] * kx, oy - t * d.ph[p] * ky)
+        }
+    }
+
+    /** Render thread. */
+    private fun renderBase(d: PdfDoc, p: Int, bw0: Int, bh0: Int, c: FloatArray?): Bitmap? {
+        var bw = bw0
+        var bh = bh0
+        if (bw <= 0 || bh <= 0) return null
+        val maxPx = 14_000_000L
+        if (bw.toLong() * bh > maxPx) {
+            val f = sqrt(maxPx.toDouble() / (bw.toLong() * bh))
+            bw = (bw * f).toInt(); bh = (bh * f).toInt()
+        }
+        val bmp = try { Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888) } catch (e: OutOfMemoryError) { return null }
+        return if (d.render(bmp, p, pageMatrix(d, p, c, bw.toFloat(), bh.toFloat(), 0f, 0f))) bmp else null
+    }
+
+    /** When zoomed in and idle, re-render just the visible part of each page at full sharpness. */
+    private fun requestPatches(d: PdfDoc, vis: List<Pair<Int, RectF>>) {
+        val z = zoom
+        val lg = layoutGen
+        val cg = cropGen
+        val cr = crop
+        val view = RectF(sx, sy, sx + width, sy + height)
+        val visPages = vis.map { it.first }.toSet()
+        patches.removeAll { it.page !in visPages || it.gen != lg }
+        val jobs = ArrayList<Triple<Int, RectF, RectF>>()
+        for ((p, r) in vis) {
+            val content = RectF(r.left * z, r.top * z, r.right * z, r.bottom * z)
+            val area = RectF()
+            if (!area.setIntersect(content, view)) continue
+            if (patches.any { it.page == p && it.zoom == z && it.rect.contains(area) }) continue
+            area.set(floor(area.left), floor(area.top), ceil(area.right), ceil(area.bottom))
+            jobs.add(Triple(p, content, area))
+        }
+        if (jobs.isEmpty()) return
+        val gen = ++patchGen
+        for ((p, content, area) in jobs) {
+            val w = area.width().toInt()
+            val h = area.height().toInt()
+            if (w <= 0 || h <= 0) continue
+            d.submit {
+                if (gen != patchGen) return@submit
+                val bmp = try { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) } catch (e: OutOfMemoryError) { return@submit }
+                val m = pageMatrix(d, p, cr, content.width(), content.height(), content.left - area.left, content.top - area.top)
+                if (!d.render(bmp, p, m)) return@submit
+                post {
+                    if (lg == layoutGen && cg == cropGen && doc === d && gen == patchGen && zoom > 1.001f) {
+                        patches.removeAll { it.page == p }
+                        patches.add(Patch(p, z, area, bmp, lg))
+                        invalidate()
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,18 @@
+# Gradle / Android build output
+.gradle/
+build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Machine-specific
+/local.properties
+.idea/
+*.iml
+.DS_Store
+
+# Build artifacts and signing material
+*.apk
+*.aab
+*.keystore
+*.jks

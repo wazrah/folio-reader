@@ -1,0 +1,13 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- open book: two pages with a spine -->
+    <path android:fillColor="@color/icon_fg"
+        android:pathData="M30,36 C38,34 46,35 53,40 L53,74 C46,69 38,68 30,70 Z" />
+    <path android:fillColor="@color/icon_fg"
+        android:pathData="M78,36 C70,34 62,35 55,40 L55,74 C62,69 70,68 78,70 Z" />
+    <path android:fillColor="@color/icon_bg"
+        android:pathData="M35,45 C40,44 45,45 49,47 L49,49 C45,47 40,46.5 35,47.5 Z M35,52 C40,51 45,52 49,54 L49,56 C45,54 40,53.5 35,54.5 Z M35,59 C40,58 45,59 49,61 L49,63 C45,61 40,60.5 35,61.5 Z" />
+    <path android:fillColor="@color/icon_bg"
+        android:pathData="M73,45 C68,44 63,45 59,47 L59,49 C63,47 68,46.5 73,47.5 Z M73,52 C68,51 63,52 59,54 L59,56 C63,54 68,53.5 73,54.5 Z M73,59 C68,58 63,59 59,61 L59,63 C63,61 68,60.5 73,61.5 Z" />
+</vector>

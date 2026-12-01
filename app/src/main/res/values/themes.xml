@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.Folio" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+
+    <style name="Theme.Folio.Reader">
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+</resources>
