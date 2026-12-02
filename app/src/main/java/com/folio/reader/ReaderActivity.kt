@@ -1,7 +1,10 @@
 package com.folio.reader
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
@@ -9,6 +12,7 @@ import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.View.MeasureSpec
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
@@ -21,6 +25,8 @@ import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
 import java.io.FileOutputStream
+import java.text.DateFormat
+import java.util.Date
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -48,6 +54,11 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private var pctLabel: TextView? = null
     private var seek: SeekBar? = null
     private var customBox: LinearLayout? = null
+    private var bookmarkButton: FrameLayout? = null
+    /** Floating colour / copy / remove actions for picked text or a tapped highlight. */
+    private var markCard: LinearLayout? = null
+
+    private lateinit var notes: BookNotes
 
     private var doc: PdfDoc? = null
     private var menuShown = false
@@ -74,6 +85,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         book = id?.let { Library.get(this, it) } ?: run { finish(); return }
         look = Themes.look(settings)
         c = CalmColors(look.dark)
+        notes = Notes.load(this, book.id)
 
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
@@ -122,6 +134,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         when {
+            markCard != null -> reader.clearSelection()
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
             else -> @Suppress("DEPRECATION") super.onBackPressed()
@@ -203,6 +216,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         Library.save(this, book)
         seek?.max = max(0, d.pageCount - 1)
         reader.setDocument(d, cropFor(book), book.page, book.pageOffset)
+        reader.setNotes(notes.highlights, notes.bookmarks.map { it.page })
         if (book.trim && (book.crop?.size != 8 || book.cropLevel != book.trimLevel)) computeCrop(d)
         makeThumb(d)
         rebuildPanel()
@@ -330,6 +344,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onPageChanged(first: Int, last: Int, count: Int) {
         this.first = first; this.last = last; this.count = count
         updateLabels()
+        updateBookmarkButton()
         if (!seekTracking) {
             seek?.max = max(0, count - 1)
             seek?.progress = first
@@ -380,6 +395,14 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         col.addView(titleView)
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val bm = circleButton(c, LineIcon.Kind.BOOKMARK, sizeDp = 44, raised = false) { toggleBookmark() }.apply { background = null }
+        top.addView(bm)
+        bookmarkButton = bm
+        top.addView(circleButton(c, LineIcon.Kind.LIST, sizeDp = 44, raised = false) { showNotes() }.apply {
+            background = null
+            contentDescription = getString(R.string.notes_title)
+        })
+        top.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
         top.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.reading_settings)
@@ -449,7 +472,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         rebuildPanel()
 
         updateLabels()
+        updateBookmarkButton()
         placeChrome()
+        hideMarkCard()
+        if (::reader.isInitialized) reader.clearSelection(notify = false)
         // keep the current visibility after a rebuild (e.g. switching to Night)
         top.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
@@ -573,6 +599,262 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dlg.show()
         pill.edit.requestFocus()
+    }
+
+    // =====================================================================
+    // Bookmarks
+    // =====================================================================
+
+    /** The ribbon in the top card: filled when a page on screen is bookmarked. */
+    private fun updateBookmarkButton() {
+        val b = bookmarkButton ?: return
+        if (!::notes.isInitialized) return
+        val on = count > 0 && notes.bookmarkedIn(first, last).isNotEmpty()
+        (b.getChildAt(0) as? android.widget.ImageView)?.setImageDrawable(LineIcon(if (on) LineIcon.Kind.BOOKMARK_ON else LineIcon.Kind.BOOKMARK, if (on) c.accent else c.text))
+        b.contentDescription = getString(if (on) R.string.remove_bookmark else R.string.bookmark_page)
+    }
+
+    /** Bookmark the page being read, or remove the bookmark(s) on the pages on screen. */
+    private fun toggleBookmark() {
+        if (doc == null || count == 0) return
+        val here = notes.bookmarkedIn(first, last)
+        if (here.isNotEmpty()) {
+            notes.bookmarks.removeAll(here.toSet())
+            notice(getString(R.string.bookmark_removed))
+        } else {
+            val page = reader.position().first.coerceIn(first, last)
+            notes.bookmarks += Bookmark(page, System.currentTimeMillis())
+            notice(getString(R.string.bookmarked), getString(R.string.page_n, page + 1))
+        }
+        notesChanged()
+    }
+
+    private fun notesChanged() {
+        Notes.save(this, book.id, notes)
+        reader.setNotes(notes.highlights, notes.bookmarks.map { it.page })
+        updateBookmarkButton()
+    }
+
+    // =====================================================================
+    // Highlights: picking text, the colour card
+    // =====================================================================
+
+    override fun onSelection(sel: TextSel?, anchor: RectF?) {
+        if (sel == null || anchor == null) { hideMarkCard(); return }
+        showMarkCard(anchor, null) { color ->
+            if (color < 0) { copy(sel.text); reader.clearSelection(); return@showMarkCard }
+            saveHighlight(sel, color)
+        }
+    }
+
+    override fun onHighlightTap(h: Highlight, anchor: RectF) {
+        showMarkCard(anchor, h) { color ->
+            when {
+                color == -1 -> copy(h.text)
+                color == -2 -> {
+                    notes.highlights.removeAll { it.id == h.id }
+                    notesChanged()
+                    notice(getString(R.string.highlight_removed))
+                }
+                else -> { h.color = color; notesChanged() }
+            }
+            reader.clearSelection()
+        }
+    }
+
+    override fun onNoText() {
+        notice(getString(R.string.no_text_title), getString(R.string.no_text_body), ok = false)
+    }
+
+    /** Save picked text in [color]; highlights it overlaps on that page are merged into it. */
+    private fun saveHighlight(sel: TextSel, color: Int) {
+        reader.clearSelection()
+        val overlapping = notes.highlights.filter { it.page == sel.page && it.overlaps(sel.start, sel.stop) }
+        val d = doc
+        if (overlapping.isEmpty() || d == null) {
+            notes.highlights += Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis(), sel.start, sel.stop)
+            notesChanged()
+            return
+        }
+        val a = minOf(sel.start, sel.stop, overlapping.minOf { minOf(it.start, it.stop) })
+        val b = maxOf(sel.start, sel.stop, overlapping.maxOf { maxOf(it.start, it.stop) })
+        d.submit {
+            val merged = d.selectRange(sel.page, a, b) ?: sel
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                notes.highlights.removeAll(overlapping.toSet())
+                notes.highlights += Highlight(Notes.newId(), merged.page, color, merged.text, merged.rects, System.currentTimeMillis(), merged.start, merged.stop)
+                notesChanged()
+            }
+        }
+    }
+
+    private fun copy(text: String) {
+        val cm = getSystemService(ClipboardManager::class.java) ?: return
+        cm.setPrimaryClip(ClipData.newPlainText(book.title, text))
+    }
+
+    /**
+     * Small floating card next to the picked text: four highlighter colours, Copy, and for a
+     * saved highlight also Remove. [onPick] gets the colour index, -1 for Copy, -2 for Remove.
+     */
+    private fun showMarkCard(anchor: RectF, existing: Highlight?, onPick: (Int) -> Unit) {
+        hideMarkCard()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBackground(c, 24f)
+            soften(c, 8f)
+            setPaddingRelative(dp(8), dp(4), dp(8), dp(4))
+            isClickable = true
+        }
+        Notes.COLORS.forEachIndexed { i, col ->
+            val chosen = existing?.color == i
+            val dot = FrameLayout(this).apply {
+                val swatch = View(context).apply {
+                    background = GradientDrawable().apply {
+                        shape = GradientDrawable.OVAL
+                        setColor(col)
+                        if (chosen) setStroke(dp(2), c.text) else setStroke(dp(1), c.line)
+                    }
+                }
+                addView(swatch, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
+                pressable(c, dpf(22f))
+                contentDescription = getString(Notes.COLOR_NAMES[i])
+                setOnClickListener { hideMarkCard(); onPick(i) }
+            }
+            card.addView(dot, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+        card.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(dp(1), dp(24)).apply {
+            marginStart = dp(4); marginEnd = dp(4)
+        })
+        card.addView(circleButton(c, LineIcon.Kind.COPY, sizeDp = 44, raised = false) { hideMarkCard(); onPick(-1) }.apply {
+            background = null
+            contentDescription = getString(R.string.copy)
+        })
+        if (existing != null) {
+            card.addView(circleButton(c, LineIcon.Kind.TRASH, sizeDp = 44, raised = false) { hideMarkCard(); onPick(-2) }.apply {
+                background = null
+                contentDescription = getString(R.string.remove_highlight)
+            })
+        }
+        // place it above the text, or below when there is no room (always fully on screen)
+        card.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+        val w = card.measuredWidth
+        val h = card.measuredHeight
+        val minX = insetL + dp(8)
+        val maxX = root.width - insetR - dp(8) - w
+        val x = (anchor.centerX() - w / 2f).roundToInt().coerceIn(minX, max(minX, maxX))
+        var y = (anchor.top - h - dp(14)).roundToInt()
+        if (y < insetT + dp(8)) y = (anchor.bottom + dp(26)).roundToInt()
+        y = y.coerceIn(insetT + dp(8), max(insetT + dp(8), root.height - insetB - dp(8) - h))
+        val lp = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.LEFT).apply { leftMargin = x; topMargin = y }
+        root.addView(card, lp)
+        card.alpha = 0f
+        card.scaleX = 0.96f; card.scaleY = 0.96f
+        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140).start()
+        markCard = card
+    }
+
+    private fun hideMarkCard() {
+        markCard?.let { root.removeView(it) }
+        markCard = null
+    }
+
+    // =====================================================================
+    // Bookmarks and highlights list
+    // =====================================================================
+
+    private fun showNotes() {
+        if (doc == null) return
+        val dlg = CalmDialog(this, c, sheet = true).label(getString(R.string.notes_title))
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        val scroll = CappedScrollView(this, 0.58f, 0).apply {
+            isVerticalScrollBarEnabled = false
+            addView(list)
+        }
+        var tab = if (notes.bookmarks.isEmpty() && notes.highlights.isNotEmpty()) 1 else 0
+        lateinit var tabs: Segmented
+        fun tabLabels() = listOf(
+            null to getString(R.string.tab_bookmarks_n, notes.bookmarks.size),
+            null to getString(R.string.tab_highlights_n, notes.highlights.size),
+        )
+        lateinit var fill: () -> Unit
+        val go = { page: Int -> dlg.dismiss(); setMenu(false); reader.goTo(page) }
+        fill = {
+            list.removeAllViews()
+            if (tab == 0) {
+                val items = notes.sortedBookmarks()
+                if (items.isEmpty()) list.addView(emptyNote(getString(R.string.no_bookmarks), getString(R.string.no_bookmarks_body)))
+                for (b in items) list.addView(noteRow(
+                    lead = iconBadge(c, LineIcon.Kind.BOOKMARK, 40),
+                    title = getString(R.string.page_n, b.page + 1),
+                    sub = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(b.createdAt)),
+                    current = b.page in first..last,
+                    onOpen = { go(b.page) },
+                    onRemove = { notes.bookmarks.remove(b); notesChanged(); refreshTabs(tabs, tabLabels(), tab); fill() },
+                ))
+            } else {
+                val items = notes.sortedHighlights()
+                if (items.isEmpty()) list.addView(emptyNote(getString(R.string.no_highlights), getString(R.string.no_highlights_body)))
+                for (h in items) list.addView(noteRow(
+                    lead = View(this).apply { background = roundRect(Notes.COLORS[h.color.coerceIn(0, Notes.COLORS.size - 1)], dpf(3f)) },
+                    title = getString(R.string.quote, h.text),
+                    sub = getString(R.string.page_n, h.page + 1),
+                    current = false,
+                    quote = true,
+                    onOpen = { go(h.page) },
+                    onRemove = { notes.highlights.remove(h); notesChanged(); refreshTabs(tabs, tabLabels(), tab); fill() },
+                ))
+            }
+            scroll.scrollTo(0, 0)
+        }
+        tabs = Segmented(this, c, tabLabels(), tab) { tab = it; fill() }
+        dlg.add(tabs, 0)
+        dlg.add(scroll, 14)
+        fill()
+        dlg.show()
+    }
+
+    private fun refreshTabs(tabs: Segmented, labels: List<Pair<LineIcon.Kind?, String>>, selected: Int) {
+        labels.forEachIndexed { i, l -> tabs.setLabel(i, l.second) }
+        tabs.select(selected)
+    }
+
+    private fun emptyNote(title: String, body: String): View = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        gravity = Gravity.CENTER_HORIZONTAL
+        setPaddingRelative(dp(12), dp(28), dp(12), dp(28))
+        addView(calmText(title, 15.5f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        addView(calmText(body, 13.5f, c.text2).apply { gravity = Gravity.CENTER_HORIZONTAL; setPaddingRelative(0, dp(6), 0, 0) })
+    }
+
+    private fun noteRow(
+        lead: View, title: String, sub: String, current: Boolean, quote: Boolean = false,
+        onOpen: () -> Unit, onRemove: () -> Unit,
+    ): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(8), dp(10), dp(2), dp(10))
+            if (current) background = roundRect(c.mist, dpf(14f))
+            pressable(c, dpf(14f))
+            setOnClickListener { onOpen() }
+        }
+        if (quote) row.addView(lead, LinearLayout.LayoutParams(dp(4), MATCH_PARENT).apply { marginEnd = dp(6) })
+        else row.addView(lead, LinearLayout.LayoutParams(dp(40), dp(40)))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(12), 0, dp(8), 0) }
+        col.addView(calmText(title, if (quote) 14.5f else 15.5f, if (current) c.accent else c.text, if (quote) CalmType.regular else CalmType.medium).apply {
+            maxLines = if (quote) 4 else 1; ellipsize = TextUtils.TruncateAt.END
+        })
+        col.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(4), 0, 0) })
+        row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(circleButton(c, LineIcon.Kind.TRASH, sizeDp = 44, raised = false) { onRemove() }.apply {
+            background = null
+            (getChildAt(0) as? android.widget.ImageView)?.setImageDrawable(LineIcon(LineIcon.Kind.TRASH, c.text2))
+            contentDescription = getString(R.string.remove)
+        })
+        return row
     }
 
     // =====================================================================

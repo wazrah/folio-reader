@@ -114,6 +114,7 @@ object Library {
         file(c, id, "pdf").delete()
         file(c, id, "epub").delete()
         thumb(c, id).delete()
+        Notes.remove(c, id)
         Secrets.forget(c, id)
         Session.passwords.remove(id)
     }

@@ -3,8 +3,11 @@ package com.folio.reader
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Point
 import android.graphics.pdf.LoadParams
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.models.selection.PageSelection
+import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -14,6 +17,12 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+/**
+ * Text picked on one page: character range [start, stop] as PDFium counts them, the text itself,
+ * and the boxes it covers as l,t,r,b quadruples normalized to the whole page (0..1).
+ */
+class TextSel(val page: Int, val start: Int, val stop: Int, val text: String, val rects: FloatArray)
 
 /** Thrown when the PDF needs a password (wrong = a password was given but rejected). */
 class PasswordException(val wrong: Boolean) : Exception("password required")
@@ -224,6 +233,61 @@ class PdfDoc private constructor(
         }
         if (maxX < 0) return null
         return floatArrayOf(minX / w.toFloat(), top / h.toFloat(), (maxX + 1) / w.toFloat(), (bottom + 1) / h.toFloat())
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Text selection (Android 15's PDF engine). Render thread only.
+    // ---------------------------------------------------------------------------------
+
+    /** The word under ([x], [y]) in page points, or null when there is no text there (e.g. a scan). */
+    fun selectWord(page: Int, x: Float, y: Float): TextSel? {
+        val pt = Point(x.roundToInt(), y.roundToInt())
+        // the same point as start and stop asks PDFium for the whole word at that point
+        return select(page, SelectionBoundary(pt), SelectionBoundary(pt))
+    }
+
+    /** Everything from character [start] to character [stop] on [page]. */
+    fun selectRange(page: Int, start: Int, stop: Int): TextSel? =
+        select(page, SelectionBoundary(minOf(start, stop)), SelectionBoundary(maxOf(start, stop)))
+
+    /** Everything between two points (page points), for pages where character indices are unavailable. */
+    fun selectBetween(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): TextSel? =
+        select(page, SelectionBoundary(Point(x0.roundToInt(), y0.roundToInt())), SelectionBoundary(Point(x1.roundToInt(), y1.roundToInt())))
+
+    /** Whether [page] has any text at all (scanned pages don't). */
+    fun hasText(page: Int): Boolean {
+        if (closing || page !in 0 until pageCount) return false
+        return try {
+            renderer.openPage(page).use { pg -> pg.textContents.any { !it.text.isNullOrBlank() } }
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    private fun select(page: Int, a: SelectionBoundary, b: SelectionBoundary): TextSel? {
+        if (closing || page !in 0 until pageCount) return null
+        return try {
+            renderer.openPage(page).use { pg -> pg.selectContent(a, b)?.let { toSel(page, it) } }
+        } catch (e: Throwable) {
+            // older engines without text support, or a page PDFium can't read
+            Log.w(TAG, "select failed p=$page", e)
+            null
+        }
+    }
+
+    private fun toSel(page: Int, s: PageSelection): TextSel? {
+        val parts = s.selectedTextContents ?: return null
+        val text = parts.joinToString(" ") { it.text ?: "" }.replace(Regex("\\s+"), " ").trim()
+        val w = pw[page]
+        val h = ph[page]
+        val rects = ArrayList<Float>()
+        for (part in parts) for (r in part.bounds ?: emptyList()) {
+            if (r.width() <= 0f || r.height() <= 0f) continue
+            rects += (r.left / w).coerceIn(0f, 1f); rects += (r.top / h).coerceIn(0f, 1f)
+            rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
+        }
+        if (text.isEmpty() || rects.isEmpty()) return null
+        return TextSel(page, s.start?.index ?: -1, s.stop?.index ?: -1, text, rects.toFloatArray())
     }
 
     fun close() {

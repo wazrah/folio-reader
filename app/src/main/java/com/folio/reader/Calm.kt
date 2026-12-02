@@ -91,6 +91,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
+        BOOKMARK, BOOKMARK_ON, COPY,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -227,6 +228,22 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 canvas.drawCircle(12f, 12f, 9f, p)
                 line(canvas, 3f, 12f, 21f, 12f)
                 r.set(8f, 3f, 16f, 21f); canvas.drawOval(r, p)
+            }
+            Kind.BOOKMARK, Kind.BOOKMARK_ON -> {
+                path.reset()
+                path.moveTo(6.5f, 4.5f); path.quadTo(6.5f, 3.5f, 7.5f, 3.5f); path.lineTo(16.5f, 3.5f)
+                path.quadTo(17.5f, 3.5f, 17.5f, 4.5f); path.lineTo(17.5f, 20.5f); path.lineTo(12f, 16.5f)
+                path.lineTo(6.5f, 20.5f); path.close()
+                if (kind == Kind.BOOKMARK_ON) {
+                    p.style = Paint.Style.FILL; canvas.drawPath(path, p); p.style = Paint.Style.STROKE
+                }
+                canvas.drawPath(path, p)
+            }
+            Kind.COPY -> {
+                rr(canvas, 8.5f, 8f, 19.5f, 20.5f)
+                path.reset(); path.moveTo(5f, 16f); path.lineTo(5f, 5.5f)
+                path.quadTo(5f, 4.5f, 6f, 4.5f); path.lineTo(15f, 4.5f)
+                canvas.drawPath(path, p)
             }
             Kind.LIST -> {
                 line(canvas, 9f, 7f, 20f, 7f); line(canvas, 9f, 12f, 20f, 12f); line(canvas, 9f, 17f, 20f, 17f)
@@ -563,6 +580,7 @@ class Segmented(
     }
 
     fun select(i: Int) { selected = i; restyle() }
+    fun setLabel(i: Int, text: String) { labels.getOrNull(i)?.text = text }
 
     private fun restyle() {
         cells.forEachIndexed { i, cell ->

@@ -59,6 +59,17 @@ phone.
   <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-password.jpg" width="240" alt="Password prompt for a protected PDF">
 </p>
 
+### Highlights and bookmarks (PDF)
+- **Highlight text:** press and hold a word, then slide your finger (or drag the blue handles) to
+  mark more. Pick yellow, green, blue or pink, or just copy the text. Tap a highlight later to
+  change its colour, copy it or remove it.
+- **Bookmark pages:** tap the ribbon in the top bar. Bookmarked pages show a small ribbon in the
+  corner.
+- **Find them again:** the list button in the top bar shows every bookmark and highlight in the
+  book; tap one to jump straight to its page.
+- Saved per book on the phone, and kept when you change the margins or the page layout.
+  Scanned PDFs (pictures of pages) have no text to highlight, but can still be bookmarked.
+
 ### Comfortable to use
 - **Reading settings ("Aa")** slide up from the bottom of the screen. Swipe the sheet down to close it.
 - **Remembers your place** in every book, down to the spot on the page.
