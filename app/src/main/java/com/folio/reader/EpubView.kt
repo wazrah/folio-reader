@@ -493,12 +493,29 @@ window.__folio = (function(){
         val b = book
         if (url.host != HOST || b == null) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, ByteArrayInputStream(ByteArray(0)))
         val path = EpubBook.normalize(url.path ?: "")
+        if (b.spineIndexOf(path) >= 0) {
+            // A chapter: read it whole, so that one missing or damaged in the file shows a few
+            // words saying so (and the reader can turn on to the next) instead of an empty page.
+            val bytes = try { b.open(path)?.use { it.readBytes() } } catch (e: Exception) { null }
+                ?: return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(brokenChapter()))
+            var type = b.mediaType(path)
+            if (url.getQueryParameter("lenient") != null || type == "application/octet-stream") type = "text/html"
+            return WebResourceResponse(type, "utf-8", ByteArrayInputStream(bytes))
+        }
         val stream = try { b.open(path) } catch (e: Exception) { null }
             ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, ByteArrayInputStream(ByteArray(0)))
         var type = b.mediaType(path)
         if (url.getQueryParameter("lenient") != null || type == "application/octet-stream" && path.endsWith("htm", true)) type = "text/html"
         if (type.endsWith("javascript")) return WebResourceResponse("text/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
         return WebResourceResponse(type, if (type.startsWith("text/") || type.contains("xml")) "utf-8" else null, stream)
+    }
+
+    /** The page shown in place of a chapter that can't be read from the book's file. */
+    private fun brokenChapter(): ByteArray {
+        val t = TextUtils.htmlEncode(context.getString(R.string.chapter_broken))
+        val m = TextUtils.htmlEncode(context.getString(R.string.chapter_broken_body))
+        return ("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>$t</title></head>" +
+            "<body dir=\"auto\"><div style=\"margin-top:30vh;text-align:center\"><h2>$t</h2><p>$m</p></div></body></html>").toByteArray()
     }
 
     private fun onLoaded(url: String) {
@@ -860,21 +877,26 @@ window.__folio = (function(){
         step(if (forward) 1 else -1)
     }
 
+    private var closedMenu = false
+
     private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
+        // Taps act at once: a double tap in the middle does nothing here, so there is no need to
+        // wait out the double-tap time before opening or closing the menu.
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (menuOpen) return false
+            if (menuOpen) { listener?.onMenuTap(); closedMenu = true; return true }
+            closedMenu = false
             val z = zone(e.x)
-            if (z != 0) { linkOr(e.x, e.y) { tapTurn(z) }; return true }
-            return false
+            if (z != 0) linkOr(e.x, e.y) { tapTurn(z) } else linkOr(e.x, e.y) { listener?.onMenuTap() }
+            return true
         }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (menuOpen) { listener?.onMenuTap(); return true }
-            if (zone(e.x) == 0) linkOr(e.x, e.y) { listener?.onMenuTap() }
+            closedMenu = false
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (menuOpen) return true
+            // the second tap of one that closed the menu
+            if (closedMenu || menuOpen) { closedMenu = false; return true }
             val z = zone(e.x)
             if (z != 0) tapTurn(z)
             return true

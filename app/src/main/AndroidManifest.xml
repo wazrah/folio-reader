@@ -3,6 +3,7 @@
 
     <application
         android:allowBackup="true"
+        android:enableOnBackInvokedCallback="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"
@@ -17,11 +18,24 @@
             android:name=".LibraryActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!--
+            "Open with" and "Share" land here and are passed on to the library in Folio's own task.
+            Besides the usual types, it takes the older names some apps use for PDF and EPUB.
+        -->
+        <activity
+            android:name=".OpenActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -29,13 +43,48 @@
                 <data android:scheme="content" />
                 <data android:scheme="file" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-pdf" />
+                <data android:mimeType="application/vnd.pdf" />
+                <data android:mimeType="application/acrobat" />
+                <data android:mimeType="text/pdf" />
+                <data android:mimeType="text/x-pdf" />
                 <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/epub" />
+                <data android:mimeType="application/x-epub+zip" />
+                <!-- some apps send books without saying what they are; Folio looks inside and turns away anything else -->
+                <data android:mimeType="application/octet-stream" />
             </intent-filter>
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-pdf" />
+                <data android:mimeType="application/vnd.pdf" />
+                <data android:mimeType="application/acrobat" />
+                <data android:mimeType="text/pdf" />
+                <data android:mimeType="text/x-pdf" />
                 <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/epub" />
+                <data android:mimeType="application/x-epub+zip" />
+                <!-- some apps send books without saying what they are; Folio looks inside and turns away anything else -->
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <!-- several files shared at once (a mix of PDF and EPUB comes as application/*) -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/pdf" />
+                <data android:mimeType="application/x-pdf" />
+                <data android:mimeType="application/vnd.pdf" />
+                <data android:mimeType="application/acrobat" />
+                <data android:mimeType="text/pdf" />
+                <data android:mimeType="text/x-pdf" />
+                <data android:mimeType="application/epub+zip" />
+                <data android:mimeType="application/epub" />
+                <data android:mimeType="application/x-epub+zip" />
+                <!-- some apps send books without saying what they are; Folio looks inside and turns away anything else -->
+                <data android:mimeType="application/octet-stream" />
+                <data android:mimeType="application/*" />
             </intent-filter>
         </activity>
 

@@ -233,6 +233,9 @@ class ReaderView(context: Context) : View(context) {
     private var selPending: PointF? = null
     private var selGen = 0
     private var swallowTap = false
+    /** A tap in the middle opens the menu after a short wait (a second tap in time zooms instead). */
+    private var menuSoonFired = false
+    private val menuSoon = Runnable { menuSoonFired = true; listener?.onMenuTap() }
     private val hlPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val markPath = Path()
     private val hlPath = Path().apply { fillType = Path.FillType.WINDING }
@@ -305,6 +308,16 @@ class ReaderView(context: Context) : View(context) {
         } else {
             spreads[cur][0] to 0f
         }
+    }
+
+    /**
+     * The page being read, for a bookmark: in a two-page spread, its first page (after turning back
+     * the reader lands on the spread's last page, which is not the one you mean); in Folio mode, the
+     * page in focus; in scroll mode, the page at the top.
+     */
+    fun focusPage(): Int {
+        if (!laidOut || scrollMode) return position().first
+        return if (folioActive(cur)) currentRange().first else spreads[cur][0]
     }
 
     /** Last page that is on screen: the right page of a spread, or the bottom of the screen in scroll mode. */
@@ -667,7 +680,21 @@ class ReaderView(context: Context) : View(context) {
         curlAnim?.end()
         peekAnim?.end()
         if (curlDragging || peekDragging) return
-        if (zoom > 1f) { zoom = 1f; sx = 0f; sy = 0f; patches.clear() }
+        if (zoom > 1f) {
+            val next = cur + d
+            if (!folioActive(cur) && spreadExists(next)) {
+                // Zoomed in: turn straight away and keep the zoom and the column you're reading,
+                // starting at the top of the next page (the bottom, going back).
+                cur = next
+                peekT = if (d > 0) 0f else 1f
+                sy = if (d > 0) 0f else maxY()
+                patches.clear()
+                clamp()
+                afterMove()
+                return
+            }
+            zoom = 1f; sx = 0f; sy = 0f; patches.clear()
+        }
         // Folio mode: first slide across to the other page of this spread, then turn the page.
         if (folioActive(cur)) {
             if (d > 0 && peekT < 0.5f) { animatePeek(1f); return }
@@ -1471,7 +1498,11 @@ class ReaderView(context: Context) : View(context) {
                 // a tap anywhere puts the picked text (or the open highlight) away
                 clearSelection(); swallowTap = true; return true
             }
-            if (menuOpen || !laidOut) return false
+            if (menuOpen && laidOut) {
+                // the menu is open: a tap anywhere closes it, at once
+                listener?.onMenuTap(); swallowTap = true; return true
+            }
+            if (!laidOut) return false
             highlightAt(e.x, e.y)?.let { h ->
                 if (!canPick()) return@let
                 activeHl = h
@@ -1482,17 +1513,27 @@ class ReaderView(context: Context) : View(context) {
             }
             val z = zone(e.x)
             if (z != 0) { tapTurn(z); return true }
+            // The middle: open the menu without waiting out the whole double-tap time (about 0.3 s).
+            // Most double taps land well inside this shorter wait.
+            removeCallbacks(menuSoon)
+            menuSoonFired = false
+            postDelayed(menuSoon, 160)
             return false
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (swallowTap) { swallowTap = false; return true }
+            if (menuSoonFired) { menuSoonFired = false; return true }
+            removeCallbacks(menuSoon)
             if (menuOpen || zone(e.x) == 0 || !laidOut) listener?.onMenuTap()
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             if (swallowTap) { swallowTap = false; return true }
+            removeCallbacks(menuSoon)
+            // a slow double tap: the menu had already opened, so put it away again and zoom
+            if (menuSoonFired) { menuSoonFired = false; listener?.onMenuTap() }
             if (menuOpen || !laidOut) return true
             val z = zone(e.x)
             if (z != 0) tapTurn(z) else toggleZoom(e.x, e.y)
@@ -1653,6 +1694,7 @@ class ReaderView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         turnAnim?.cancel(); zoomAnim?.cancel(); curlAnim?.cancel(); peekAnim?.cancel()
+        removeCallbacks(menuSoon)
     }
 
     // =====================================================================

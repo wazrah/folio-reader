@@ -14,7 +14,7 @@
 
     <!-- library -->
     <string name="library">المكتبة</string>
-    <string name="search_books">ابحث في كتبك…</string>
+    <string name="search_books">ابحث بالعنوان أو المؤلف…</string>
     <string name="tab_all">الكل</string>
     <string name="tab_reading">قيد القراءة</string>
     <string name="tab_finished">مكتملة</string>
@@ -87,6 +87,7 @@
         <item quantity="other">%d إشارة مرجعية</item>
     </plurals>
     <string name="couldnt_add">تعذّرت إضافة الملف</string>
+    <string name="couldnt_add_some">تعذّرت إضافة بعض الملفات</string>
     <plurals name="books_added">
         <item quantity="zero">لم يُضف أي كتاب.</item>
         <item quantity="one">أُضيف كتاب واحد إلى مكتبتك.</item>
@@ -156,6 +157,7 @@
     <string name="texture">ملمس الورق</string>
     <string name="volume_keys">أزرار الصوت تقلب الصفحات</string>
     <string name="keep_screen_on">إبقاء الشاشة مضاءة</string>
+    <string name="keep_screen_on_sub">أثناء القراءة. وبعد %1$d دقائق دون لمس يمكن أن تنطفئ.</string>
 
     <!-- page colours -->
     <string name="pc_white">أبيض</string>
@@ -278,4 +280,15 @@
     <string name="search_next">النتيجة التالية</string>
     <string name="close_search">إغلاق البحث</string>
     <string name="search_results">نتائج البحث</string>
+
+    <!-- a book's details -->
+    <string name="edit_details">تعديل العنوان والمؤلف</string>
+    <string name="edit_details_sub">غيّر اسم الكتاب، أو اكتب اسم مؤلفه</string>
+    <string name="book_title">العنوان</string>
+    <string name="book_author">المؤلف</string>
+    <string name="title_needed">لا بد للكتاب من عنوان</string>
+    <string name="details_saved">تم الحفظ</string>
+    <string name="save">حفظ</string>
+    <string name="chapter_broken">تعذّرت قراءة هذا الفصل</string>
+    <string name="chapter_broken_body">هذا الجزء من ملف الكتاب مفقود أو تالف. اقلب الصفحة لتنتقل إلى الفصل التالي.</string>
 </resources>

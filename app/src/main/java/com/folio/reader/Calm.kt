@@ -92,7 +92,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
-        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN,
+        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -131,6 +131,17 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
             }
             Kind.CLOSE -> { line(canvas, 6.5f, 6.5f, 17.5f, 17.5f); line(canvas, 17.5f, 6.5f, 6.5f, 17.5f) }
             Kind.UP -> poly(canvas, 6f, 15f, 12f, 9f, 18f, 15f)
+            Kind.PEN -> {
+                path.reset(); path.moveTo(15.5f, 5f); path.lineTo(19f, 8.5f); path.lineTo(8.5f, 19f)
+                path.lineTo(4.5f, 19.5f); path.lineTo(5f, 15.5f); path.close()
+                canvas.drawPath(path, p)
+                line(canvas, 13f, 7.5f, 16.5f, 11f)
+            }
+            Kind.PERSON -> {
+                canvas.drawCircle(12f, 8.5f, 3.8f, p)
+                path.reset(); path.moveTo(4.5f, 20f); path.quadTo(5f, 14f, 12f, 14f); path.quadTo(19f, 14f, 19.5f, 20f)
+                canvas.drawPath(path, p)
+            }
             Kind.DOWN -> poly(canvas, 6f, 9f, 12f, 15f, 18f, 9f)
             Kind.CHECK -> poly(canvas, 5f, 12.5f, 10f, 17.5f, 19f, 7f)
             Kind.LOCK -> {

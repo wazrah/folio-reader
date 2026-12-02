@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.text.Editable
+import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
@@ -21,6 +22,8 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.ViewOutlineProvider
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -267,8 +270,9 @@ class LibraryActivity : Activity() {
     private fun renderGrid() {
         if (!::grid.isInitialized) return
         val tab = tabs.selected
-        val q = query.lowercase()
-        var list = books.filter { q.isEmpty() || it.title.lowercase().contains(q) }
+        // the same matching as search inside a book: capitals, accents and Arabic vowel marks don't count
+        val q = Find.key(query)
+        var list = books.filter { q.isEmpty() || Find.fold(it.title).text.contains(q) || (it.author?.let { a -> Find.fold(a).text.contains(q) } == true) }
         list = when (tab) {
             1 -> list.filter(::isReading)
             2 -> list.filter(::isFinished)
@@ -439,8 +443,9 @@ class LibraryActivity : Activity() {
     private fun bookOptions(b: Book) {
         val d = CalmDialog(this, c, sheet = true)
             .title(b.title)
-            .message(if (b.lastOpenedAt > 0 && b.pageCount > 0) whereLine(b) else getString(R.string.not_opened))
+            .message(listOfNotNull(b.author, if (b.lastOpenedAt > 0 && b.pageCount > 0) whereLine(b) else getString(R.string.not_opened)).joinToString("  ·  "))
         d.row(LineIcon.Kind.BOOK, getString(R.string.open)) { openBook(b.id) }
+        d.row(LineIcon.Kind.PEN, getString(R.string.edit_details), getString(R.string.edit_details_sub)) { editDetails(b) }
         if (Secrets.has(this, b.id)) {
             d.row(LineIcon.Kind.KEY, getString(R.string.forget_pw), getString(R.string.forget_pw_sub)) {
                 Secrets.forget(this, b.id)
@@ -450,6 +455,44 @@ class LibraryActivity : Activity() {
         }
         d.row(LineIcon.Kind.TRASH, getString(R.string.remove_from_library), getString(R.string.remove_sub)) { confirmRemove(b) }
         d.show()
+    }
+
+    /** Rename a book and set its author. Kept even when the book's own say otherwise. */
+    private fun editDetails(b: Book) {
+        val title = InputPill(this, c, LineIcon.Kind.BOOK, getString(R.string.book_title), null)
+        title.edit.setText(b.title)
+        title.edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        title.edit.imeOptions = EditorInfo.IME_ACTION_NEXT
+        val author = InputPill(this, c, LineIcon.Kind.PERSON, getString(R.string.book_author), null)
+        author.edit.setText(b.author ?: "")
+        author.edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS
+        author.edit.imeOptions = EditorInfo.IME_ACTION_DONE
+        // each box says what it is for, also once it has text in it
+        fun label(s: String) = calmText(s, 12.5f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(6), 0, 0, dp(8)) }
+        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.PEN).title(getString(R.string.edit_details))
+        dlg.add(label(getString(R.string.book_title)), 20)
+        dlg.add(title, 0)
+        dlg.add(label(getString(R.string.book_author)), 16)
+        dlg.add(author, 0)
+        val save = save@{
+            val t = title.edit.text.toString().trim().replace(Regex("\\s+"), " ")
+            if (t.isEmpty()) { title.edit.error = getString(R.string.title_needed); title.edit.requestFocus(); return@save }
+            val a = author.edit.text.toString().trim().replace(Regex("\\s+"), " ").ifEmpty { null }
+            dlg.dismiss()
+            // read it again: the book may have moved on since the sheet was opened
+            val now = Library.get(this, b.id) ?: return@save
+            if (now.title == t && now.author == a) return@save
+            now.title = t; now.author = a; now.named = true
+            Library.save(this, now)
+            refresh()
+            notice(getString(R.string.details_saved))
+        }
+        dlg.actions(getString(R.string.cancel), primary = getString(R.string.save), primaryIcon = null, autoDismiss = false) { save() }
+        author.edit.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_DONE) { save(); true } else false }
+        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dlg.show()
+        title.edit.requestFocus()
+        title.edit.setSelection(title.edit.text.length)
     }
 
     private fun confirmRemove(b: Book) {
@@ -499,13 +542,16 @@ class LibraryActivity : Activity() {
     private fun handleIntent(i: Intent?) {
         if (i == null) return
         if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
-        val uri: Uri? = when (i.action) {
-            Intent.ACTION_VIEW -> i.data
-            Intent.ACTION_SEND -> i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            else -> null
+        val uris: List<Uri> = when (i.action) {
+            Intent.ACTION_VIEW -> listOfNotNull(i.data)
+            Intent.ACTION_SEND -> listOfNotNull(i.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java) ?: i.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri)
+            Intent.ACTION_SEND_MULTIPLE -> i.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)?.filterNotNull()
+                ?: i.clipData?.let { cd -> (0 until cd.itemCount).mapNotNull { cd.getItemAt(it).uri } }
+                ?: emptyList()
+            else -> emptyList()
         }
-        if (uri != null) {
-            importUris(listOf(uri))
+        if (uris.isNotEmpty()) {
+            importUris(uris.distinct())
             setIntent(Intent(Intent.ACTION_MAIN)) // don't import it again if the activity is recreated
         }
     }
@@ -528,12 +574,18 @@ class LibraryActivity : Activity() {
                 if (isDestroyed) return@runOnUiThread
                 hideBusy()
                 refresh()
-                if (error != null) notice(getString(R.string.couldnt_add), error, ok = false)
-                if (added.size == 1) openBook(added[0])
-                else if (added.size > 1) notice(getString(R.string.all_set), resources.getQuantityString(R.plurals.books_added, added.size, added.size))
+                when {
+                    added.isEmpty() -> if (error != null) notice(getString(R.string.couldnt_add), error, ok = false)
+                    uris.size == 1 -> openBook(added[0])
+                    error == null -> notice(getString(R.string.all_set), resources.getQuantityString(R.plurals.books_added, added.size, added.size))
+                    // some went in, some didn't: say both
+                    else -> notice(getString(R.string.couldnt_add_some), resources.getQuantityString(R.plurals.books_added, added.size, added.size) + " " + error, ok = false)
+                }
             }
         }
     }
+
+    private fun looksLikeBook(head: String) = head.startsWith("PK") || head.contains("%PDF")
 
     /** Copies the PDF / EPUB into private storage (so it can always be reopened) and returns its id. */
     private fun importOne(uri: Uri): String {
@@ -555,6 +607,8 @@ class LibraryActivity : Activity() {
                             val k = min(n, head.size - headLen)
                             System.arraycopy(buf, 0, head, headLen, k)
                             headLen += k
+                            // a file sent as just "data" that is plainly not a book: stop before copying it all
+                            if (headLen == head.size && !looksLikeBook(String(head, 0, headLen, Charsets.ISO_8859_1))) throw UserError(R.string.err_not_supported)
                         }
                         md.update(buf, 0, n)
                         out.write(buf, 0, n)
@@ -594,10 +648,16 @@ class LibraryActivity : Activity() {
                 }
                 // a PDF's direction is judged from its text the first time it is opened
                 Library.save(this, Book(id = id, title = title, addedAt = System.currentTimeMillis(), format = format, author = author, rtl = rtl, rtlChecked = format == "epub"))
-            } else if (format == "epub" && !Library.thumb(this, id).exists()) {
+                // the cover shows in the library straight away (a locked PDF's comes when it is opened)
+                if (format == "pdf") PdfDoc.drawCover(dest, Library.thumb(this, id))
+            } else if (!Library.thumb(this, id).exists()) {
                 // Added again after a restore: the backup kept its place, highlights and settings,
                 // but not the book or its cover, so draw the cover again.
-                try { EpubBook.open(dest).use { saveCover(it) } } catch (_: Exception) {}
+                if (format == "epub") {
+                    try { EpubBook.open(dest).use { saveCover(it) } } catch (_: Exception) {}
+                } else {
+                    PdfDoc.drawCover(dest, Library.thumb(this, id))
+                }
             }
             return id
         } finally {

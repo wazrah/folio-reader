@@ -25,6 +25,8 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import java.io.FileOutputStream
 import java.text.DateFormat
 import java.util.Date
@@ -85,6 +87,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         settings = Settings(this)
         val id = intent.getStringExtra(EXTRA_ID)
         book = id?.let { Library.get(this, it) } ?: run { finish(); return }
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         look = Themes.look(settings)
         c = CalmColors(look.dark)
         notes = Notes.load(this, book.id)
@@ -119,6 +122,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !menuShown) hideSystemBars()
+        if (hasFocus) keepAwake()
     }
 
     override fun onPause() {
@@ -135,14 +139,17 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         doc = null
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    /**
+     * Back closes what is open (picked text, the settings sheet, the menu, the search bar), and
+     * otherwise the book. Android 16 no longer calls onBackPressed, so this is a back callback.
+     */
+    private val back = OnBackInvokedCallback {
         when {
             markCard != null -> reader.clearSelection()
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
-            search.active -> search.close()
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+            ::search.isInitialized && search.active -> search.close()
+            else -> finish()
         }
     }
 
@@ -563,9 +570,37 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         window.insetsController?.setSystemBarsAppearance(if (look.dark) 0 else mask, mask)
     }
 
+    /**
+     * "Keep screen on" holds the screen on while you read: every touch, page turn or key press
+     * starts the time again, and after [KEEP_AWAKE_MINUTES] without one the phone's own screen
+     * timeout takes over, so a book left open doesn't keep the screen lit until the battery runs out.
+     */
     private fun applyKeepScreen() {
-        if (settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        screenHeld = false
+        root.removeCallbacks(letScreenSleep)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepAwake()
+    }
+
+    private var screenHeld = false
+    private val letScreenSleep = Runnable {
+        screenHeld = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun keepAwake() {
+        if (!::settings.isInitialized || !::root.isInitialized || !settings.keepScreenOn) return
+        if (!screenHeld) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screenHeld = true
+        }
+        root.removeCallbacks(letScreenSleep)
+        root.postDelayed(letScreenSleep, KEEP_AWAKE_MINUTES * 60_000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        keepAwake()
     }
 
     private fun hideSystemBars() {
@@ -710,7 +745,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             notes.bookmarks.removeAll(here.toSet())
             notice(getString(R.string.bookmark_removed))
         } else {
-            val page = reader.position().first.coerceIn(first, last)
+            val page = reader.focusPage().coerceIn(first, last)
             notes.bookmarks += Bookmark(page, System.currentTimeMillis())
             notice(getString(R.string.bookmarked), getString(R.string.page_n, page + 1))
         }
@@ -1029,8 +1064,15 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
         if (book.encrypted) {
-            toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
-                if (v) Session.passwords[book.id]?.let { Secrets.put(this, book.id, it) } else Secrets.forget(this, book.id)
+            var remember: CalmToggle? = null
+            remember = toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
+                if (!v) { Secrets.forget(this, book.id); return@toggleRow }
+                val pw = Session.passwords[book.id]
+                if (pw == null || !Secrets.put(this, book.id, pw)) {
+                    // the phone's secure storage said no: say so, and put the switch back
+                    remember?.checked = false
+                    notice(getString(R.string.pw_save_failed), getString(R.string.pw_save_failed_body), ok = false)
+                }
             }
         }
 
@@ -1040,7 +1082,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_pdf), settings.grayscale) { settings.grayscale = it; reader.setLook(look, it, settings.texture) }
         toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, getString(R.string.keep_screen_on), null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
 
     private var swatchRow: HorizontalScrollView? = null
@@ -1137,7 +1179,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         return g
     }
 
-    private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+    private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit): CalmToggle {
         if (group.childCount > 0) {
             group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
         }
@@ -1154,5 +1196,6 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(toggle)
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return toggle
     }
 }

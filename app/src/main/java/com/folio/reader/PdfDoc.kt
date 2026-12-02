@@ -60,6 +60,36 @@ class PdfDoc private constructor(
     companion object {
         private const val TAG = "PdfDoc"
 
+        /**
+         * Any thread. Draws the first page of [file] at 360 px wide into [out] (JPEG), for the
+         * library, without opening a reader. False when it can't: a locked PDF gets its cover
+         * the first time it is opened with its password.
+         */
+        fun drawCover(file: File, out: File): Boolean {
+            val tmp = File(out.path + ".tmp")
+            return try {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { r ->
+                        if (r.pageCount == 0) return false
+                        r.openPage(0).use { pg ->
+                            val w = 360
+                            val h = (w.toLong() * max(1, pg.height) / max(1, pg.width)).toInt().coerceIn(1, 4 * w)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(Color.WHITE)
+                            pg.render(bmp, null, Matrix().apply { setScale(w / max(1, pg.width).toFloat(), h / max(1, pg.height).toFloat()) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            java.io.FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                            bmp.recycle()
+                        }
+                    }
+                }
+                tmp.renameTo(out) || run { tmp.delete(); false }
+            } catch (e: Throwable) {
+                // a password, or a file PDFium can't read
+                tmp.delete()
+                false
+            }
+        }
+
         /** [sampleText]: also read some of the book's text into [textSample]. */
         fun open(file: File, password: String?, sampleText: Boolean = false, cb: (Result<PdfDoc>) -> Unit) {
             val ex = Executors.newSingleThreadExecutor { r -> Thread(r, "pdf-render") }
