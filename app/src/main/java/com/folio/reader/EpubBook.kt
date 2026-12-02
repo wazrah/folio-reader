@@ -1,0 +1,371 @@
+package com.folio.reader
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Xml
+import org.xmlpull.v1.XmlPullParser
+import java.io.Closeable
+import java.io.File
+import java.io.InputStream
+import java.util.zip.ZipFile
+
+class EpubException(message: String) : Exception(message)
+
+/**
+ * A read-only view of an EPUB (2 or 3) file: metadata, reading order (spine), table of
+ * contents and cover. Content files are streamed straight out of the zip.
+ */
+class EpubBook private constructor(private val zip: ZipFile) : Closeable {
+
+    class SpineItem(val path: String, val size: Long)
+    class TocEntry(val title: String, val path: String, val anchor: String?, val depth: Int)
+
+    var title = ""
+        private set
+    var author: String? = null
+        private set
+    var spine: List<SpineItem> = emptyList()
+        private set
+    var toc: List<TocEntry> = emptyList()
+        private set
+    /** Page progression right-to-left (Arabic, Hebrew, manga). */
+    var rtl = false
+        private set
+    /** Fixed-layout book: every spine item is one designed page. */
+    var fixedLayout = false
+        private set
+    var coverPath: String? = null
+        private set
+
+    private val mediaTypes = HashMap<String, String>()
+    private val spineIndex = HashMap<String, Int>()
+    private var starts = DoubleArray(0)
+    private var totalSize = 1.0
+
+    fun spineIndexOf(path: String): Int = spineIndex[path] ?: -1
+    fun open(path: String): InputStream? = zip.getEntry(path)?.let { zip.getInputStream(it) }
+    fun mediaType(path: String): String = mediaTypes[path] ?: guessType(path)
+
+    /** Where chapter [i] starts in the book, 0..1, weighted by text size. */
+    fun chapterStart(i: Int): Double = if (i in starts.indices) starts[i] else 1.0
+    fun chapterWeight(i: Int): Double = if (i in spine.indices) spine[i].size / totalSize else 0.0
+
+    /** Overall progress for being on [page] (0-based) of [pages] in chapter [i]. */
+    fun progress(i: Int, page: Int, pages: Int): Float =
+        (chapterStart(i) + chapterWeight(i) * ((page + 1).toDouble() / pages.coerceAtLeast(1))).toFloat().coerceIn(0f, 1f)
+
+    /** Inverse of [progress]: which chapter and how far into it. */
+    fun locate(progress: Float): Pair<Int, Float> {
+        if (spine.isEmpty()) return 0 to 0f
+        val p = progress.toDouble().coerceIn(0.0, 1.0)
+        var i = spine.size - 1
+        while (i > 0 && starts[i] > p) i--
+        val w = chapterWeight(i)
+        return i to (if (w > 0) ((p - starts[i]) / w).toFloat().coerceIn(0f, 0.999f) else 0f)
+    }
+
+    /** Best table-of-contents title for chapter [i]. */
+    fun chapterTitle(i: Int): String? {
+        if (i !in spine.indices) return null
+        // exact match first, then the closest earlier chapter that has an entry
+        var k = i
+        while (k >= 0) {
+            val path = spine[k].path
+            toc.firstOrNull { it.path == path }?.let { return it.title }
+            k--
+        }
+        return null
+    }
+
+    fun coverBitmap(maxWidth: Int): Bitmap? {
+        val path = coverPath ?: return null
+        if (mediaType(path).contains("svg")) return null
+        return try {
+            // (a bounds-only decode always returns null; the size lands in `bounds`)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            val s = open(path) ?: return null
+            s.use { BitmapFactory.decodeStream(it, null, bounds) }
+            if (bounds.outWidth <= 0) return null
+            var sample = 1
+            while (bounds.outWidth / (sample * 2) >= maxWidth) sample *= 2
+            open(path)?.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    override fun close() {
+        try { zip.close() } catch (_: Exception) {}
+    }
+
+    // =====================================================================
+    // Parsing
+    // =====================================================================
+
+    private class Item(val id: String, val path: String, val type: String, val props: String)
+
+    private fun parse() {
+        checkDrm()
+        var opfPath: String? = null
+        val container = open("META-INF/container.xml") ?: throw EpubException("This EPUB is missing META-INF/container.xml.")
+        container.use { xml(it) { p -> if (p.eventType == XmlPullParser.START_TAG && p.name == "rootfile" && opfPath == null) opfPath = p.getAttributeValue(null, "full-path") } }
+        val opf = opfPath?.let { normalize(it) } ?: throw EpubException("This EPUB doesn't say where its contents are.")
+        val base = dirOf(opf)
+
+        val items = LinkedHashMap<String, Item>()
+        val spineIds = ArrayList<String>()
+        var tocId: String? = null
+        var coverId: String? = null
+        var t: String? = null
+        var a: String? = null
+        var inTitle = false
+        var inCreator = false
+        var inLayoutMeta = false
+        val opfStream = open(opf) ?: throw EpubException("This EPUB's package file is missing.")
+        opfStream.use {
+            xml(it) { p ->
+                when (p.eventType) {
+                    XmlPullParser.START_TAG -> when (p.name) {
+                        "title" -> if (t == null) inTitle = true
+                        "creator" -> if (a == null) inCreator = true
+                        "meta" -> {
+                            if (p.getAttributeValue(null, "name") == "cover") coverId = p.getAttributeValue(null, "content")
+                            if (p.getAttributeValue(null, "property") == "rendition:layout") inLayoutMeta = true
+                        }
+                        "item" -> {
+                            val id = p.getAttributeValue(null, "id") ?: ""
+                            val href = p.getAttributeValue(null, "href")
+                            if (href != null) {
+                                val path = resolve(base, href)
+                                val type = p.getAttributeValue(null, "media-type") ?: guessType(path)
+                                items[id] = Item(id, path, type, p.getAttributeValue(null, "properties") ?: "")
+                                mediaTypes[path] = type
+                            }
+                        }
+                        "spine" -> {
+                            tocId = p.getAttributeValue(null, "toc")
+                            rtl = p.getAttributeValue(null, "page-progression-direction") == "rtl"
+                        }
+                        "itemref" -> p.getAttributeValue(null, "idref")?.let { id -> spineIds += id }
+                    }
+                    XmlPullParser.TEXT -> {
+                        if (inTitle) t = (t ?: "") + p.text
+                        if (inCreator) a = (a ?: "") + p.text
+                        if (inLayoutMeta && p.text.trim() == "pre-paginated") fixedLayout = true
+                    }
+                    XmlPullParser.END_TAG -> when (p.name) {
+                        "title" -> inTitle = false
+                        "creator" -> inCreator = false
+                        "meta" -> inLayoutMeta = false
+                    }
+                }
+            }
+        }
+        title = t?.trim()?.replace(Regex("\\s+"), " ") ?: ""
+        author = a?.trim()?.takeIf { it.isNotEmpty() }
+
+        val sp = ArrayList<SpineItem>()
+        for (id in spineIds) {
+            val item = items[id] ?: continue
+            val entry = zip.getEntry(item.path) ?: continue
+            if (!(item.type.contains("html") || item.type.contains("xml") || item.type.contains("svg"))) continue
+            spineIndex[item.path] = sp.size
+            sp += SpineItem(item.path, entry.size.coerceAtLeast(512))
+        }
+        if (sp.isEmpty()) throw EpubException("This EPUB has no readable chapters.")
+        spine = sp
+        totalSize = sp.sumOf { it.size.toDouble() }.coerceAtLeast(1.0)
+        starts = DoubleArray(sp.size)
+        var acc = 0.0
+        for (i in sp.indices) { starts[i] = acc / totalSize; acc += sp[i].size }
+
+        coverPath = items.values.firstOrNull { "cover-image" in it.props.split(' ') }?.path
+            ?: coverId?.let { items[it] }?.takeIf { it.type.startsWith("image/") }?.path
+            ?: items.values.firstOrNull { it.type.startsWith("image/") && (it.id.contains("cover", true) || it.path.contains("cover", true)) }?.path
+
+        val nav = items.values.firstOrNull { "nav" in it.props.split(' ') }
+        toc = try {
+            when {
+                nav != null -> parseNav(nav.path).ifEmpty { tocId?.let { items[it] }?.let { parseNcx(it.path) } ?: emptyList() }
+                tocId != null && items[tocId] != null -> parseNcx(items[tocId]!!.path)
+                else -> items.values.firstOrNull { it.type.contains("ncx") }?.let { parseNcx(it.path) } ?: emptyList()
+            }
+        } catch (e: Exception) {
+            emptyList()
+        }
+    }
+
+    /** EPUB 3 navigation document: the <nav epub:type="toc"> list. */
+    private fun parseNav(path: String): List<TocEntry> {
+        val dir = dirOf(path)
+        val out = ArrayList<TocEntry>()
+        val stream = open(path) ?: return out
+        var navDepth = 0
+        var inToc = false
+        var tocNavDepth = -1
+        var olDepth = 0
+        var href: String? = null
+        val text = StringBuilder()
+        var inA = false
+        stream.use {
+            xml(it) { p ->
+                when (p.eventType) {
+                    XmlPullParser.START_TAG -> when (p.name) {
+                        "nav" -> {
+                            navDepth++
+                            val type = p.getAttributeValue("http://www.idpf.org/2007/ops", "type") ?: p.getAttributeValue(null, "type") ?: ""
+                            if (!inToc && out.isEmpty() && ("toc" in type.split(' ') || type.isEmpty())) { inToc = true; tocNavDepth = navDepth }
+                        }
+                        "ol" -> if (inToc) olDepth++
+                        "a" -> if (inToc) { inA = true; href = p.getAttributeValue(null, "href"); text.setLength(0) }
+                    }
+                    XmlPullParser.TEXT -> if (inA) text.append(p.text)
+                    XmlPullParser.END_TAG -> when (p.name) {
+                        "a" -> if (inA) {
+                            inA = false
+                            val h = href
+                            val label = text.toString().trim().replace(Regex("\\s+"), " ")
+                            if (h != null && label.isNotEmpty() && !h.startsWith("http")) {
+                                out += TocEntry(label, resolve(dir, h), h.substringAfter('#', "").ifEmpty { null }, (olDepth - 1).coerceAtLeast(0))
+                            }
+                        }
+                        "ol" -> if (inToc) olDepth--
+                        "nav" -> { if (inToc && navDepth == tocNavDepth) inToc = false; navDepth-- }
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** EPUB 2 NCX table of contents. */
+    private fun parseNcx(path: String): List<TocEntry> {
+        val dir = dirOf(path)
+        val out = ArrayList<TocEntry>()
+        val stream = open(path) ?: return out
+        var depth = 0
+        var inText = false
+        var inNavMap = false
+        var label = StringBuilder()
+        stream.use {
+            xml(it) { p ->
+                when (p.eventType) {
+                    XmlPullParser.START_TAG -> when (p.name) {
+                        "navMap" -> inNavMap = true
+                        "navPoint" -> if (inNavMap) { depth++; label = StringBuilder() }
+                        "text" -> if (inNavMap) inText = true
+                        "content" -> if (inNavMap) {
+                            val src = p.getAttributeValue(null, "src")
+                            val l = label.toString().trim().replace(Regex("\\s+"), " ")
+                            if (src != null && l.isNotEmpty()) out += TocEntry(l, resolve(dir, src), src.substringAfter('#', "").ifEmpty { null }, (depth - 1).coerceAtLeast(0))
+                        }
+                    }
+                    XmlPullParser.TEXT -> if (inText) label.append(p.text)
+                    XmlPullParser.END_TAG -> when (p.name) {
+                        "text" -> inText = false
+                        "navPoint" -> if (inNavMap) depth--
+                        "navMap" -> inNavMap = false
+                    }
+                }
+            }
+        }
+        return out
+    }
+
+    /** Refuse DRM-protected books up front (font obfuscation alone is fine). */
+    private fun checkDrm() {
+        if (zip.getEntry("META-INF/rights.xml") != null || zip.getEntry("META-INF/sinf.xml") != null) {
+            throw EpubException("This EPUB is DRM-protected, so it can only be opened in the store's own app.")
+        }
+        val enc = open("META-INF/encryption.xml") ?: return
+        val fontOnly = setOf("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC")
+        var drm = false
+        try {
+            enc.use {
+                xml(it) { p ->
+                    if (p.eventType == XmlPullParser.START_TAG && p.name == "EncryptionMethod") {
+                        val alg = p.getAttributeValue(null, "Algorithm") ?: ""
+                        if (alg !in fontOnly) drm = true
+                    }
+                }
+            }
+        } catch (_: Exception) {
+        }
+        if (drm) throw EpubException("This EPUB is DRM-protected, so it can only be opened in the store's own app.")
+    }
+
+    companion object {
+        fun open(file: File): EpubBook {
+            val zip = try { ZipFile(file) } catch (e: Exception) { throw EpubException("This file isn't a valid EPUB.") }
+            try {
+                val b = EpubBook(zip)
+                b.parse()
+                return b
+            } catch (e: EpubException) {
+                zip.close(); throw e
+            } catch (e: Exception) {
+                zip.close(); throw EpubException("Couldn't read this EPUB (${e.message ?: e.javaClass.simpleName}).")
+            }
+        }
+
+        /** True if [file] is a zip that looks like an EPUB. */
+        fun looksLikeEpub(file: File): Boolean = try {
+            ZipFile(file).use { z -> z.getEntry("META-INF/container.xml") != null }
+        } catch (e: Exception) {
+            false
+        }
+
+        fun resolve(baseDir: String, href: String): String {
+            val decoded = Uri.decode(href.substringBefore('#').substringBefore('?'))
+            if (decoded.startsWith("/")) return normalize(decoded)
+            return normalize(if (baseDir.isEmpty()) decoded else "$baseDir/$decoded")
+        }
+
+        fun normalize(path: String): String {
+            val out = ArrayList<String>()
+            for (seg in path.split('/')) when (seg) {
+                "", "." -> {}
+                ".." -> if (out.isNotEmpty()) out.removeAt(out.size - 1)
+                else -> out += seg
+            }
+            return out.joinToString("/")
+        }
+
+        fun dirOf(path: String) = path.substringBeforeLast('/', "")
+
+        fun guessType(path: String): String = when (path.substringAfterLast('.', "").lowercase()) {
+            "xhtml", "xht", "xml" -> "application/xhtml+xml"
+            "html", "htm" -> "text/html"
+            "css" -> "text/css"
+            "jpg", "jpeg" -> "image/jpeg"
+            "png" -> "image/png"
+            "gif" -> "image/gif"
+            "webp" -> "image/webp"
+            "svg" -> "image/svg+xml"
+            "ttf" -> "font/ttf"
+            "otf" -> "font/otf"
+            "woff" -> "font/woff"
+            "woff2" -> "font/woff2"
+            "ncx" -> "application/x-dtbncx+xml"
+            "js" -> "text/javascript"
+            else -> "application/octet-stream"
+        }
+
+        private inline fun xml(input: InputStream, handle: (XmlPullParser) -> Unit) {
+            val p = Xml.newPullParser()
+            p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, true)
+            try { p.setFeature("http://xmlpull.org/v1/doc/features.html#relaxed", true) } catch (_: Exception) {}
+            p.setInput(input, null)
+            while (true) {
+                handle(p)
+                if (p.eventType == XmlPullParser.END_DOCUMENT) break
+                try {
+                    p.next()
+                } catch (e: Exception) {
+                    break // keep whatever was parsed before the error
+                }
+            }
+        }
+    }
+}

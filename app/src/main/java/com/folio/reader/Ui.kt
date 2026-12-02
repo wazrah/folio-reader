@@ -26,7 +26,10 @@ class AspectFrame(context: Context, private val ratio: Float) : FrameLayout(cont
 /** ScrollView that never grows past a fraction of its parent's height or a max width. */
 class CappedScrollView(context: Context, private val maxHeightFrac: Float, private val maxWidthPx: Int) : ScrollView(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val parentH = (parent as? View)?.height?.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        // use the height offered right now (not the parent's old size), so folding/unfolding re-caps it
+        val offered = MeasureSpec.getSize(heightMeasureSpec)
+        val parentH = if (MeasureSpec.getMode(heightMeasureSpec) != MeasureSpec.UNSPECIFIED && offered > 0) offered
+            else resources.displayMetrics.heightPixels
         var w = MeasureSpec.getSize(widthMeasureSpec)
         if (maxWidthPx in 1 until w) w = maxWidthPx
         super.onMeasure(
@@ -52,5 +55,15 @@ class ProgressLine(context: Context) : View(context) {
             p.color = fillColor
             canvas.drawRoundRect(0f, 0f, maxOf(h, width * progress.coerceIn(0f, 1f)), h, h / 2, h / 2, p)
         }
+    }
+}
+
+/** FrameLayout that never measures wider than [maxWidthPx] (re-checked on every layout, e.g. after a fold). */
+class MaxWidthFrame(context: Context, private val maxWidthPx: Int) : FrameLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val w = MeasureSpec.getSize(widthMeasureSpec)
+        val capped = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && w > maxWidthPx + paddingLeft + paddingRight)
+            MeasureSpec.makeMeasureSpec(maxWidthPx + paddingLeft + paddingRight, MeasureSpec.EXACTLY) else widthMeasureSpec
+        super.onMeasure(capped, heightMeasureSpec)
     }
 }

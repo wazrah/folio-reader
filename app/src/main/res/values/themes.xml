@@ -2,6 +2,10 @@
     <style name="Theme.Folio" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/calm_bg</item>
+        <item name="android:colorAccent">#6B7F6E</item>
+        <item name="android:windowLightStatusBar">@bool/light_bars</item>
+        <item name="android:windowLightNavigationBar">@bool/light_bars</item>
     </style>
 
     <style name="Theme.Folio.Reader">

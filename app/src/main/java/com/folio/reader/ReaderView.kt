@@ -62,8 +62,9 @@ class ReaderView(context: Context) : View(context) {
     }
 
     var listener: Listener? = null
-    /** While the toolbar is open every tap just closes it. */
+    /** While the toolbar is open every tap just closes it (and the page footer hides). */
     var menuOpen = false
+        set(v) { field = v; invalidate() }
     var turnStyle = TURN_CURL
     var message: String? = "Opening…"
         set(v) { field = v; invalidate() }
@@ -99,6 +100,8 @@ class ReaderView(context: Context) : View(context) {
     private val spinePaint = Paint()
     private val shadePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var texturePaint: Paint? = null
+    private var textureCache: Paint? = null
+    private var textureDark = false
 
     // ---------------- safe area (camera cut-out) ----------------
     private var insetL = 0
@@ -189,6 +192,7 @@ class ReaderView(context: Context) : View(context) {
     }
     private val latestKey = HashMap<Int, String>()
     private val inFlight = HashSet<String>()
+    private val failures = HashMap<String, Int>()
     @Volatile private var wanted: Set<String> = emptySet()
 
     private class Patch(val page: Int, val zoom: Float, val rect: RectF, val bmp: Bitmap, val gen: Int)
@@ -209,7 +213,7 @@ class ReaderView(context: Context) : View(context) {
         ph = d.ph
         this.crop = crop
         cropGen++
-        cache.evictAll(); latestKey.clear(); patches.clear(); inFlight.clear()
+        cache.evictAll(); latestKey.clear(); patches.clear(); inFlight.clear(); failures.clear()
         reportedFirst = -1; reportedLast = -1
         message = if (count == 0) "This PDF has no pages" else null
         pendingPos = page to frac
@@ -248,7 +252,7 @@ class ReaderView(context: Context) : View(context) {
         // The underside of a sheet: a touch darker, with the text faintly showing through.
         backPaper = blend(paper, ink, if (dark) 0.07f else 0.04f)
         backPaint.colorFilter = ColorMatrixColorFilter(duotone(backPaper, blend(backPaper, ink, 0.22f), grayscale))
-        texturePaint = if (texture) makeTexture() else null
+        texturePaint = if (texture) (textureCache?.takeIf { textureDark == dark } ?: makeTexture().also { textureCache = it; textureDark = dark }) else null
         invalidate()
     }
 
@@ -259,11 +263,18 @@ class ReaderView(context: Context) : View(context) {
             val y = (sy + insetT) / zoom
             val p = pageAtY(y)
             p to ((y - tops[p]) / heights[p]).coerceIn(0f, 1f)
-        } else if (mixActive(cur) && peekT >= 0.5f) {
+        } else if (spreads[cur].size == 2 && peekT >= 0.5f) {
+            // the reader is on the spread's second page (Mix focus, or arrived on it by fold/unfold)
             spreads[cur][1] to 0f
         } else {
             spreads[cur][0] to 0f
         }
+    }
+
+    /** Last page that is on screen: the right page of a spread, or the bottom of the screen in scroll mode. */
+    fun lastVisiblePage(): Int {
+        if (!laidOut) return position().first
+        return if (scrollMode) pageAtY((sy + height - footerH) / zoom) else currentRange().second
     }
 
     fun currentRange(): Pair<Int, Int> {
@@ -478,8 +489,11 @@ class ReaderView(context: Context) : View(context) {
 
     private fun mixActive(s: Int) = peekRange(s) > 1f
 
-    /** Page rectangles (zoom 1, view coordinates) for one spread, in display order (left to right). */
-    private fun spreadRects(s: Int): List<Pair<Int, RectF>> {
+    /**
+     * Page rectangles (zoom 1, view coordinates) for one spread, in display order (left to right).
+     * [peek] is the Mix focus to lay it out with (0 = first page, 1 = second page).
+     */
+    private fun spreadRects(s: Int, peek: Float = peekT): List<Pair<Int, RectF>> {
         val pages = spreads[s]
         val a = spreadArea()
         val aw = a.width()
@@ -490,7 +504,7 @@ class ReaderView(context: Context) : View(context) {
         var x0 = a.left + (aw - total) / 2f
         if (mix && pages.size == 2 && total > aw + 1f) {
             // slide so the page being read is fully on screen, the other one peeking in
-            val dispT = if (rtl) 1f - peekT else peekT
+            val dispT = if (rtl) 1f - peek else peek
             x0 += (total - aw) / 2f * (1f - 2f * dispT)
         }
         var x = floor(x0)
@@ -578,7 +592,7 @@ class ReaderView(context: Context) : View(context) {
             TURN_SLIDE -> {
                 if (!mixActive(cur)) peekT = want
                 val dir = if ((d > 0) != rtl) -1f else 1f
-                animateSlide(dir * width) { cur = target; turnX = 0f; dragX = 0f; settlePeek(want); checkPage() }
+                animateSlide(dir * width) { cur = target; turnX = 0f; dragX = 0f; peekT = want; checkPage() }
             }
             else -> { cur = target; peekT = want; checkPage(); invalidate(); scheduleRender() }
         }
@@ -652,7 +666,7 @@ class ReaderView(context: Context) : View(context) {
         val commit = turnX != 0f && spreadExists(target) && (abs(turnX) > w * 0.18f || fling)
         if (commit) {
             val want = if (target > cur) 0f else 1f
-            animateSlide(sign(turnX) * w) { cur = target; turnX = 0f; dragX = 0f; settlePeek(want); checkPage() }
+            animateSlide(sign(turnX) * w) { cur = target; turnX = 0f; dragX = 0f; peekT = want; checkPage() }
         } else {
             animateSlide(0f) { turnX = 0f; dragX = 0f }
         }
@@ -1141,7 +1155,7 @@ class ReaderView(context: Context) : View(context) {
             postInvalidateOnAnimation()
             return true
         }
-    })
+    }).apply { setIsLongpressEnabled(false) }
 
     private var lastFx = 0f
     private var lastFy = 0f
@@ -1243,17 +1257,17 @@ class ReaderView(context: Context) : View(context) {
             } else {
                 if (turnX != 0f) {
                     val n = neighborFor(turnX)
-                    if (spreadExists(n)) drawSpread(c, n, turnX + if (turnX < 0) width else -width, pagePaint)
+                    if (spreadExists(n)) drawSpread(c, n, turnX + if (turnX < 0) width else -width, pagePaint, if (n > cur) 0f else 1f)
                 }
                 drawSpread(c, cur, turnX, pagePaint)
             }
         }
         texturePaint?.let { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), it) }
-        drawFooter(c)
+        if (!menuOpen) drawFooter(c) // the bottom card shows the same thing while the menu is open
     }
 
-    private fun drawSpread(c: Canvas, s: Int, dx: Float, paint: Paint) {
-        val rects = spreadRects(s)
+    private fun drawSpread(c: Canvas, s: Int, dx: Float, paint: Paint, peek: Float = peekT) {
+        val rects = spreadRects(s, peek)
         for ((p, r) in rects) drawPage(c, p, r, dx, paint)
         if (rects.size == 2) {
             val r0 = rects[0].second
@@ -1389,7 +1403,7 @@ class ReaderView(context: Context) : View(context) {
         val cg = cropGen
         val cr = crop
         for ((key, pr) in need) {
-            if (cache.get(key) != null || key in inFlight) continue
+            if (cache.get(key) != null || key in inFlight || (failures[key] ?: 0) >= 3) continue
             inFlight.add(key)
             val (p, r) = pr
             val bw = r.width().roundToInt()
@@ -1403,7 +1417,9 @@ class ReaderView(context: Context) : View(context) {
                         latestKey[p] = key
                         invalidate()
                     } else if (bmp == null && key in wanted) {
-                        scheduleRender()
+                        val n = (failures[key] ?: 0) + 1
+                        failures[key] = n
+                        if (n < 3) postDelayed({ scheduleRender() }, 250L * n)
                     }
                 }
             }

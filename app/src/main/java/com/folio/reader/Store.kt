@@ -31,14 +31,27 @@ class Book(
      * nothing to trim, or null if not measured yet. Older 4-float values get re-measured.
      */
     var crop: FloatArray? = null,
+    /** "pdf" or "epub". For EPUB, [page] is the chapter, [pageOffset] how far into it. */
+    var format: String = "pdf",
+    /** EPUB: overall progress through the book, 0..1. */
+    var progressValue: Float = 0f,
+    var chapterTitle: String? = null,
+    var author: String? = null,
+    /** PDF: last page that was on screen (the right page of a spread, the bottom in scroll mode). */
+    var endPage: Int = -1,
 ) {
-    val progress: Float get() = if (pageCount <= 0) 0f else (page + 1f) / pageCount
+    val isEpub get() = format == "epub"
+    val progress: Float get() = if (isEpub) progressValue else if (pageCount <= 0) 0f else (maxOf(page, endPage) + 1f) / pageCount
+    val finished: Boolean get() = if (isEpub) progressValue >= 0.995f else pageCount > 0 && maxOf(page, endPage) >= pageCount - 1
 
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("title", title); put("addedAt", addedAt); put("lastOpenedAt", lastOpenedAt)
         put("pageCount", pageCount); put("page", page); put("pageOffset", pageOffset.toDouble())
         put("encrypted", encrypted); put("rtl", rtl); put("coverAlone", coverAlone); put("trim", trim)
         crop?.let { c -> put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } }) }
+        put("format", format); put("progressValue", progressValue.toDouble()); put("endPage", endPage)
+        chapterTitle?.let { put("chapterTitle", it) }
+        author?.let { put("author", it) }
     }.toString()
 
     companion object {
@@ -57,6 +70,11 @@ class Book(
                 coverAlone = o.optBoolean("coverAlone", true),
                 trim = o.optBoolean("trim"),
                 crop = o.optJSONArray("crop")?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } },
+                format = o.optString("format", "pdf"),
+                progressValue = o.optDouble("progressValue", 0.0).toFloat(),
+                chapterTitle = o.optString("chapterTitle").ifEmpty { null },
+                author = o.optString("author").ifEmpty { null },
+                endPage = o.optInt("endPage", -1),
             )
         } catch (e: Exception) {
             null
@@ -69,12 +87,13 @@ object Library {
     private fun prefs(c: Context) = c.getSharedPreferences("library", Context.MODE_PRIVATE)
     fun booksDir(c: Context) = File(c.filesDir, "books").apply { mkdirs() }
     fun thumbsDir(c: Context) = File(c.filesDir, "thumbs").apply { mkdirs() }
-    fun file(c: Context, id: String) = File(booksDir(c), "$id.pdf")
+    fun file(c: Context, id: String, format: String = "pdf") = File(booksDir(c), "$id.$format")
+    fun file(c: Context, b: Book) = file(c, b.id, b.format)
     fun thumb(c: Context, id: String) = File(thumbsDir(c), "$id.jpg")
 
     fun all(c: Context): List<Book> = prefs(c).all.values
         .mapNotNull { (it as? String)?.let(Book::fromJson) }
-        .filter { file(c, it.id).exists() }
+        .filter { file(c, it).exists() }
         .sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
 
     fun get(c: Context, id: String): Book? = prefs(c).getString(id, null)?.let(Book::fromJson)
@@ -85,7 +104,8 @@ object Library {
 
     fun remove(c: Context, id: String) {
         prefs(c).edit().remove(id).apply()
-        file(c, id).delete()
+        file(c, id, "pdf").delete()
+        file(c, id, "epub").delete()
         thumb(c, id).delete()
         Secrets.forget(c, id)
         Session.passwords.remove(id)
@@ -128,6 +148,39 @@ class Settings(c: Context) {
     var keepScreenOn: Boolean
         get() = p.getBoolean("keepScreenOn", true)
         set(v) = p.edit().putBoolean("keepScreenOn", v).apply()
+    // ---- EPUB text settings ----
+    /** Text size in percent. */
+    var epubZoom: Int
+        get() = p.getInt("epubZoom", 100)
+        set(v) = p.edit().putInt("epubZoom", v).apply()
+    /** 0 = publisher's font, 1 = serif, 2 = sans. */
+    var epubFont: Int
+        get() = p.getInt("epubFont", 1)
+        set(v) = p.edit().putInt("epubFont", v).apply()
+    /** 0 = tight, 1 = normal, 2 = loose. */
+    var epubSpacing: Int
+        get() = p.getInt("epubSpacing", 1)
+        set(v) = p.edit().putInt("epubSpacing", v).apply()
+    /** 0 = narrow, 1 = normal, 2 = wide. */
+    var epubMargins: Int
+        get() = p.getInt("epubMargins", 1)
+        set(v) = p.edit().putInt("epubMargins", v).apply()
+    var epubScroll: Boolean
+        get() = p.getBoolean("epubScroll", false)
+        set(v) = p.edit().putBoolean("epubScroll", v).apply()
+    /** 0 = auto, 1 = one column, 2 = two columns. */
+    var epubPages: Int
+        get() = p.getInt("epubPages", 0)
+        set(v) = p.edit().putInt("epubPages", v).apply()
+
+    /** Library sort: 0 = recently read, 1 = title, 2 = progress. */
+    var sort: Int
+        get() = p.getInt("sort", 0)
+        set(v) = p.edit().putInt("sort", v).apply()
+    /** Library tab: 0 = all, 1 = reading, 2 = finished. */
+    var libTab: Int
+        get() = p.getInt("libTab", 0)
+        set(v) = p.edit().putInt("libTab", v).apply()
 }
 
 /** Passwords typed during this app session (not persisted unless the user asked). */
@@ -159,15 +212,17 @@ object Secrets {
 
     fun has(c: Context, id: String) = prefs(c).contains(id)
 
-    fun put(c: Context, id: String, password: String) {
-        try {
+    /** Returns false if the Keystore refused (then nothing is remembered). */
+    fun put(c: Context, id: String, password: String): Boolean {
+        return try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
             val ct = cipher.doFinal(password.toByteArray(Charsets.UTF_8))
             val v = Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(ct, Base64.NO_WRAP)
             prefs(c).edit().putString(id, v).apply()
+            true
         } catch (e: Exception) {
-            // Keystore unavailable: simply don't remember.
+            false
         }
     }
 

@@ -1,6 +1,6 @@
-# Folio — a Kindle-style PDF reader for foldables
+# Folio — a Kindle-style PDF & EPUB reader for foldables
 
-Folio is a calm, paper-like PDF reader for Android, built for the **Samsung Galaxy Z Fold**.
+Folio is a calm, paper-like PDF and EPUB reader for Android, built for the **Samsung Galaxy Z Fold**.
 On the narrow cover screen it shows one page; unfold the phone and it opens like a book,
 with two pages side by side and a page curl that follows your finger.
 
@@ -14,7 +14,9 @@ and **no internet permission**: everything stays on the phone.
 
 ## Features
 
-- **Paper colours.** White, Paper, Kindle, Illume, Sepia and Night, plus a Custom tone with
+- **Calm design.** A sage / moss / mist / ivory / sand palette, soft rounded cards, pill buttons,
+  thin line icons and a matching dark mode, all drawn in code (`Calm.kt`) without extra libraries.
+- **Paper colours.** White, Ivory, Kindle, Mist, Illume, Sand, Sepia and Night, plus a Custom tone with
   Warmth and Dim sliders. Pages are re-coloured at draw time (white → paper, black → ink), so
   scanned PDFs take on the tone too. Optional e-ink grayscale and paper texture.
 - **Book pages or continuous scroll.**
@@ -24,6 +26,10 @@ and **no internet permission**: everything stays on the phone.
 - **Real page curl.** Drag from a corner to peel it, or from the middle of the edge to turn the
   whole page. With two pages open, the right page lifts over the spine and the next page is on
   its back. Taps and volume keys can curl, slide, or turn instantly (e-ink style).
+- **EPUB books** (EPUB 2 and 3, reflowable and fixed-layout): font size, Publisher / Serif / Sans,
+  line spacing and margins; pages or scroll; two columns like an open book when unfolded; the same
+  page curl; table of contents; footnote links with "back to where I was"; the book's own title and
+  cover in the library. DRM-protected EPUBs are refused with a clear message.
 - **Password-protected PDFs** (including AES-256). Tick "Remember password" and the password is
   encrypted with an AES-GCM key held in the Android Keystore, so the book opens straight away
   next time.
@@ -71,10 +77,15 @@ signing config before publishing anywhere.
 
 | File | What it does |
 | --- | --- |
-| `LibraryActivity.kt` | Library grid, importing PDFs (picker, Open with, Share) |
+| `LibraryActivity.kt` | Library grid, importing PDFs and EPUBs (picker, Open with, Share) |
 | `ReaderActivity.kt` | Reader screen: password prompt, toolbar, "Aa" settings panel |
 | `ReaderView.kt` | The page surface: layouts, gestures, zoom, rendering cache, page turns |
 | `PageCurl.kt` | Geometry of the page curl |
+| `EpubBook.kt` | EPUB parser: container, OPF, spine, NAV/NCX table of contents, cover, DRM check |
+| `EpubView.kt` | EPUB page surface: WebView with CSS-column pagination, gestures, links, chapters |
+| `EpubReaderActivity.kt` | EPUB reader screen: text settings, contents, progress |
+| `TurnOverlay.kt` | Curl / slide animation between snapshots of two screens (used for EPUB) |
 | `PdfDoc.kt` | Wrapper around Android's `PdfRenderer` (one render thread), margin detection |
 | `Store.kt` | Library index, settings, Keystore-encrypted passwords |
 | `Themes.kt` | Paper colour presets |
+| `Calm.kt` | Design kit: colours, type, line icons, buttons, toggles, tabs, dialogs, notifications |

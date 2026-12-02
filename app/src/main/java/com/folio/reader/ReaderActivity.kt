@@ -1,11 +1,7 @@
 package com.folio.reader
 
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.res.ColorStateList
 import android.graphics.Bitmap
-import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
@@ -19,46 +15,52 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
-import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
-import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.SeekBar
-import android.widget.Switch
 import android.widget.TextView
-import android.widget.Toast
 import java.io.FileOutputStream
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 class ReaderActivity : Activity(), ReaderView.Listener {
 
     companion object {
         const val EXTRA_ID = "book_id"
+        private val NO_TRIM = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
     }
 
     private lateinit var settings: Settings
     private lateinit var book: Book
     private lateinit var look: Look
+    private lateinit var c: CalmColors
 
+    private lateinit var root: FrameLayout
     private lateinit var reader: ReaderView
-    private lateinit var topBar: LinearLayout
-    private lateinit var bottomBar: LinearLayout
-    private lateinit var panel: CappedScrollView
-    private lateinit var panelBody: LinearLayout
-    private lateinit var titleView: TextView
-    private lateinit var pageLabel: TextView
-    private lateinit var seek: SeekBar
-    private lateinit var customBox: LinearLayout
+    private var topBar: LinearLayout? = null
+    private var bottomBar: LinearLayout? = null
+    private var panel: CappedScrollView? = null
+    private var panelBody: LinearLayout? = null
+    private var titleView: TextView? = null
+    private var subView: TextView? = null
+    private var pageLabel: TextView? = null
+    private var pctLabel: TextView? = null
+    private var seek: SeekBar? = null
+    private var customBox: LinearLayout? = null
 
     private var doc: PdfDoc? = null
     private var menuShown = false
     private var panelShown = false
     private var seekTracking = false
-    private var pwDialog: AlertDialog? = null
-    private var bottomInset = 0
-    private val stylers = ArrayList<() -> Unit>()
+    private var pwDialog: CalmDialog? = null
+    private var insetL = 0
+    private var insetT = 0
+    private var insetR = 0
+    private var insetB = 0
+    private var first = 0
+    private var last = 0
+    private var count = 0
 
     // =====================================================================
     // Lifecycle
@@ -66,17 +68,32 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CalmType.init(this)
         settings = Settings(this)
         val id = intent.getStringExtra(EXTRA_ID)
         book = id?.let { Library.get(this, it) } ?: run { finish(); return }
         look = Themes.look(settings)
+        c = CalmColors(look.dark)
 
         window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
         window.setDecorFitsSystemWindows(false)
 
-        buildUi()
+        root = FrameLayout(this)
+        reader = ReaderView(this).also { it.listener = this }
+        root.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setContentView(root)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val cut = insets.getInsets(WindowInsets.Type.displayCutout())
+            insetL = bars.left; insetT = bars.top; insetR = bars.right; insetB = bars.bottom
+            placeChrome()
+            reader.setSafeInsets(cut.left, cut.top, cut.right, cut.bottom)
+            insets
+        }
+
+        buildChrome()
         applyAll()
         setMenu(false, animate = false)
 
@@ -116,9 +133,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             when (keyCode) {
                 KeyEvent.KEYCODE_VOLUME_DOWN -> if (settings.volumeKeys) { reader.next(); return true }
                 KeyEvent.KEYCODE_VOLUME_UP -> if (settings.volumeKeys) { reader.prev(); return true }
-                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT, KeyEvent.KEYCODE_DPAD_DOWN,
-                KeyEvent.KEYCODE_SPACE -> { reader.next(); return true }
-                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_UP -> { reader.prev(); return true }
+                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_SPACE -> { reader.next(); return true }
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_UP -> { reader.prev(); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (book.rtl) reader.prev() else reader.next(); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { if (book.rtl) reader.next() else reader.prev(); return true }
             }
         }
         return super.onKeyDown(keyCode, event)
@@ -148,7 +166,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                     reader.message = ""
                     val msg = when {
                         fromSaved -> "The saved password no longer works. Please enter it again."
-                        e.wrong -> "Incorrect password. Try again."
+                        e.wrong -> "That password didn't work. Try again."
                         else -> null
                     }
                     if (fromSaved) {
@@ -160,11 +178,12 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                     askPassword(msg)
                 } else {
                     reader.message = "Can't open this PDF"
-                    AlertDialog.Builder(this)
-                        .setTitle("Can't open this PDF")
-                        .setMessage(e.message ?: e.toString())
-                        .setPositiveButton("OK") { _, _ -> finish() }
-                        .setOnCancelListener { finish() }
+                    CalmDialog(this, c)
+                        .badge(LineIcon.Kind.INFO)
+                        .title("Can't open this PDF")
+                        .message(e.message ?: e.toString())
+                        .actions(null, primary = "Back to library", primaryIcon = null) { finish() }
+                        .apply { dialog.setOnCancelListener { finish() } }
                         .show()
                 }
             }
@@ -173,104 +192,101 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun onOpened(d: PdfDoc, pw: String?, remember: Boolean) {
         doc = d
+        var savedOk = false
         if (pw != null) {
             Session.passwords[book.id] = pw
             book.encrypted = true
-            if (remember) Secrets.put(this, book.id, pw)
+            if (remember) savedOk = Secrets.put(this, book.id, pw)
         }
         book.pageCount = d.pageCount
         book.lastOpenedAt = System.currentTimeMillis()
         Library.save(this, book)
-        seek.max = max(0, d.pageCount - 1)
+        seek?.max = max(0, d.pageCount - 1)
         reader.setDocument(d, cropFor(book), book.page, book.pageOffset)
         if (book.trim && book.crop?.size != 8) computeCrop(d)
         makeThumb(d)
         rebuildPanel()
+        if (pw != null && remember) {
+            if (savedOk) notice("All set!", "Password saved — this book will open straight away next time.")
+            else notice("Couldn't save the password", "This phone's secure storage refused it. You'll be asked again next time.", ok = false)
+        }
     }
 
-    private fun askPassword(message: String?) {
-        val pad = dp(24)
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, dp(8), pad, 0)
+    private fun askPassword(error: String?) {
+        var visible = false
+        lateinit var pill: InputPill
+        pill = InputPill(this, c, LineIcon.Kind.KEY, "Password", LineIcon.Kind.EYE) {
+            visible = !visible
+            val pos = pill.edit.selectionEnd
+            pill.edit.inputType = InputType.TYPE_CLASS_TEXT or
+                if (visible) InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD else InputType.TYPE_TEXT_VARIATION_PASSWORD
+            pill.edit.typeface = CalmType.regular
+            pill.edit.setSelection(pos.coerceAtLeast(0))
+            pill.setTrailing(if (visible) LineIcon.Kind.EYE_OFF else LineIcon.Kind.EYE)
         }
-        if (message != null) {
-            box.addView(TextView(this).apply {
-                text = message
-                setTextColor(0xFFD84315.toInt())
-                setPadding(0, 0, 0, dp(8))
-            })
-        }
-        val hidden = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        val visible = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-        val input = EditText(this).apply {
-            inputType = hidden
-            hint = "Password"
-            isSingleLine = true
-            imeOptions = EditorInfo.IME_ACTION_DONE
-        }
-        val show = CheckBox(this).apply {
-            text = "Show password"
-            setOnCheckedChangeListener { _, c ->
-                input.inputType = if (c) visible else hidden
-                input.setSelection(input.text.length)
-            }
-        }
-        val remember = CheckBox(this).apply {
-            text = "Remember password on this phone"
-            isChecked = true
-        }
-        box.addView(input)
-        box.addView(show)
-        box.addView(remember)
+        pill.edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        pill.edit.typeface = CalmType.regular
+        pill.edit.imeOptions = EditorInfo.IME_ACTION_DONE
 
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("This PDF is password protected")
-            .setMessage(book.title)
-            .setView(box)
-            .setPositiveButton("Open", null)
-            .setNegativeButton("Cancel") { _, _ -> finish() }
-            .setOnCancelListener { finish() }
-            .create()
-        dlg.setCanceledOnTouchOutside(false)
-        dlg.setOnShowListener {
-            dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val pw = input.text.toString()
-                if (pw.isEmpty()) return@setOnClickListener
-                dlg.setOnCancelListener(null)
+        val check = CalmCheck(this, c).apply { checked = true }
+        val rememberRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(check)
+            addView(calmText("Remember password on this phone", 15f, c.text).apply { setPadding(dp(12), 0, 0, 0) })
+            setOnClickListener { check.checked = !check.checked }
+        }
+
+        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.LOCK).title("This PDF is protected").message(book.title)
+        if (error != null) {
+            dlg.add(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundRect(c.mist, dpf(14f))
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                addView(icon(LineIcon.Kind.INFO, c.accent, 18))
+                addView(calmText(error, 13.5f, c.text).apply { setPadding(dp(10), 0, 0, 0) })
+            }, 16)
+        }
+        dlg.add(pill, 20)
+        dlg.add(rememberRow, 16)
+        val submit = {
+            val pw = pill.edit.text.toString()
+            if (pw.isNotEmpty()) {
+                dlg.dialog.setOnCancelListener(null)
                 dlg.dismiss()
-                open(pw, remember.isChecked, fromSaved = false)
+                open(pw, check.checked, fromSaved = false)
             }
-            input.requestFocus()
         }
-        input.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_DONE) {
-                dlg.getButton(AlertDialog.BUTTON_POSITIVE)?.performClick(); true
-            } else false
+        dlg.actions("Cancel", { finish() }, primary = "Open", autoDismiss = false) { submit() }
+        dlg.dialog.setCanceledOnTouchOutside(false)
+        dlg.dialog.setOnCancelListener { finish() }
+        pill.edit.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) { submit(); true } else false
         }
-        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dlg.show()
+        pill.edit.requestFocus()
         pwDialog = dlg
     }
 
     private fun cropFor(b: Book): FloatArray? {
-        val c = b.crop ?: return null
-        if (!b.trim || c.size != 8) return null
-        val nothingToTrim = (0 until 8).all { c[it] == NO_TRIM[it] }
-        return if (nothingToTrim) null else c
+        val cr = b.crop ?: return null
+        if (!b.trim || cr.size != 8) return null
+        val nothingToTrim = (0 until 8).all { cr[it] == NO_TRIM[it] }
+        return if (nothingToTrim) null else cr
     }
 
-    private val NO_TRIM = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
-
     private fun computeCrop(d: PdfDoc) {
-        Toast.makeText(this, "Measuring margins…", Toast.LENGTH_SHORT).show()
+        notice("Measuring margins…", "This takes a moment the first time.")
         d.submit {
-            val c = d.computeCrop()
+            val cr = d.computeCrop()
             runOnUiThread {
                 if (doc !== d || isDestroyed) return@runOnUiThread
-                book.crop = c ?: NO_TRIM.copyOf()
+                book.crop = cr ?: NO_TRIM.copyOf()
                 Library.save(this, book)
-                if (c == null) Toast.makeText(this, "No white margins to trim in this PDF", Toast.LENGTH_SHORT).show()
+                if (cr == null) notice("Nothing to trim", "This PDF has no white margins.", ok = false)
+                else notice("All set!", "White margins trimmed.")
                 reader.setCrop(cropFor(book))
             }
         }
@@ -281,9 +297,12 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         if (f.exists() || d.pageCount == 0) return
         d.submit {
             val b = d.renderWhole(0, 360) ?: return@submit
+            val tmp = java.io.File(f.path + ".tmp")
             try {
-                FileOutputStream(f).use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                FileOutputStream(tmp).use { b.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                if (!tmp.renameTo(f)) tmp.delete()
             } catch (_: Exception) {
+                tmp.delete()
             }
         }
     }
@@ -293,8 +312,13 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val (p, f) = reader.position()
         book.page = p
         book.pageOffset = f
+        book.endPage = reader.lastVisiblePage()
         book.lastOpenedAt = System.currentTimeMillis()
         Library.save(this, book)
+    }
+
+    private fun notice(title: String, message: String? = null, ok: Boolean = true) {
+        Notice.show(root, c, title, message, ok, top = true, offsetPx = insetT + if (menuShown) dp(76) else 0)
     }
 
     // =====================================================================
@@ -302,12 +326,22 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     // =====================================================================
 
     override fun onPageChanged(first: Int, last: Int, count: Int) {
-        pageLabel.text = if (last > first) "Pages ${first + 1}–${last + 1} of $count" else "Page ${first + 1} of $count"
+        this.first = first; this.last = last; this.count = count
+        updateLabels()
         if (!seekTracking) {
-            seek.max = max(0, count - 1)
-            seek.progress = first
+            seek?.max = max(0, count - 1)
+            seek?.progress = first
         }
         savePosition()
+    }
+
+    private fun updateLabels() {
+        if (count == 0) return
+        val pages = if (last > first) "Pages ${first + 1}–${last + 1} of $count" else "Page ${first + 1} of $count"
+        val pct = "${((last + 1) * 100f / count).roundToInt()}%"
+        pageLabel?.text = pages
+        pctLabel?.text = pct
+        subView?.text = "$pages  ·  $pct"
     }
 
     override fun onMenuTap() {
@@ -315,70 +349,70 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     // =====================================================================
-    // UI
+    // Chrome: floating top card, bottom card and the "Aa" sheet
     // =====================================================================
 
-    private fun buildUi() {
-        val root = FrameLayout(this)
-        reader = ReaderView(this).also { it.listener = this }
-        root.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+    private fun buildChrome() {
+        topBar?.let { root.removeView(it) }
+        bottomBar?.let { root.removeView(it) }
+        panel?.let { root.removeView(it) }
 
-        // ---- top bar ----
-        topBar = LinearLayout(this).apply {
+        // ---- top card: back, title + progress, Aa ----
+        val top = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            background = cardBackground(c, 26f)
+            soften(c, 6f)
+            setPadding(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
         }
-        val back = ImageButton(this).apply {
-            setImageResource(R.drawable.ic_back)
+        top.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
             background = null
             contentDescription = "Back to library"
-            setOnClickListener { finish() }
+        })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(10), 0) }
+        titleView = calmText(book.title, 16f, c.text, CalmType.semibold).apply {
+            maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
-        titleView = TextView(this).apply {
-            text = book.title
-            textSize = 17f
-            typeface = Typeface.SERIF
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(dp(4), 0, dp(8), 0)
-        }
-        val aa = TextView(this).apply {
-            text = "Aa"
-            textSize = 21f
-            typeface = Typeface.SERIF
-            gravity = Gravity.CENTER
-            setPadding(dp(14), 0, dp(14), 0)
+        subView = calmText("", 12.5f, c.text2).apply { setPadding(0, dp(3), 0, 0); maxLines = 1 }
+        col.addView(titleView)
+        col.addView(subView)
+        top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        top.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = "Reading settings"
-            setOnClickListener { setPanel(!panelShown) }
-        }
-        topBar.addView(back, LinearLayout.LayoutParams(dp(52), dp(52)))
-        topBar.addView(titleView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        topBar.addView(aa, LinearLayout.LayoutParams(WRAP_CONTENT, dp(52)))
-        root.addView(topBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
-        stylers += {
-            back.imageTintList = ColorStateList.valueOf(look.ink)
-            titleView.setTextColor(look.ink)
-            aa.setTextColor(look.ink)
-            topBar.background = bar(top = true)
-        }
+        })
+        root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        topBar = top
 
-        // ---- bottom bar ----
-        bottomBar = LinearLayout(this).apply {
+        // ---- bottom card: page, percent, go to page, slider ----
+        val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            background = cardBackground(c, 26f)
+            soften(c, 6f)
+            setPadding(dp(20), dp(12), dp(12), dp(10))
             isClickable = true
         }
-        pageLabel = TextView(this).apply {
-            textSize = 14f
-            typeface = Typeface.SERIF
-            gravity = Gravity.CENTER
-            setPadding(0, dp(4), 0, dp(6))
-            setOnClickListener { goToDialog() }
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        pageLabel = calmText("", 15f, c.text, CalmType.medium)
+        pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPadding(dp(10), 0, dp(10), 0) }
+        row.addView(pageLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(pctLabel)
+        row.addView(circleButton(c, LineIcon.Kind.PAGE, sizeDp = 48, raised = false) { goToDialog() }.apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
+            contentDescription = "Go to page"
+        })
+        bottom.addView(row)
+        val sb = SeekBar(this).apply {
+            calm(c)
+            layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            max = max(0, count - 1)
+            progress = first
+            setPadding(dp(10), dp(12), dp(14), dp(8))
         }
-        seek = SeekBar(this)
-        seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) pageLabel.text = "Page ${progress + 1} of ${book.pageCount}"
+                if (fromUser) pageLabel?.text = "Page ${progress + 1} of ${book.pageCount}"
             }
             override fun onStartTrackingTouch(s: SeekBar) { seekTracking = true }
             override fun onStopTrackingTouch(s: SeekBar) {
@@ -386,58 +420,52 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 reader.goTo(s.progress)
             }
         })
-        bottomBar.addView(pageLabel, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        bottomBar.addView(seek, LinearLayout.LayoutParams(MATCH_PARENT, dp(40)))
-        root.addView(bottomBar, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
-        stylers += {
-            pageLabel.setTextColor(look.ink)
-            seek.progressTintList = ColorStateList.valueOf(look.ink)
-            seek.thumbTintList = ColorStateList.valueOf(look.ink)
-            seek.progressBackgroundTintList = ColorStateList.valueOf(Themes.withAlpha(look.ink, 70))
-            bottomBar.background = bar(top = false)
-        }
+        bottom.addView(sb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        bottomBar = bottom
+        seek = sb
 
-        // ---- settings panel ----
-        panel = CappedScrollView(this, 0.72f, dp(600)).apply {
-            isClickable = true
+        // ---- the "Aa" sheet ----
+        val sheet = CappedScrollView(this, 0.74f, dp(620)).apply {
             isVerticalScrollBarEnabled = false
+            isClickable = true
             visibility = View.GONE
-        }
-        panelBody = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        panel.addView(panelBody, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        root.addView(panel, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
-        stylers += {
-            panel.background = GradientDrawable().apply {
-                val r = dpf(22f)
+            val r = dpf(30f)
+            background = GradientDrawable().apply {
+                setColor(c.card)
                 cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
-                setColor(look.paper)
-                setStroke(dp(1), Themes.withAlpha(look.ink, 40))
             }
+            soften(c, 14f)
+            clipToOutline = true
         }
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        sheet.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+        panel = sheet
+        panelBody = body
         rebuildPanel()
 
-        setContentView(root)
-
-        root.setOnApplyWindowInsetsListener { _, insets ->
-            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            val cut = insets.getInsets(WindowInsets.Type.displayCutout())
-            topBar.setPadding(bars.left + dp(4), bars.top + dp(4), bars.right + dp(4), dp(4))
-            bottomBar.setPadding(bars.left + dp(18), dp(8), bars.right + dp(18), bars.bottom + dp(10))
-            bottomInset = bars.bottom
-            panelBody.setPadding(dp(20), dp(10), dp(20), bottomInset + dp(20))
-            reader.setSafeInsets(cut.left, cut.top, cut.right, cut.bottom)
-            insets
-        }
+        updateLabels()
+        placeChrome()
+        // keep the current visibility after a rebuild (e.g. switching to Night)
+        top.visibility = if (menuShown) View.VISIBLE else View.GONE
+        bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
+        sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
     }
 
-    /** Solid bar in the paper colour with a hairline on the edge facing the page. */
-    private fun bar(top: Boolean): android.graphics.drawable.Drawable {
-        val line = GradientDrawable().apply { setColor(Themes.withAlpha(look.ink, 34)) }
-        val fill = GradientDrawable().apply { setColor(look.paper) }
-        return android.graphics.drawable.LayerDrawable(arrayOf(line, fill)).apply {
-            val h = dp(1)
-            if (top) setLayerInset(1, 0, 0, 0, h) else setLayerInset(1, 0, h, 0, 0)
+    /** Float the cards clear of the status bar, navigation bar and camera cut-out. */
+    private fun placeChrome() {
+        topBar?.let {
+            val lp = it.layoutParams as FrameLayout.LayoutParams
+            lp.setMargins(insetL + dp(12), insetT + dp(8), insetR + dp(12), 0)
+            it.layoutParams = lp
         }
+        bottomBar?.let {
+            val lp = it.layoutParams as FrameLayout.LayoutParams
+            lp.setMargins(insetL + dp(12), 0, insetR + dp(12), insetB + dp(12))
+            it.layoutParams = lp
+        }
+        panelBody?.setPadding(dp(22), dp(12), dp(22), insetB + dp(24))
     }
 
     private fun applyAll() {
@@ -449,14 +477,23 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         reader.setBookOptions(book.rtl, book.coverAlone)
         applyKeepScreen()
         applyWindowColors()
-        stylers.forEach { it() }
     }
 
     private fun applyLook() {
         look = Themes.look(settings)
         reader.setLook(look, settings.grayscale, settings.texture)
         applyWindowColors()
-        stylers.forEach { it() }
+        if (look.dark != c.dark) {
+            // the chrome follows the page: dark cards for Night, ivory otherwise
+            c = CalmColors(look.dark)
+            val y = panel?.scrollY ?: 0
+            buildChrome()
+            panel?.post { panel?.scrollTo(0, y) }
+        } else {
+            val y = panel?.scrollY ?: 0
+            rebuildPanel()
+            panel?.post { panel?.scrollTo(0, y) }
+        }
     }
 
     private fun applyWindowColors() {
@@ -481,213 +518,201 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         menuShown = show
         reader.menuOpen = show
         if (!show && panelShown) setPanel(false)
-        fade(topBar, show, animate)
-        fade(bottomBar, show && !panelShown, animate)
+        topBar?.let { fade(it, show, animate, fromTop = true) }
+        bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
     }
 
     private fun setPanel(show: Boolean) {
         panelShown = show
         if (show && !menuShown) setMenu(true)
-        fade(panel, show, true)
-        fade(bottomBar, !show && menuShown, true)
-        if (show) panel.scrollTo(0, 0)
+        panel?.let { fade(it, show, true, fromTop = false) }
+        bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
+        if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
     }
 
-    private fun fade(v: View, show: Boolean, animate: Boolean) {
+    private fun fade(v: View, show: Boolean, animate: Boolean, fromTop: Boolean) {
         v.animate().cancel()
+        val dy = dpf(if (fromTop) -16f else 16f)
         if (!animate) {
             v.alpha = 1f
+            v.translationY = 0f
             v.visibility = if (show) View.VISIBLE else View.GONE
             return
         }
         if (show) {
-            if (v.visibility != View.VISIBLE) { v.alpha = 0f; v.visibility = View.VISIBLE }
-            v.animate().alpha(1f).setDuration(140).start()
+            if (v.visibility != View.VISIBLE) { v.alpha = 0f; v.translationY = dy; v.visibility = View.VISIBLE }
+            v.animate().alpha(1f).translationY(0f).setDuration(170).start()
         } else if (v.visibility == View.VISIBLE) {
-            v.animate().alpha(0f).setDuration(120).withEndAction { v.visibility = View.GONE }.start()
+            v.animate().alpha(0f).translationY(dy).setDuration(140).withEndAction { v.visibility = View.GONE }.start()
         }
     }
 
     private fun goToDialog() {
-        val input = EditText(this).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "1 – ${book.pageCount}"
-            isSingleLine = true
+        val pill = InputPill(this, c, LineIcon.Kind.PAGE, "Page number", null)
+        pill.edit.inputType = InputType.TYPE_CLASS_NUMBER
+        pill.edit.imeOptions = EditorInfo.IME_ACTION_GO
+        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.PAGE).title("Go to page").message("Pages 1 – ${book.pageCount}")
+        dlg.add(pill, 20)
+        val go = {
+            pill.edit.text.toString().toIntOrNull()?.let { reader.goTo((it - 1).coerceIn(0, max(0, book.pageCount - 1))) }
+            dlg.dismiss()
         }
-        val box = FrameLayout(this).apply {
-            setPadding(dp(24), dp(8), dp(24), 0)
-            addView(input)
-        }
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Go to page")
-            .setView(box)
-            .setPositiveButton("Go") { _, _ ->
-                input.text.toString().toIntOrNull()?.let { reader.goTo((it - 1).coerceIn(0, max(0, book.pageCount - 1))) }
-            }
-            .setNegativeButton("Cancel", null)
-            .create()
-        dlg.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        dlg.actions("Cancel", primary = "Go", autoDismiss = false) { go() }
+        pill.edit.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_GO) { go(); true } else false }
+        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dlg.show()
-        input.requestFocus()
+        pill.edit.requestFocus()
     }
 
     // =====================================================================
-    // Settings panel ("Aa")
+    // "Aa" sheet contents
     // =====================================================================
 
-    private val panelStylers = ArrayList<() -> Unit>()
-
     private fun rebuildPanel() {
-        stylers.removeAll(panelStylers.toSet())
-        panelStylers.clear()
-        panelBody.removeAllViews()
-        val col = panelBody
+        val col = panelBody ?: return
+        col.removeAllViews()
 
-        // grab handle
-        val handle = View(this)
-        col.addView(handle, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
+        col.addView(View(this).apply { background = roundRect(c.line, dpf(2f)) }, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
             gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6)
         })
-        style { handle.background = GradientDrawable().apply { cornerRadius = dpf(2f); setColor(Themes.withAlpha(look.ink, 60)) } }
 
-        col.addView(header("Page colour"))
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        for (p in Themes.presets) row.addView(swatch(p))
-        col.addView(HorizontalScrollView(this).apply {
+        // 01. Page colour
+        section(col, "01.  Page colour")
+        val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var selectedSwatch: View? = null
+        for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == settings.theme) selectedSwatch = it })
+        val swatchScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
-            addView(row)
-        })
-        customBox = LinearLayout(this).apply {
+            clipToPadding = false
+            addView(swatches)
+        }
+        col.addView(swatchScroll)
+        swatchRow = swatchScroll
+        chosenSwatch = selectedSwatch
+        scrollToChosenSwatch()
+        val custom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.theme == "custom") View.VISIBLE else View.GONE
         }
-        customBox.addView(slider("Warmth", 100, settings.warmth) { settings.warmth = it; applyLook() })
-        customBox.addView(slider("Dim", 40, settings.dim) { settings.dim = it; applyLook() })
-        col.addView(customBox)
+        custom.addView(slider("Warmth", 100, settings.warmth) { settings.warmth = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
+        custom.addView(slider("Dim", 40, settings.dim) { settings.dim = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
+        col.addView(custom)
+        customBox = custom
 
-        col.addView(header("Layout"))
-        col.addView(segmented(listOf("Book pages", "Continuous scroll"), { if (settings.scrollMode) 1 else 0 }) {
+        // 02. Layout
+        section(col, "02.  Layout")
+        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to "Book pages", LineIcon.Kind.SCROLL to "Continuous scroll"), if (settings.scrollMode) 1 else 0) {
             settings.scrollMode = it == 1
             reader.setScrollMode(it == 1)
         })
-        col.addView(header("Pages side by side"))
-        col.addView(segmented(listOf("Auto", "One", "Two", "Mix"), { settings.pages }) {
+
+        // 03. Pages side by side
+        section(col, "03.  Pages side by side")
+        col.addView(Segmented(this, c, listOf(null to "Auto", null to "One", null to "Two", null to "Mix"), settings.pages.coerceIn(0, 3)) {
             settings.pages = it
             reader.setPagesSetting(it)
         })
         col.addView(note(
-            "Auto: two pages when unfolded, one when folded.\n" +
-                "Mix (unfolded): one big page with the facing page peeking in. Tap the side to slide " +
-                "across to it; tap again to turn to the next pair."
+            "Auto shows two pages when unfolded and one when folded. Mix shows one big page with the facing page " +
+                "peeking in — tap the side to slide across, tap again to turn."
         ))
 
-        col.addView(header("Page turn"))
-        // index 0 = Curl (style 2), 1 = Slide (style 1), 2 = None (style 0)
-        col.addView(segmented(listOf("Curl", "Slide", "None"), { 2 - settings.turnStyle }) {
+        // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
+        section(col, "04.  Page turn")
+        col.addView(Segmented(this, c, listOf(null to "Curl", null to "Slide", null to "None"), (2 - settings.turnStyle).coerceIn(0, 2)) {
             settings.turnStyle = 2 - it
             reader.turnStyle = 2 - it
         })
-        col.addView(note("Curl: drag from a corner to peel it, or from the middle of the edge to turn the page."))
+        col.addView(note("Curl follows your finger: drag from a corner to peel it, or from the middle of the edge to turn the page."))
 
-        col.addView(header("This book"))
-        col.addView(toggle("Trim white margins", { book.trim }) { v ->
+        // 05. This book
+        section(col, "05.  This book")
+        val group = toggleGroup(col)
+        toggleRow(group, "Trim white margins", "Bigger text on small screens", book.trim) { v ->
             book.trim = v
             Library.save(this, book)
             val d = doc
             if (v && book.crop?.size != 8 && d != null) computeCrop(d) else reader.setCrop(cropFor(book))
-        })
-        col.addView(toggle("Cover page on its own", { book.coverAlone }) { v ->
+        }
+        toggleRow(group, "Cover page on its own", null, book.coverAlone) { v ->
             book.coverAlone = v
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
-        })
-        col.addView(toggle("Right-to-left pages (Arabic books)", { book.rtl }) { v ->
+        }
+        toggleRow(group, "Right-to-left pages", "For Arabic books", book.rtl) { v ->
             book.rtl = v
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
-        })
+            seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+        }
         if (book.encrypted) {
-            col.addView(toggle("Remember this PDF's password", { Secrets.has(this, book.id) }) { v ->
-                if (v) Session.passwords[book.id]?.let { Secrets.put(this, book.id, it) }
-                else Secrets.forget(this, book.id)
-            })
+            toggleRow(group, "Remember this PDF's password", "Stored encrypted on this phone", Secrets.has(this, book.id)) { v ->
+                if (v) Session.passwords[book.id]?.let { Secrets.put(this, book.id, it) } else Secrets.forget(this, book.id)
+            }
         }
 
-        col.addView(header("Display"))
-        col.addView(toggle("E-ink look (grayscale)", { settings.grayscale }) { settings.grayscale = it; applyLook() })
-        col.addView(toggle("Paper texture", { settings.texture }) { settings.texture = it; applyLook() })
-        col.addView(toggle("Volume keys turn pages", { settings.volumeKeys }) { settings.volumeKeys = it })
-        col.addView(toggle("Keep screen on", { settings.keepScreenOn }) { settings.keepScreenOn = it; applyKeepScreen() })
-
-        stylers.addAll(panelStylers)
-        panelStylers.forEach { it() }
+        // 06. Display
+        section(col, "06.  Display")
+        val g2 = toggleGroup(col)
+        toggleRow(g2, "E-ink look", "Grayscale pages", settings.grayscale) { settings.grayscale = it; reader.setLook(look, it, settings.texture) }
+        toggleRow(g2, "Paper texture", null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
+        toggleRow(g2, "Volume keys turn pages", null, settings.volumeKeys) { settings.volumeKeys = it }
+        toggleRow(g2, "Keep screen on", null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
 
-    private fun style(f: () -> Unit) {
-        panelStylers += f
+    private var swatchRow: HorizontalScrollView? = null
+    private var chosenSwatch: View? = null
+
+    /** Keep the chosen colour in view (the row may not be laid out yet, so wait for it). */
+    private fun scrollToChosenSwatch() {
+        val row = swatchRow ?: return
+        val sel = chosenSwatch ?: return
+        val go = { row.scrollTo((sel.left - dp(24)).coerceAtLeast(0), 0) }
+        if (row.isLaidOut && sel.width > 0) go()
+        else row.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                if (sel.width == 0) return
+                v.removeOnLayoutChangeListener(this)
+                go()
+            }
+        })
     }
 
-    private fun header(text: String): View {
-        val tv = TextView(this).apply {
-            this.text = text.uppercase()
-            textSize = 11.5f
-            letterSpacing = 0.08f
-            setPadding(0, dp(16), 0, dp(8))
-        }
-        style { tv.setTextColor(Themes.withAlpha(look.ink, 150)) }
-        return tv
+    private fun section(col: LinearLayout, title: String) {
+        col.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            topMargin = dp(24); bottomMargin = dp(14)
+        })
     }
 
-    private fun note(text: String): View {
-        val tv = TextView(this).apply {
-            this.text = text
-            textSize = 12.5f
-            setPadding(0, dp(6), 0, 0)
-        }
-        style { tv.setTextColor(Themes.withAlpha(look.ink, 140)) }
-        return tv
-    }
+    private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPadding(dp(4), dp(10), dp(4), 0) }
 
     private fun swatch(p: Preset): View {
+        val custom = p.id == "custom"
+        val paper = if (custom) Themes.customPaper(settings.warmth, settings.dim) else p.paper
+        val sel = settings.theme == p.id
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(5), 0, dp(5), 0)
+            setPadding(dp(4), dp(2), dp(4), dp(2))
+            pressable(c, dpf(16f))
+            setOnClickListener {
+                settings.theme = p.id
+                applyLook()
+            }
         }
-        val circle = TextView(this).apply {
-            text = "Aa"
-            gravity = Gravity.CENTER
-            textSize = 15f
-            typeface = Typeface.SERIF
-        }
-        val label = TextView(this).apply {
-            text = p.label
-            textSize = 11.5f
-            gravity = Gravity.CENTER
-            setPadding(0, dp(5), 0, 0)
-        }
-        box.addView(circle, LinearLayout.LayoutParams(dp(50), dp(50)))
-        box.addView(label, LinearLayout.LayoutParams(dp(58), WRAP_CONTENT))
-        box.setOnClickListener {
-            settings.theme = p.id
-            customBox.visibility = if (p.id == "custom") View.VISIBLE else View.GONE
-            applyLook()
-        }
-        style {
-            val custom = p.id == "custom"
-            val paper = if (custom) Themes.customPaper(settings.warmth, settings.dim) else p.paper
-            val ink = if (custom) 0xFF1E1A15.toInt() else p.ink
-            val sel = settings.theme == p.id
-            circle.setTextColor(ink)
-            circle.background = GradientDrawable().apply {
+        val circle = FrameLayout(this).apply {
+            background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
                 setColor(paper)
-                setStroke(if (sel) dp(3) else dp(1), if (sel) look.ink else Themes.withAlpha(look.ink, 70))
+                setStroke(if (sel) dp(3) else dp(1), if (sel) c.accent else c.line)
             }
-            label.setTextColor(if (sel) look.ink else Themes.withAlpha(look.ink, 150))
-            label.typeface = if (sel) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            soften(c, 2f)
+            if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         }
+        box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
+        box.addView(calmText(p.label, 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
+        box.addView(calmText("#%06X".format(paper and 0xFFFFFF), 10.5f, c.text3).apply { setPadding(0, dp(3), 0, 0) })
         return box
     }
 
@@ -695,77 +720,57 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(8), 0, 0)
+            setPadding(0, dp(12), 0, 0)
         }
-        val tv = TextView(this).apply { text = label; textSize = 14f }
-        val sb = SeekBar(this).apply { max = maxValue; progress = value }
+        row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
+        val valueText = calmText("$value", 13f, c.text2, CalmType.medium)
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) onChange(p) }
+            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                valueText.text = "$p"
+                if (fromUser) onChange(p)
+            }
             override fun onStartTrackingTouch(s: SeekBar) {}
-            override fun onStopTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) { rebuildPanelKeepingScroll() }
         })
-        row.addView(tv, LinearLayout.LayoutParams(dp(70), WRAP_CONTENT))
         row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
-        style {
-            tv.setTextColor(look.ink)
-            sb.progressTintList = ColorStateList.valueOf(look.ink)
-            sb.thumbTintList = ColorStateList.valueOf(look.ink)
-            sb.progressBackgroundTintList = ColorStateList.valueOf(Themes.withAlpha(look.ink, 70))
-        }
+        row.addView(valueText, LinearLayout.LayoutParams(dp(34), WRAP_CONTENT))
         return row
     }
 
-    private fun segmented(options: List<String>, selected: () -> Int, onSelect: (Int) -> Unit): View {
-        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val items = options.mapIndexed { i, s ->
-            TextView(this).apply {
-                text = s
-                gravity = Gravity.CENTER
-                textSize = 14f
-                maxLines = 1
-                setPadding(dp(6), dp(11), dp(6), dp(11))
-                setOnClickListener {
-                    onSelect(i)
-                    stylers.forEach { it() }
-                }
-            }
-        }
-        items.forEachIndexed { i, tv ->
-            row.addView(tv, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-                if (i > 0) marginStart = dp(8)
-            })
-        }
-        style {
-            val sel = selected()
-            items.forEachIndexed { i, tv ->
-                val on = i == sel
-                tv.setTextColor(if (on) look.paper else look.ink)
-                tv.background = GradientDrawable().apply {
-                    cornerRadius = dpf(12f)
-                    if (on) setColor(look.ink) else {
-                        setColor(Color.TRANSPARENT)
-                        setStroke(dp(1), Themes.withAlpha(look.ink, 80))
-                    }
-                }
-            }
-        }
-        return row
+    private fun rebuildPanelKeepingScroll() {
+        val y = panel?.scrollY ?: 0
+        rebuildPanel()
+        panel?.post { panel?.scrollTo(0, y) }
     }
 
-    private fun toggle(label: String, get: () -> Boolean, set: (Boolean) -> Unit): View {
-        val sw = Switch(this).apply {
-            text = label
-            textSize = 15f
-            isChecked = get()
-            setPadding(0, dp(9), 0, dp(9))
-            setOnCheckedChangeListener { _, v -> set(v) }
+    /** A soft card holding toggle rows, like the kit's "toggles & checkboxes" card. */
+    private fun toggleGroup(col: LinearLayout): LinearLayout {
+        val g = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = roundRect(c.bg, dpf(20f), c.line, dp(1))
+            setPadding(dp(16), dp(4), dp(12), dp(4))
         }
-        style {
-            sw.setTextColor(look.ink)
-            val states = arrayOf(intArrayOf(android.R.attr.state_checked), intArrayOf())
-            sw.thumbTintList = ColorStateList(states, intArrayOf(look.ink, if (look.dark) 0xFF8A8680.toInt() else 0xFFFFFFFF.toInt()))
-            sw.trackTintList = ColorStateList(states, intArrayOf(Themes.withAlpha(look.ink, 110), Themes.withAlpha(look.ink, 50)))
+        col.addView(g, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return g
+    }
+
+    private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+        if (group.childCount > 0) {
+            group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
         }
-        return sw
+        val toggle = CalmToggle(this, c).apply { setInitial(value); this.onChange = onChange }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(13), 0, dp(13))
+            setOnClickListener { toggle.performClick() }
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(calmText(label, 15.5f, c.text))
+        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPadding(0, dp(3), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(toggle)
+        group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 }
