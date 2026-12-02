@@ -8,8 +8,8 @@ finger. It has no ads, no account and **no internet permission**, so your books 
 phone.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-two-pages.jpg" width="420" alt="Two pages side by side on the unfolded Galaxy Z Fold">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-page-curl.jpg" width="420" alt="The page curl lifting the right-hand page">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-two-pages.jpg" width="370" alt="Two pages side by side on the unfolded Galaxy Z Fold">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-page-curl.jpg" width="370" alt="The page curl lifting the right-hand page">
 </p>
 
 ## What it does
@@ -30,8 +30,8 @@ phone.
 - Folding or unfolding keeps your exact place.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-folio-mode.jpg" width="420" alt="Folio mode: one big page with the next page peeking in">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-epub.jpg" width="420" alt="An EPUB in two columns on the unfolded screen">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-folio-mode.jpg" width="370" alt="Folio mode: one big page with the next page peeking in">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/unfolded-epub.jpg" width="370" alt="An EPUB in two columns on the unfolded screen">
 </p>
 
 ### Less white, more text
@@ -54,9 +54,9 @@ phone.
 - DRM-protected EPUBs are refused with a clear message.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-library.jpg" width="260" alt="The library on the cover screen">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-reading-settings.jpg" width="260" alt="The reading settings sheet">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-password.jpg" width="260" alt="Password prompt for a protected PDF">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-library.jpg" width="240" alt="The library on the cover screen">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-reading-settings.jpg" width="240" alt="The reading settings sheet">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-password.jpg" width="240" alt="Password prompt for a protected PDF">
 </p>
 
 ### Comfortable to use
@@ -74,9 +74,9 @@ phone.
 - **Privacy:** forget all saved passwords.
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-settings.jpg" width="260" alt="Settings page">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-dark.jpg" width="260" alt="The library in dark mode">
-  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-arabic.jpg" width="260" alt="The library in Arabic">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-settings.jpg" width="240" alt="Settings page">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-dark.jpg" width="240" alt="The library in dark mode">
+  <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-arabic.jpg" width="240" alt="The library in Arabic">
 </p>
 
 <p align="center"><sub>Screenshots use sample books written for this project.</sub></p>
