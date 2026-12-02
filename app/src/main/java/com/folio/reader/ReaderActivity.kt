@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
@@ -24,6 +25,8 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import java.io.FileOutputStream
 import java.text.DateFormat
 import java.util.Date
@@ -59,6 +62,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private var markCard: LinearLayout? = null
 
     private lateinit var notes: BookNotes
+    private lateinit var search: BookSearch
 
     private var doc: PdfDoc? = null
     private var menuShown = false
@@ -83,6 +87,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         settings = Settings(this)
         val id = intent.getStringExtra(EXTRA_ID)
         book = id?.let { Library.get(this, it) } ?: run { finish(); return }
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         look = Themes.look(settings)
         c = CalmColors(look.dark)
         notes = Notes.load(this, book.id)
@@ -96,6 +101,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         reader = ReaderView(this).also { it.listener = this }
         root.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        search = BookSearch(this, c, root, finder)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val cut = insets.getInsets(WindowInsets.Type.displayCutout())
@@ -116,6 +122,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !menuShown) hideSystemBars()
+        if (hasFocus) keepAwake()
     }
 
     override fun onPause() {
@@ -126,18 +133,23 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         pwDialog?.dismiss()
+        if (::search.isInitialized) search.release()
         if (::reader.isInitialized) reader.release()
         doc?.close()
         doc = null
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    /**
+     * Back closes what is open (picked text, the settings sheet, the menu, the search bar), and
+     * otherwise the book. Android 16 no longer calls onBackPressed, so this is a back callback.
+     */
+    private val back = OnBackInvokedCallback {
         when {
             markCard != null -> reader.clearSelection()
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+            ::search.isInitialized && search.active -> search.close()
+            else -> finish()
         }
     }
 
@@ -168,7 +180,9 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun open(pw: String?, remember: Boolean, fromSaved: Boolean) {
         reader.message = getString(R.string.opening)
-        PdfDoc.open(Library.file(this, book.id), pw) { res ->
+        // the first time, read a little of the text to tell whether this is an Arabic book
+        val sample = !book.rtlChecked && !book.rtl
+        PdfDoc.open(Library.file(this, book.id), pw, sampleText = sample) { res ->
             if (isFinishing || isDestroyed) {
                 res.getOrNull()?.close()
                 return@open
@@ -213,6 +227,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
         book.pageCount = d.pageCount
         book.lastOpenedAt = System.currentTimeMillis()
+        if (!book.rtlChecked) {
+            // Arabic books turn their pages right to left from the start. Judged once; the
+            // switch in the reading settings has the last word.
+            book.rtlChecked = true
+            if (!book.rtl && TextDir.bookLooksRtl(d.textSample, book.title)) {
+                book.rtl = true
+                reader.setBookOptions(book.rtl, book.coverAlone)
+                seek?.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+        }
         Library.save(this, book)
         seek?.max = max(0, d.pageCount - 1)
         reader.setDocument(d, cropFor(book), book.page, book.pageOffset)
@@ -395,6 +419,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         col.addView(titleView)
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+            background = null
+            contentDescription = getString(R.string.search_in_book)
+        })
         val bm = circleButton(c, LineIcon.Kind.BOOKMARK, sizeDp = 44, raised = false) { toggleBookmark() }.apply { background = null }
         top.addView(bm)
         bookmarkButton = bm
@@ -480,6 +508,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         top.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
+        search.restyle(c)
+        liftSearchBar()
+    }
+
+    /** The search bar sits above the bottom card while the menu is open, and hides behind the "Aa" sheet. */
+    private fun liftSearchBar() {
+        if (!::search.isInitialized) return
+        fun lift() = if (menuShown && !panelShown) (bottomBar?.height ?: 0) + dp(10) else 0
+        search.setChrome(lift(), panelShown)
+        if (menuShown && !panelShown && (bottomBar?.height ?: 0) == 0) bottomBar?.post { search.setChrome(lift(), panelShown) }
     }
 
     /** Float the cards clear of the status bar, navigation bar and camera cut-out. */
@@ -495,6 +533,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             it.layoutParams = lp
         }
         panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
+        if (::search.isInitialized) search.place(insetL, insetR, insetB)
     }
 
     private fun applyAll() {
@@ -531,9 +570,37 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         window.insetsController?.setSystemBarsAppearance(if (look.dark) 0 else mask, mask)
     }
 
+    /**
+     * "Keep screen on" holds the screen on while you read: every touch, page turn or key press
+     * starts the time again, and after [KEEP_AWAKE_MINUTES] without one the phone's own screen
+     * timeout takes over, so a book left open doesn't keep the screen lit until the battery runs out.
+     */
     private fun applyKeepScreen() {
-        if (settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        screenHeld = false
+        root.removeCallbacks(letScreenSleep)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepAwake()
+    }
+
+    private var screenHeld = false
+    private val letScreenSleep = Runnable {
+        screenHeld = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun keepAwake() {
+        if (!::settings.isInitialized || !::root.isInitialized || !settings.keepScreenOn) return
+        if (!screenHeld) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screenHeld = true
+        }
+        root.removeCallbacks(letScreenSleep)
+        root.postDelayed(letScreenSleep, KEEP_AWAKE_MINUTES * 60_000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        keepAwake()
     }
 
     private fun hideSystemBars() {
@@ -550,6 +617,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
+        liftSearchBar()
     }
 
     /** The sheet was swiped down: it has already slid away, so hide it at once and go back to reading. */
@@ -559,12 +627,67 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         setMenu(false)
     }
 
+    // =====================================================================
+    // Search
+    // =====================================================================
+
+    /** Looks through the PDF page by page on the render thread, a little at a time so pages still draw. */
+    private val finder = object : BookSearch.Engine {
+        override fun start(key: String, typed: String, job: BookSearch.Run) {
+            val d = doc
+            if (d == null) { job.finish(); return }
+            val n = d.pageCount
+            var anyText = false
+            var total = 0
+            lateinit var chunk: (Int) -> Unit
+            chunk = { from ->
+                d.submit {
+                    val out = ArrayList<Hit>()
+                    val t0 = SystemClock.uptimeMillis()
+                    var p = from
+                    while (p < n && !job.cancelled && total < BookSearch.MAX && SystemClock.uptimeMillis() - t0 < 60) {
+                        val hits = d.find(p, key, typed, BookSearch.MAX - total)
+                        if (hits != null) {
+                            anyText = true
+                            out += hits
+                            total += hits.size
+                        }
+                        p++
+                    }
+                    if (!job.cancelled) {
+                        job.add(out, p, n)
+                        if (p < n && total < BookSearch.MAX) chunk(p) else job.finish(noText = !anyText)
+                    }
+                }
+            }
+            chunk(0)
+        }
+
+        override fun place(h: Hit): String = getString(R.string.page_n, h.at + 1)
+
+        override fun show(h: Hit, all: List<Hit>, key: String) {
+            if (menuShown) setMenu(false)
+            reader.clearSelection()
+            val boxes = HashMap<Int, ArrayList<FloatArray>>()
+            for (x in all) {
+                val r = x.rects
+                if (r != null && r.isNotEmpty()) boxes.getOrPut(x.at) { ArrayList() }.add(r)
+            }
+            val cur = h.rects?.takeIf { it.size >= 4 }
+            reader.setFound(boxes, h.at, cur)
+            reader.goTo(h.at, cur?.get(1) ?: 0f)
+        }
+
+        override fun unmark() = reader.setFound(emptyMap(), -1, null)
+    }
+
     private fun setPanel(show: Boolean) {
         panelShown = show
         if (show && !menuShown) setMenu(true)
         panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
+        liftSearchBar()
     }
 
     private fun fade(v: View, show: Boolean, animate: Boolean, fromTop: Boolean) {
@@ -622,7 +745,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             notes.bookmarks.removeAll(here.toSet())
             notice(getString(R.string.bookmark_removed))
         } else {
-            val page = reader.position().first.coerceIn(first, last)
+            val page = reader.focusPage().coerceIn(first, last)
             notes.bookmarks += Bookmark(page, System.currentTimeMillis())
             notice(getString(R.string.bookmarked), getString(R.string.page_n, page + 1))
         }
@@ -935,13 +1058,21 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
         toggleRow(group, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
             book.rtl = v
+            book.rtlChecked = true
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
         if (book.encrypted) {
-            toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
-                if (v) Session.passwords[book.id]?.let { Secrets.put(this, book.id, it) } else Secrets.forget(this, book.id)
+            var remember: CalmToggle? = null
+            remember = toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
+                if (!v) { Secrets.forget(this, book.id); return@toggleRow }
+                val pw = Session.passwords[book.id]
+                if (pw == null || !Secrets.put(this, book.id, pw)) {
+                    // the phone's secure storage said no: say so, and put the switch back
+                    remember?.checked = false
+                    notice(getString(R.string.pw_save_failed), getString(R.string.pw_save_failed_body), ok = false)
+                }
             }
         }
 
@@ -951,7 +1082,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_pdf), settings.grayscale) { settings.grayscale = it; reader.setLook(look, it, settings.texture) }
         toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, getString(R.string.keep_screen_on), null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
 
     private var swatchRow: HorizontalScrollView? = null
@@ -1048,7 +1179,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         return g
     }
 
-    private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+    private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit): CalmToggle {
         if (group.childCount > 0) {
             group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
         }
@@ -1065,5 +1196,6 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(toggle)
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return toggle
     }
 }

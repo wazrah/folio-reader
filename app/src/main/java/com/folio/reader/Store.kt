@@ -24,6 +24,11 @@ class Book(
     var pageOffset: Float = 0f,
     var encrypted: Boolean = false,
     var rtl: Boolean = false,
+    /**
+     * The page direction has been settled: Folio looked at the book's language and text once
+     * (and turned [rtl] on for an Arabic book), or the reader set it. Never guessed again after.
+     */
+    var rtlChecked: Boolean = false,
     var coverAlone: Boolean = true,
     /** White margins: 0 = keep, 1 = trim, 2 = tight (also headers, page numbers, footers). */
     var trimLevel: Int = 0,
@@ -42,6 +47,8 @@ class Book(
     var author: String? = null,
     /** PDF: last page that was on screen (the right page of a spread, the bottom in scroll mode). */
     var endPage: Int = -1,
+    /** The reader changed the title or author: the book's own are not put back when it opens. */
+    var named: Boolean = false,
 ) {
     val trim get() = trimLevel > 0
     val isEpub get() = format == "epub"
@@ -51,12 +58,13 @@ class Book(
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("title", title); put("addedAt", addedAt); put("lastOpenedAt", lastOpenedAt)
         put("pageCount", pageCount); put("page", page); put("pageOffset", pageOffset.toDouble())
-        put("encrypted", encrypted); put("rtl", rtl); put("coverAlone", coverAlone)
+        put("encrypted", encrypted); put("rtl", rtl); put("rtlChecked", rtlChecked); put("coverAlone", coverAlone)
         put("trimLevel", trimLevel); put("cropLevel", cropLevel)
         crop?.let { c -> put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } }) }
         put("format", format); put("progressValue", progressValue.toDouble()); put("endPage", endPage)
         chapterTitle?.let { put("chapterTitle", it) }
         author?.let { put("author", it) }
+        if (named) put("named", true)
     }.toString()
 
     companion object {
@@ -72,6 +80,7 @@ class Book(
                 pageOffset = o.optDouble("pageOffset", 0.0).toFloat(),
                 encrypted = o.optBoolean("encrypted"),
                 rtl = o.optBoolean("rtl"),
+                rtlChecked = o.optBoolean("rtlChecked"),
                 coverAlone = o.optBoolean("coverAlone", true),
                 // older versions stored a plain on/off "trim"
                 trimLevel = o.optInt("trimLevel", if (o.optBoolean("trim")) 1 else 0),
@@ -82,6 +91,7 @@ class Book(
                 chapterTitle = o.optString("chapterTitle").ifEmpty { null },
                 author = o.optString("author").ifEmpty { null },
                 endPage = o.optInt("endPage", -1),
+                named = o.optBoolean("named"),
             )
         } catch (e: Exception) {
             null
@@ -258,3 +268,6 @@ object Secrets {
 
 /** An error the user should see; [res] is a string resource with the message. */
 open class UserError(val res: Int) : Exception()
+
+/** A book left open on the table lets the screen sleep after this many minutes without a touch. */
+const val KEEP_AWAKE_MINUTES = 10

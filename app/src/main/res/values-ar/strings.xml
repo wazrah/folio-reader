@@ -14,7 +14,7 @@
 
     <!-- library -->
     <string name="library">المكتبة</string>
-    <string name="search_books">ابحث في كتبك…</string>
+    <string name="search_books">ابحث بالعنوان أو المؤلف…</string>
     <string name="tab_all">الكل</string>
     <string name="tab_reading">قيد القراءة</string>
     <string name="tab_finished">مكتملة</string>
@@ -68,7 +68,26 @@
     <string name="remove">إزالة</string>
     <string name="removed">تمت الإزالة</string>
     <string name="removed_body">لم يعد «%1$s» في مكتبتك.</string>
+    <string name="remove_notes_warning">سيُحذف أيضًا %1$s في هذا الكتاب.</string>
+    <string name="notes_and">%1$s و%2$s</string>
+    <plurals name="n_highlights">
+        <item quantity="zero">لا يوجد تظليل</item>
+        <item quantity="one">تظليل واحد</item>
+        <item quantity="two">تظليلان</item>
+        <item quantity="few">%d تظليلات</item>
+        <item quantity="many">%d تظليلًا</item>
+        <item quantity="other">%d تظليل</item>
+    </plurals>
+    <plurals name="n_bookmarks">
+        <item quantity="zero">لا توجد إشارات مرجعية</item>
+        <item quantity="one">إشارة مرجعية واحدة</item>
+        <item quantity="two">إشارتان مرجعيتان</item>
+        <item quantity="few">%d إشارات مرجعية</item>
+        <item quantity="many">%d إشارة مرجعية</item>
+        <item quantity="other">%d إشارة مرجعية</item>
+    </plurals>
     <string name="couldnt_add">تعذّرت إضافة الملف</string>
+    <string name="couldnt_add_some">تعذّرت إضافة بعض الملفات</string>
     <plurals name="books_added">
         <item quantity="zero">لم يُضف أي كتاب.</item>
         <item quantity="one">أُضيف كتاب واحد إلى مكتبتك.</item>
@@ -138,6 +157,7 @@
     <string name="texture">ملمس الورق</string>
     <string name="volume_keys">أزرار الصوت تقلب الصفحات</string>
     <string name="keep_screen_on">إبقاء الشاشة مضاءة</string>
+    <string name="keep_screen_on_sub">أثناء القراءة. وبعد %1$d دقائق دون لمس يمكن أن تنطفئ.</string>
 
     <!-- page colours -->
     <string name="pc_white">أبيض</string>
@@ -237,4 +257,38 @@
     <string name="hl_green">أخضر</string>
     <string name="hl_blue">أزرق</string>
     <string name="hl_pink">وردي</string>
+    <!-- البحث داخل الكتاب -->
+    <string name="search_in_book">البحث في هذا الكتاب</string>
+    <string name="search_hint">كلمات للبحث عنها</string>
+    <string name="clear_search">مسح</string>
+    <string name="search_tip">لا تهمّ علامات التشكيل ولا أشكال الهمزة ولا الحروف الكبيرة.</string>
+    <string name="searching_pct">جارٍ البحث… %1$d%%</string>
+    <plurals name="n_results">
+        <item quantity="zero">لا نتائج</item>
+        <item quantity="one">نتيجة واحدة</item>
+        <item quantity="two">نتيجتان</item>
+        <item quantity="few">%d نتائج</item>
+        <item quantity="many">%d نتيجة</item>
+        <item quantity="other">%d نتيجة</item>
+    </plurals>
+    <string name="search_nothing">لم يُعثر على شيء. تحقّق من الكتابة، أو جرّب كلمات أقل.</string>
+    <string name="search_no_text">صفحات هذا الكتاب صور (ممسوحة ضوئيًا)، فلا يوجد نص للبحث فيه.</string>
+    <string name="search_first_n">تُعرض أول %1$d نتيجة</string>
+    <string name="search_n_of">%1$d من %2$d</string>
+    <string name="search_n_of_more">%1$d من %2$d حتى الآن</string>
+    <string name="search_prev">النتيجة السابقة</string>
+    <string name="search_next">النتيجة التالية</string>
+    <string name="close_search">إغلاق البحث</string>
+    <string name="search_results">نتائج البحث</string>
+
+    <!-- a book's details -->
+    <string name="edit_details">تعديل العنوان والمؤلف</string>
+    <string name="edit_details_sub">غيّر اسم الكتاب، أو اكتب اسم مؤلفه</string>
+    <string name="book_title">العنوان</string>
+    <string name="book_author">المؤلف</string>
+    <string name="title_needed">لا بد للكتاب من عنوان</string>
+    <string name="details_saved">تم الحفظ</string>
+    <string name="save">حفظ</string>
+    <string name="chapter_broken">تعذّرت قراءة هذا الفصل</string>
+    <string name="chapter_broken_body">هذا الجزء من ملف الكتاب مفقود أو تالف. اقلب الصفحة لتنتقل إلى الفصل التالي.</string>
 </resources>

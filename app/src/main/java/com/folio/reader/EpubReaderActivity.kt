@@ -20,8 +20,11 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.SeekBar
 import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.roundToInt
 
 /** Reader for reflowable (and fixed-layout) EPUB books. */
@@ -40,6 +43,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private lateinit var root: FrameLayout
     private lateinit var epub: EpubView
+    private lateinit var search: BookSearch
     private var doc: EpubBook? = null
 
     private var topBar: LinearLayout? = null
@@ -73,6 +77,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         CalmType.init(this)
         settings = Settings(this)
         book = intent.getStringExtra(EXTRA_ID)?.let { Library.get(this, it) } ?: run { finish(); return }
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
         look = Themes.look(settings)
         c = CalmColors(look.dark)
 
@@ -85,6 +90,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         epub = EpubView(this).also { it.listener = this }
         root.addView(epub, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        search = BookSearch(this, c, root, finder)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val cut = insets.getInsets(WindowInsets.Type.displayCutout())
@@ -101,22 +107,37 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         applyKeepScreen()
 
         val file = Library.file(this, book)
+        // books added before Folio judged the direction itself get it judged once, here
+        val judge = !book.rtlChecked && !book.rtl
         io.execute {
             val result = try { Result.success(EpubBook.open(file)) } catch (e: Exception) { Result.failure(e) }
+            val rtl = judge && result.getOrNull()?.let { b -> try { b.readsRtl() } catch (e: Exception) { false } } == true
             runOnUiThread {
                 if (isDestroyed) { result.getOrNull()?.close(); return@runOnUiThread }
-                result.onSuccess { onOpened(it) }
+                result.onSuccess { onOpened(it, rtl) }
                 result.onFailure { onFailed(if (it is UserError) getString(it.res) else getString(R.string.couldnt_open_book)) }
             }
         }
     }
 
-    private fun onOpened(b: EpubBook) {
+    private fun onOpened(b: EpubBook, looksRtl: Boolean) {
         doc = b
+        if (!book.rtlChecked) {
+            // Arabic books turn their pages right to left. Judged once; the switch in the
+            // reading settings has the last word.
+            book.rtlChecked = true
+            if (looksRtl && !book.rtl) {
+                book.rtl = true
+                configure() // the chrome is rebuilt just below, slider and switch included
+            }
+        }
         book.pageCount = b.spine.size
         book.lastOpenedAt = System.currentTimeMillis()
-        if (b.title.isNotBlank() && book.title != b.title) book.title = b.title
-        if (book.author == null) book.author = b.author
+        if (!book.named) {
+            // the book's own title and author, unless the reader has renamed it
+            if (b.title.isNotBlank() && book.title != b.title) book.title = b.title
+            if (book.author == null) book.author = b.author
+        }
         Library.save(this, book)
         topBar?.let { buildChrome() } // refresh title
         epub.open(b, book.page, book.pageOffset)
@@ -126,6 +147,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !menuShown) hideSystemBars()
+        if (hasFocus) keepAwake()
     }
 
     override fun onResume() {
@@ -141,6 +163,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::search.isInitialized) search.release()
         if (::epub.isInitialized) epub.release()
         val d = doc
         doc = null
@@ -148,12 +171,16 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         io.shutdown()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() {
+    /**
+     * Back closes what is open (the settings sheet, the menu, the search bar), and
+     * otherwise the book. Android 16 no longer calls onBackPressed, so this is a back callback.
+     */
+    private val back = OnBackInvokedCallback {
         when {
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
-            else -> @Suppress("DEPRECATION") super.onBackPressed()
+            ::search.isInitialized && search.active -> search.close()
+            else -> finish()
         }
     }
 
@@ -314,6 +341,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         subView = calmText("", 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+            background = null; contentDescription = getString(R.string.search_in_book)
+        })
         top.addView(circleButton(c, LineIcon.Kind.LIST, raised = false) { showContents() }.apply {
             background = null; contentDescription = getString(R.string.contents)
         })
@@ -386,6 +416,16 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         top.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
+        search.restyle(c)
+        liftSearchBar()
+    }
+
+    /** The search bar sits above the bottom card while the menu is open, and hides behind the "Aa" sheet. */
+    private fun liftSearchBar() {
+        if (!::search.isInitialized) return
+        fun lift() = if (menuShown && !panelShown) (bottomBar?.height ?: 0) + dp(10) else 0
+        search.setChrome(lift(), panelShown)
+        if (menuShown && !panelShown && (bottomBar?.height ?: 0) == 0) bottomBar?.post { search.setChrome(lift(), panelShown) }
     }
 
     private fun placeChrome() {
@@ -400,6 +440,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             it.layoutParams = lp
         }
         panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
+        if (::search.isInitialized) search.place(insetL, insetR, insetB)
     }
 
     private fun applyWindowColors() {
@@ -408,9 +449,37 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         window.insetsController?.setSystemBarsAppearance(if (look.dark) 0 else mask, mask)
     }
 
+    /**
+     * "Keep screen on" holds the screen on while you read: every touch, page turn or key press
+     * starts the time again, and after [KEEP_AWAKE_MINUTES] without one the phone's own screen
+     * timeout takes over, so a book left open doesn't keep the screen lit until the battery runs out.
+     */
     private fun applyKeepScreen() {
-        if (settings.keepScreenOn) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        screenHeld = false
+        root.removeCallbacks(letScreenSleep)
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        keepAwake()
+    }
+
+    private var screenHeld = false
+    private val letScreenSleep = Runnable {
+        screenHeld = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    private fun keepAwake() {
+        if (!::settings.isInitialized || !::root.isInitialized || !settings.keepScreenOn) return
+        if (!screenHeld) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            screenHeld = true
+        }
+        root.removeCallbacks(letScreenSleep)
+        root.postDelayed(letScreenSleep, KEEP_AWAKE_MINUTES * 60_000L)
+    }
+
+    override fun onUserInteraction() {
+        super.onUserInteraction()
+        keepAwake()
     }
 
     private fun hideSystemBars() {
@@ -427,6 +496,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
+        liftSearchBar()
     }
 
     /** The sheet was swiped down: it has already slid away, so hide it at once and go back to reading. */
@@ -442,6 +512,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
+        liftSearchBar()
     }
 
     private fun fade(v: View, show: Boolean, animate: Boolean, fromTop: Boolean) {
@@ -458,6 +529,52 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         } else if (v.visibility == View.VISIBLE) {
             v.animate().alpha(0f).translationY(dy).setDuration(140).withEndAction { v.visibility = View.GONE }.start()
         }
+    }
+
+    // =====================================================================
+    // Search
+    // =====================================================================
+
+    /** Looks through the book chapter by chapter on the background thread, in the file's own text. */
+    private val finder = object : BookSearch.Engine {
+        override fun start(key: String, typed: String, job: BookSearch.Run) {
+            val b = doc
+            if (b == null || b.spine.isEmpty()) { job.finish(); return }
+            val n = b.spine.size
+            var total = 0
+            lateinit var chapter: (Int) -> Unit
+            chapter = { i ->
+                try {
+                    io.execute {
+                        if (job.cancelled) return@execute
+                        val text = b.chapterText(i)
+                        val f = Find.fold(text)
+                        val spots = Find.spots(f, text, key, BookSearch.MAX - total)
+                        val hits = spots.mapIndexed { k, sp ->
+                            val p = Find.passage(text, sp)
+                            Hit(i, k, spots.size, sp.at / f.text.length.coerceAtLeast(1).toFloat(), p[0], p[1], p[2])
+                        }
+                        total += hits.size
+                        job.add(hits, i + 1, n)
+                        if (i + 1 < n && total < BookSearch.MAX) chapter(i + 1) else job.finish()
+                    }
+                } catch (_: RejectedExecutionException) {
+                    // the book is closing
+                }
+            }
+            chapter(0)
+        }
+
+        override fun place(h: Hit): String = doc?.chapterTitle(h.at) ?: getString(R.string.chapter_n, h.at + 1)
+
+        override fun show(h: Hit, all: List<Hit>, key: String) {
+            if (menuShown) setMenu(false)
+            returnPill?.let { root.removeView(it) }
+            returnPill = null
+            epub.showFind(key, h.at, h.nth, h.of, h.pos)
+        }
+
+        override fun unmark() = epub.clearFind()
     }
 
     // =====================================================================
@@ -513,12 +630,17 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         section(col, getString(R.string.s_page_colour))
         val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var selected: View? = null
-        for (p in Themes.presets.filter { it.id != "custom" }) swatches.addView(swatch(p).also { if (p.id == settings.theme) selected = it })
+        for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == settings.theme) selected = it })
         val sw = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(swatches) }
         col.addView(sw)
         swatchRow = sw
         chosenSwatch = selected
         scrollToChosenSwatch()
+        if (settings.theme == "custom") {
+            // the same paper as in PDFs: from white to a warm front-light, and dimmer
+            col.addView(slider(getString(R.string.warmth), 100, settings.warmth) { settings.warmth = it; recolourSoon() })
+            col.addView(slider(getString(R.string.dim), 40, settings.dim) { settings.dim = it; recolourSoon() })
+        }
 
         section(col, getString(R.string.e_s_text))
         col.addView(sizeStepper())
@@ -552,7 +674,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         section(col, getString(R.string.e_s_this_book))
         val g1 = toggleGroup(col)
         toggleRow(g1, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
-            book.rtl = v; Library.save(this, book); reconfigure()
+            book.rtl = v; book.rtlChecked = true; Library.save(this, book); reconfigure()
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
 
@@ -561,7 +683,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_epub), settings.grayscale) { settings.grayscale = it; reconfigure() }
         toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reconfigure() }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, getString(R.string.keep_screen_on), null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
 
     private var swatchRow: HorizontalScrollView? = null
@@ -618,8 +740,44 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPaddingRelative(dp(4), dp(10), dp(4), 0) }
 
+    /** The Custom paper follows its sliders: the page is laid out again once they pause. */
+    private val recolour = Runnable { configure(); applyWindowColors(); epub.relayout() }
+
+    private fun recolourSoon() {
+        epub.removeCallbacks(recolour)
+        epub.postDelayed(recolour, 120)
+    }
+
+    private fun slider(label: String, maxValue: Int, value: Int, onChange: (Int) -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(0, dp(12), 0, 0)
+        }
+        row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
+        val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                valueText.text = getString(R.string.number, p)
+                if (fromUser) onChange(p)
+            }
+            override fun onStartTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) {
+                // the Custom swatch shows the new colour
+                val y = panel?.scrollY ?: 0
+                rebuildPanel()
+                panel?.post { panel?.scrollTo(0, y) }
+            }
+        })
+        row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
+        row.addView(valueText, LinearLayout.LayoutParams(dp(34), WRAP_CONTENT))
+        return row
+    }
+
     private fun swatch(p: Preset): View {
         val sel = settings.theme == p.id
+        val paper = if (p.id == "custom") Themes.customPaper(settings.warmth, settings.dim) else p.paper
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
@@ -631,13 +789,17 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
                 configure()
                 applyWindowColors()
                 epub.relayout()
-                if (look.dark != wasDark) { c = CalmColors(look.dark); buildChrome() } else rebuildPanel()
+                if (look.dark != wasDark) { c = CalmColors(look.dark); buildChrome() } else {
+                    val y = panel?.scrollY ?: 0
+                    rebuildPanel()
+                    panel?.post { panel?.scrollTo(0, y) }
+                }
             }
         }
         val circle = FrameLayout(this).apply {
             background = GradientDrawable().apply {
                 shape = GradientDrawable.OVAL
-                setColor(p.paper)
+                setColor(paper)
                 setStroke(if (sel) dp(3) else dp(1), if (sel) c.accent else c.line)
             }
             soften(c, 2f)

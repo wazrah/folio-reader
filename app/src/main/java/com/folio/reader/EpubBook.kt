@@ -30,9 +30,11 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         private set
     var toc: List<TocEntry> = emptyList()
         private set
-    /** Page progression right-to-left (Arabic, Hebrew, manga). */
-    var rtl = false
+    /** The book's language as its metadata gives it ("ar", "en-GB"...), or null. */
+    var language: String? = null
         private set
+    /** Page progression the book declares ("rtl" or "ltr"), or null when it leaves it open. */
+    private var progression: String? = null
     /** Fixed-layout book: every spine item is one designed page. */
     var fixedLayout = false
         private set
@@ -96,6 +98,63 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         }
     }
 
+    /**
+     * Whether pages should turn right to left (Arabic, Hebrew, manga). The direction the book
+     * declares wins. Many Arabic EPUBs declare none, so then the book's language decides, and
+     * failing that its text. Reads a few chapters, so call it off the main thread.
+     */
+    fun readsRtl(): Boolean {
+        progression?.let { return it == "rtl" }
+        if (TextDir.isRtlLanguage(language)) return true
+        return TextDir.bookLooksRtl(textSample(), title)
+    }
+
+    /** Plain text from a few chapters spread through the book, markup stripped. */
+    private fun textSample(): String {
+        val n = spine.size
+        val picks = (listOf(0, 1, 2) + listOf(n / 3, n / 2, 2 * n / 3)).filter { it in 0 until n }.distinct()
+        val sb = StringBuilder()
+        for (i in picks) {
+            if (sb.length > 12000) break
+            val raw = try {
+                open(spine[i].path)?.use { s ->
+                    val buf = ByteArray(32 * 1024)
+                    var len = 0
+                    while (len < buf.size) {
+                        val k = s.read(buf, len, buf.size - len)
+                        if (k < 0) break
+                        len += k
+                    }
+                    String(buf, 0, len, Charsets.UTF_8)
+                }
+            } catch (e: Exception) {
+                null
+            } ?: continue
+            sb.append(
+                raw.replace(MARKUP_SKIP, " ")
+                    .replace(MARKUP_TAG, " ")
+                    .replace(MARKUP_ENTITY, " ")
+            ).append(' ')
+        }
+        return sb.toString()
+    }
+
+    /**
+     * The text of spine item [i] as the reader sees it, for search: the markup, styles and
+     * scripts left out and character references decoded. Tags are dropped without a space,
+     * as a page's text joins across them (EpubView counts matches in the page the same way).
+     */
+    fun chapterText(i: Int): String {
+        if (i !in spine.indices) return ""
+        val raw = try {
+            open(spine[i].path)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        } catch (e: Exception) {
+            null
+        } ?: return ""
+        val stripped = raw.replace(MARKUP_COMMENT, "").replace(TEXT_SKIP_EMPTY, "").replace(TEXT_SKIP, "").replace(MARKUP_TAG, "")
+        return decodeEntities(stripped)
+    }
+
     override fun close() {
         try { zip.close() } catch (_: Exception) {}
     }
@@ -120,8 +179,10 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         var coverId: String? = null
         var t: String? = null
         var a: String? = null
+        var lang: String? = null
         var inTitle = false
         var inCreator = false
+        var inLanguage = false
         var inLayoutMeta = false
         val opfStream = open(opf) ?: throw EpubException(R.string.epub_damaged)
         opfStream.use {
@@ -130,6 +191,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
                     XmlPullParser.START_TAG -> when (p.name) {
                         "title" -> if (t == null) inTitle = true
                         "creator" -> if (a == null) inCreator = true
+                        "language" -> if (lang == null) inLanguage = true
                         "meta" -> {
                             if (p.getAttributeValue(null, "name") == "cover") coverId = p.getAttributeValue(null, "content")
                             if (p.getAttributeValue(null, "property") == "rendition:layout") inLayoutMeta = true
@@ -146,18 +208,21 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
                         }
                         "spine" -> {
                             tocId = p.getAttributeValue(null, "toc")
-                            rtl = p.getAttributeValue(null, "page-progression-direction") == "rtl"
+                            progression = p.getAttributeValue(null, "page-progression-direction")?.trim()?.lowercase()
+                                ?.takeIf { it == "rtl" || it == "ltr" }
                         }
                         "itemref" -> p.getAttributeValue(null, "idref")?.let { id -> spineIds += id }
                     }
                     XmlPullParser.TEXT -> {
                         if (inTitle) t = (t ?: "") + p.text
                         if (inCreator) a = (a ?: "") + p.text
+                        if (inLanguage) lang = (lang ?: "") + p.text
                         if (inLayoutMeta && p.text.trim() == "pre-paginated") fixedLayout = true
                     }
                     XmlPullParser.END_TAG -> when (p.name) {
                         "title" -> inTitle = false
                         "creator" -> inCreator = false
+                        "language" -> inLanguage = false
                         "meta" -> inLayoutMeta = false
                     }
                 }
@@ -165,6 +230,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         }
         title = t?.trim()?.replace(Regex("\\s+"), " ") ?: ""
         author = a?.trim()?.takeIf { it.isNotEmpty() }
+        language = lang?.trim()?.takeIf { it.isNotEmpty() }
 
         val sp = ArrayList<SpineItem>()
         for (id in spineIds) {
@@ -297,6 +363,39 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
     }
 
     companion object {
+        /** The <head> (title, styles) and any scripts or styles: not part of the readable text. */
+        private val MARKUP_SKIP = Regex("<(head|style|script)\\b.*?</\\1\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val MARKUP_TAG = Regex("<[^>]*>")
+        private val MARKUP_ENTITY = Regex("&#?\\w{1,10};")
+        // for search: head, styles and scripts (written out, or as empty tags), and comments
+        private val TEXT_SKIP_EMPTY = Regex("<(head|style|script|noscript)\\b[^>]*/>", RegexOption.IGNORE_CASE)
+        private val TEXT_SKIP = Regex("<(head|style|script|noscript)\\b.*?</\\1\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val MARKUP_COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+        private val NAMED = mapOf(
+            "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00A0",
+            "shy" to "\u00AD", "mdash" to "\u2014", "ndash" to "\u2013", "hellip" to "\u2026",
+            "lsquo" to "\u2018", "rsquo" to "\u2019", "ldquo" to "\u201C", "rdquo" to "\u201D",
+            "laquo" to "\u00AB", "raquo" to "\u00BB", "copy" to "\u00A9", "reg" to "\u00AE",
+            "trade" to "\u2122", "middot" to "\u00B7", "bull" to "\u2022", "deg" to "\u00B0",
+            "zwnj" to "\u200C", "zwj" to "\u200D", "lrm" to "\u200E", "rlm" to "\u200F",
+        )
+
+        /** Character references (&amp;amp;, &amp;#1575;, &amp;#x627;) to the characters they stand for. */
+        fun decodeEntities(s: String): String = if ('&' !in s) s else MARKUP_ENTITY.replace(s) { m ->
+            val v = m.value
+            val body = v.substring(1, v.length - 1)
+            val cp = when {
+                body.startsWith("#x") || body.startsWith("#X") -> body.substring(2).toIntOrNull(16)
+                body.startsWith("#") -> body.substring(1).toIntOrNull()
+                else -> null
+            }
+            when {
+                cp != null && Character.isValidCodePoint(cp) -> String(Character.toChars(cp))
+                cp != null -> v
+                else -> NAMED[body] ?: v
+            }
+        }
+
         fun open(file: File): EpubBook {
             val zip = try { ZipFile(file) } catch (e: Exception) { throw EpubException(R.string.epub_invalid) }
             try {

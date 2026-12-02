@@ -75,6 +75,8 @@ class EpubView(context: Context) : FrameLayout(context) {
         object End : Target()
         class Frac(val f: Float) : Target()
         class Anchor(val id: String) : Target()
+        /** A place search found: the [nth] of [of] matches in the chapter, [pos] of the way through its text. */
+        class Find(val nth: Int, val of: Int, val pos: Float) : Target()
     }
 
     companion object {
@@ -135,6 +137,7 @@ window.__folio = (function(){
         + 'transform:translate(' + ((W - vw * k) / 2) + 'px,' + ((H - vh * k) / 2) + 'px) scale(' + k + ');}';
       s += 'body{margin:0 !important;}';
     }
+    s += '::highlight(folio-hits){background-color:' + c.hits + ';}::highlight(folio-hit){background-color:' + c.hit + ';}';
     styleEl().textContent = s;
     st.rtl = !c.scroll && getComputedStyle(document.body || document.documentElement).direction === 'rtl';
     return 1;
@@ -165,7 +168,83 @@ window.__folio = (function(){
     if (typeof e.href === 'string') return e.href;
     try { return new URL(e.getAttribute('href') || e.getAttribute('xlink:href'), document.baseURI).href; } catch (x) { return ''; }
   }
-  return {apply: apply, info: info, go: go, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt};
+  // ---- search: the same folding as Find.kt, so "the 3rd match in this chapter" is the same one ----
+  var FOLD = {};
+  var HL = !!(window.Highlight && window.CSS && CSS.highlights);
+  function fold(ch){
+    var f = FOLD[ch];
+    if (f === undefined) {
+      f = ch.normalize('NFKD').replace(/[\p{Mn}\p{Cf}\u0640]/gu, '').toLowerCase()
+        .replace(/\u0671/g, '\u0627').replace(/[\u0649\u06CC]/g, '\u064A').replace(/\u0629/g, '\u0647')
+        .replace(/\u06A9/g, '\u0643').replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u201C\u201D]/g, '"');
+      FOLD[ch] = f;
+    }
+    return f;
+  }
+  // the chapter's text, folded, with the text node and offset each folded character came from
+  function index(){
+    var root = document.body || document.documentElement;
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {acceptNode: function(n){
+      for (var p = n.parentNode; p && p !== root; p = p.parentNode) {
+        var t = (p.localName || '').toLowerCase();
+        if (t === 'style' || t === 'script' || t === 'noscript' || t === 'head') return NodeFilter.FILTER_REJECT;
+      }
+      return NodeFilter.FILTER_ACCEPT;
+    }});
+    var text = [], nodes = [], offs = [], space = true, n;
+    while ((n = w.nextNode())) {
+      var s = n.data;
+      for (var i = 0; i < s.length; ) {
+        var cp = s.codePointAt(i), k = cp > 0xFFFF ? 2 : 1, ch = s.substr(i, k), f;
+        if (cp >= 65 && cp <= 90) f = String.fromCharCode(cp + 32); else if (cp < 128) f = ch; else f = fold(ch);
+        for (var j = 0; j < f.length; j++) {
+          var c = f.charAt(j);
+          if (/\s/.test(c)) { if (space) continue; space = true; c = ' '; } else space = false;
+          text.push(c); nodes.push(n); offs.push(i);
+        }
+        i += k;
+      }
+    }
+    return {text: text.join(''), nodes: nodes, offs: offs};
+  }
+  // Mark every match of q (already folded). nth >= 0: also mark that one strongly and return its
+  // page (scroll mode: scroll to it, return 0); -1 when there is nothing to show.
+  function mark(q, nth, of, pos){
+    if (HL) { CSS.highlights.delete('folio-hits'); if (nth >= 0) CSS.highlights.delete('folio-hit'); }
+    if (!q) return -1;
+    var ix = index(), at = [], i = 0;
+    while ((i = ix.text.indexOf(q, i)) >= 0) { at.push(i); i += q.length; }
+    if (!at.length) return -1;
+    function range(a){
+      var r = document.createRange(), b = a + q.length - 1, nb = ix.nodes[b], ob = ix.offs[b], d = nb.data;
+      var e = ob + (d.codePointAt(ob) > 0xFFFF ? 2 : 1);
+      // take the vowel marks on the last letter too
+      while (e < d.length && /[\p{Mn}\p{Cf}\u0640]/u.test(d.charAt(e))) e++;
+      r.setStart(ix.nodes[a], ix.offs[a]);
+      r.setEnd(nb, e);
+      return r;
+    }
+    if (HL) {
+      var all = new Highlight();
+      for (var k = 0; k < at.length; k++) all.add(range(at[k]));
+      CSS.highlights.set('folio-hits', all);
+    }
+    if (nth < 0) return -1;
+    var pick = Math.min(nth, at.length - 1);
+    if (at.length !== of) {
+      // the file and the page count differently: take the match nearest the same spot
+      var best = 2;
+      for (var m = 0; m < at.length; m++) { var d = Math.abs(at[m] / ix.text.length - pos); if (d < best) { best = d; pick = m; } }
+    }
+    var r = range(at[pick]);
+    if (HL) { var one = new Highlight(r); one.priority = 1; CSS.highlights.set('folio-hit', one); }
+    var rs = r.getClientRects(), b = rs.length ? rs[0] : r.getBoundingClientRect();
+    if (st.scroll) { window.scrollTo(0, Math.max(0, b.top + window.scrollY - st.H / 3)); return 0; }
+    var x = b.left + b.width / 2 + scroller().scrollLeft;
+    return st.rtl ? Math.floor((st.W - 1 - x) / st.W) : Math.floor(x / st.W);
+  }
+  function unmark(){ if (HL) { CSS.highlights.delete('folio-hits'); CSS.highlights.delete('folio-hit'); } return 1; }
+  return {apply: apply, info: info, go: go, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark};
 })();
 """
     }
@@ -196,6 +275,8 @@ window.__folio = (function(){
     private var cssScale = 1f       // view px per CSS px
     private var docHeightCss = 0f
     private var linkReturn: Pair<Int, Float>? = null
+    /** Words search is showing (folded with [Find]): marked in every chapter opened. */
+    private var findKey: String? = null
 
     // turn state
     private var turnDir = 0
@@ -292,6 +373,21 @@ window.__folio = (function(){
         if (i < 0) return
         abortTurn()
         if (i == chapter && ready && e.anchor != null) jumpToAnchor(e.anchor) else load(i, e.anchor?.let { Target.Anchor(it) } ?: Target.Start)
+    }
+
+    /** Go to a place search found ([key] folded): the [nth] of [of] matches in chapter [ch], [pos] through it. */
+    fun showFind(key: String, ch: Int, nth: Int, of: Int, pos: Float) {
+        val b = book ?: return
+        findKey = key
+        abortTurn()
+        val t = Target.Find(nth, of, pos)
+        if (ch == chapter && ready && loaded) jumpToFind(t) else load(ch.coerceIn(0, b.spine.size - 1), t)
+    }
+
+    /** Take the search marks off. */
+    fun clearFind() {
+        findKey = null
+        if (loaded) web.evaluateJavascript("window.__folio && __folio.unmark()", null)
     }
 
     fun canReturnFromLink() = linkReturn != null
@@ -397,12 +493,29 @@ window.__folio = (function(){
         val b = book
         if (url.host != HOST || b == null) return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, ByteArrayInputStream(ByteArray(0)))
         val path = EpubBook.normalize(url.path ?: "")
+        if (b.spineIndexOf(path) >= 0) {
+            // A chapter: read it whole, so that one missing or damaged in the file shows a few
+            // words saying so (and the reader can turn on to the next) instead of an empty page.
+            val bytes = try { b.open(path)?.use { it.readBytes() } } catch (e: Exception) { null }
+                ?: return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(brokenChapter()))
+            var type = b.mediaType(path)
+            if (url.getQueryParameter("lenient") != null || type == "application/octet-stream") type = "text/html"
+            return WebResourceResponse(type, "utf-8", ByteArrayInputStream(bytes))
+        }
         val stream = try { b.open(path) } catch (e: Exception) { null }
             ?: return WebResourceResponse("text/plain", "utf-8", 404, "Not found", null, ByteArrayInputStream(ByteArray(0)))
         var type = b.mediaType(path)
         if (url.getQueryParameter("lenient") != null || type == "application/octet-stream" && path.endsWith("htm", true)) type = "text/html"
         if (type.endsWith("javascript")) return WebResourceResponse("text/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
         return WebResourceResponse(type, if (type.startsWith("text/") || type.contains("xml")) "utf-8" else null, stream)
+    }
+
+    /** The page shown in place of a chapter that can't be read from the book's file. */
+    private fun brokenChapter(): ByteArray {
+        val t = TextUtils.htmlEncode(context.getString(R.string.chapter_broken))
+        val m = TextUtils.htmlEncode(context.getString(R.string.chapter_broken_body))
+        return ("<!DOCTYPE html><html><head><meta charset=\"utf-8\"><title>$t</title></head>" +
+            "<body dir=\"auto\"><div style=\"margin-top:30vh;text-align:center\"><h2>$t</h2><p>$m</p></div></body></html>").toByteArray()
     }
 
     private fun onLoaded(url: String) {
@@ -435,6 +548,9 @@ window.__folio = (function(){
         put("mb", 10)
         put("gray", cfg.grayscale)
         put("dim", cfg.dark)
+        // places search found: amber marker, stronger for the one being looked at
+        put("hits", if (cfg.dark) "rgba(255,190,60,.26)" else "rgba(255,176,0,.28)")
+        put("hit", if (cfg.dark) "rgba(255,190,60,.55)" else "rgba(255,176,0,.62)")
     }.toString()
 
     private fun blendHex(a: Int, b: Int, k: Float): Int = Color.rgb(
@@ -446,7 +562,9 @@ window.__folio = (function(){
     private fun setup() {
         val g = loadGen
         layoutScroll = cfg.scroll
-        web.evaluateJavascript(SETUP_JS + "\n__folio.apply(" + cfgJson() + ");") {
+        // with a search open, mark its words in this chapter too (a Find target marks them itself)
+        val mark = findKey?.takeIf { target !is Target.Find }?.let { "\n__folio.mark(" + JSONObject.quote(it) + ",-1,0,0);" } ?: ""
+        web.evaluateJavascript(SETUP_JS + "\n__folio.apply(" + cfgJson() + ");" + mark) {
             web.postDelayed({ measure(g, settle = true) }, 70)
         }
     }
@@ -490,6 +608,8 @@ window.__folio = (function(){
                     }
                     if (t is Target.Anchor) {
                         web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(t.id)})") { web.postDelayed({ ready = true; settled() }, 40) }
+                    } else if (t is Target.Find) {
+                        web.evaluateJavascript(findJs(t)) { web.postDelayed({ ready = true; settled() }, 40) }
                     } else {
                         web.evaluateJavascript("__folio.scrollFrac($f)") { web.postDelayed({ ready = true; settled() }, 40) }
                     }
@@ -497,6 +617,10 @@ window.__folio = (function(){
                 t is Target.Anchor -> web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(t.id)})") { r ->
                     val p = r?.toIntOrNull() ?: 0
                     goPage(if (p < 0) 0 else p) { ready = true; settled() }
+                }
+                t is Target.Find -> web.evaluateJavascript(findJs(t)) { r ->
+                    val p = r?.toIntOrNull() ?: -1
+                    goPage(if (p < 0) floor(t.pos * pages).toInt() else p) { ready = true; settled() }
                 }
                 else -> {
                     val p = when (t) {
@@ -514,6 +638,18 @@ window.__folio = (function(){
     private fun goPage(p: Int, then: (() -> Unit)? = null) {
         page = p.coerceIn(0, pages - 1)
         web.evaluateJavascript("__folio.go($page)") { then?.invoke() }
+    }
+
+    private fun findJs(t: Target.Find): String =
+        "__folio.mark(" + JSONObject.quote(findKey ?: "") + "," + t.nth + "," + t.of + "," + t.pos + ")"
+
+    /** A place search found, in the chapter already showing. */
+    private fun jumpToFind(t: Target.Find) {
+        web.evaluateJavascript(findJs(t)) { r ->
+            val p = r?.toIntOrNull() ?: -1
+            if (cfg.scroll) { report(); return@evaluateJavascript }
+            goPage(if (p < 0) floor(t.pos * pages).toInt() else p) { report() }
+        }
     }
 
     private fun jumpToAnchor(id: String) {
@@ -741,21 +877,26 @@ window.__folio = (function(){
         step(if (forward) 1 else -1)
     }
 
+    private var closedMenu = false
+
     private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent) = true
+        // Taps act at once: a double tap in the middle does nothing here, so there is no need to
+        // wait out the double-tap time before opening or closing the menu.
         override fun onSingleTapUp(e: MotionEvent): Boolean {
-            if (menuOpen) return false
+            if (menuOpen) { listener?.onMenuTap(); closedMenu = true; return true }
+            closedMenu = false
             val z = zone(e.x)
-            if (z != 0) { linkOr(e.x, e.y) { tapTurn(z) }; return true }
-            return false
+            if (z != 0) linkOr(e.x, e.y) { tapTurn(z) } else linkOr(e.x, e.y) { listener?.onMenuTap() }
+            return true
         }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
-            if (menuOpen) { listener?.onMenuTap(); return true }
-            if (zone(e.x) == 0) linkOr(e.x, e.y) { listener?.onMenuTap() }
+            closedMenu = false
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
-            if (menuOpen) return true
+            // the second tap of one that closed the menu
+            if (closedMenu || menuOpen) { closedMenu = false; return true }
             val z = zone(e.x)
             if (z != 0) tapTurn(z)
             return true
