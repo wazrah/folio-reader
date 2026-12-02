@@ -292,6 +292,46 @@ class PdfDoc private constructor(
         }
     }
 
+    /**
+     * Render thread only. The places [key] (folded with [Find]) appears on [page], at most [max];
+     * or null when the page has no text at all (a scan). [typed]: the words as typed, for the
+     * engine's own search, whose boxes are used when it finds the same matches; otherwise
+     * (Arabic with vowel marks, say) the boxes come from selecting the characters matched.
+     */
+    fun find(page: Int, key: String, typed: String, max: Int): List<Hit>? {
+        if (closing || page !in 0 until pageCount) return emptyList()
+        return try {
+            renderer.openPage(page).use { pg ->
+                val text = pg.textContents.joinToString("") { it.text ?: "" }
+                if (text.isBlank()) return null
+                val spots = Find.spots(Find.fold(text), text, key, max)
+                if (spots.isEmpty()) return emptyList()
+                val engine = try { pg.searchText(typed) } catch (e: Throwable) { emptyList() }
+                val w = pw[page]
+                val h = ph[page]
+                spots.mapIndexed { i, s ->
+                    val boxes = if (engine.size == spots.size) engine[i].bounds else try {
+                        pg.selectContent(SelectionBoundary(s.start), SelectionBoundary(s.end))
+                            ?.selectedTextContents?.flatMap { it.bounds ?: emptyList() }
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    val rects = ArrayList<Float>()
+                    for (r in boxes ?: emptyList()) {
+                        if (r.width() <= 0f || r.height() <= 0f) continue
+                        rects += (r.left / w).coerceIn(0f, 1f); rects += (r.top / h).coerceIn(0f, 1f)
+                        rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
+                    }
+                    val p = Find.passage(text, s)
+                    Hit(page, i, spots.size, s.start / text.length.toFloat(), p[0], p[1], p[2], rects.toFloatArray())
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "find failed p=$page", e)
+            emptyList()
+        }
+    }
+
     /** Whether [page] has any text at all (scanned pages don't). */
     fun hasText(page: Int): Boolean {
         if (closing || page !in 0 until pageCount) return false

@@ -255,4 +255,27 @@
     <string name="hl_green">أخضر</string>
     <string name="hl_blue">أزرق</string>
     <string name="hl_pink">وردي</string>
+    <!-- البحث داخل الكتاب -->
+    <string name="search_in_book">البحث في هذا الكتاب</string>
+    <string name="search_hint">كلمات للبحث عنها</string>
+    <string name="clear_search">مسح</string>
+    <string name="search_tip">لا تهمّ علامات التشكيل ولا أشكال الهمزة ولا الحروف الكبيرة.</string>
+    <string name="searching_pct">جارٍ البحث… %1$d%%</string>
+    <plurals name="n_results">
+        <item quantity="zero">لا نتائج</item>
+        <item quantity="one">نتيجة واحدة</item>
+        <item quantity="two">نتيجتان</item>
+        <item quantity="few">%d نتائج</item>
+        <item quantity="many">%d نتيجة</item>
+        <item quantity="other">%d نتيجة</item>
+    </plurals>
+    <string name="search_nothing">لم يُعثر على شيء. تحقّق من الكتابة، أو جرّب كلمات أقل.</string>
+    <string name="search_no_text">صفحات هذا الكتاب صور (ممسوحة ضوئيًا)، فلا يوجد نص للبحث فيه.</string>
+    <string name="search_first_n">تُعرض أول %1$d نتيجة</string>
+    <string name="search_n_of">%1$d من %2$d</string>
+    <string name="search_n_of_more">%1$d من %2$d حتى الآن</string>
+    <string name="search_prev">النتيجة السابقة</string>
+    <string name="search_next">النتيجة التالية</string>
+    <string name="close_search">إغلاق البحث</string>
+    <string name="search_results">نتائج البحث</string>
 </resources>

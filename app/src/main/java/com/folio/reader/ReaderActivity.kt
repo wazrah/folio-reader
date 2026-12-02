@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
@@ -59,6 +60,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private var markCard: LinearLayout? = null
 
     private lateinit var notes: BookNotes
+    private lateinit var search: BookSearch
 
     private var doc: PdfDoc? = null
     private var menuShown = false
@@ -96,6 +98,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         reader = ReaderView(this).also { it.listener = this }
         root.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        search = BookSearch(this, c, root, finder)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val cut = insets.getInsets(WindowInsets.Type.displayCutout())
@@ -126,6 +129,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         pwDialog?.dismiss()
+        if (::search.isInitialized) search.release()
         if (::reader.isInitialized) reader.release()
         doc?.close()
         doc = null
@@ -137,6 +141,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             markCard != null -> reader.clearSelection()
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
+            search.active -> search.close()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
@@ -407,6 +412,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         col.addView(titleView)
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+            background = null
+            contentDescription = getString(R.string.search_in_book)
+        })
         val bm = circleButton(c, LineIcon.Kind.BOOKMARK, sizeDp = 44, raised = false) { toggleBookmark() }.apply { background = null }
         top.addView(bm)
         bookmarkButton = bm
@@ -492,6 +501,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         top.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
+        search.restyle(c)
+        liftSearchBar()
+    }
+
+    /** The search bar sits above the bottom card while the menu is open, and hides behind the "Aa" sheet. */
+    private fun liftSearchBar() {
+        if (!::search.isInitialized) return
+        fun lift() = if (menuShown && !panelShown) (bottomBar?.height ?: 0) + dp(10) else 0
+        search.setChrome(lift(), panelShown)
+        if (menuShown && !panelShown && (bottomBar?.height ?: 0) == 0) bottomBar?.post { search.setChrome(lift(), panelShown) }
     }
 
     /** Float the cards clear of the status bar, navigation bar and camera cut-out. */
@@ -507,6 +526,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             it.layoutParams = lp
         }
         panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
+        if (::search.isInitialized) search.place(insetL, insetR, insetB)
     }
 
     private fun applyAll() {
@@ -562,6 +582,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
+        liftSearchBar()
     }
 
     /** The sheet was swiped down: it has already slid away, so hide it at once and go back to reading. */
@@ -571,12 +592,67 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         setMenu(false)
     }
 
+    // =====================================================================
+    // Search
+    // =====================================================================
+
+    /** Looks through the PDF page by page on the render thread, a little at a time so pages still draw. */
+    private val finder = object : BookSearch.Engine {
+        override fun start(key: String, typed: String, job: BookSearch.Run) {
+            val d = doc
+            if (d == null) { job.finish(); return }
+            val n = d.pageCount
+            var anyText = false
+            var total = 0
+            lateinit var chunk: (Int) -> Unit
+            chunk = { from ->
+                d.submit {
+                    val out = ArrayList<Hit>()
+                    val t0 = SystemClock.uptimeMillis()
+                    var p = from
+                    while (p < n && !job.cancelled && total < BookSearch.MAX && SystemClock.uptimeMillis() - t0 < 60) {
+                        val hits = d.find(p, key, typed, BookSearch.MAX - total)
+                        if (hits != null) {
+                            anyText = true
+                            out += hits
+                            total += hits.size
+                        }
+                        p++
+                    }
+                    if (!job.cancelled) {
+                        job.add(out, p, n)
+                        if (p < n && total < BookSearch.MAX) chunk(p) else job.finish(noText = !anyText)
+                    }
+                }
+            }
+            chunk(0)
+        }
+
+        override fun place(h: Hit): String = getString(R.string.page_n, h.at + 1)
+
+        override fun show(h: Hit, all: List<Hit>, key: String) {
+            if (menuShown) setMenu(false)
+            reader.clearSelection()
+            val boxes = HashMap<Int, ArrayList<FloatArray>>()
+            for (x in all) {
+                val r = x.rects
+                if (r != null && r.isNotEmpty()) boxes.getOrPut(x.at) { ArrayList() }.add(r)
+            }
+            val cur = h.rects?.takeIf { it.size >= 4 }
+            reader.setFound(boxes, h.at, cur)
+            reader.goTo(h.at, cur?.get(1) ?: 0f)
+        }
+
+        override fun unmark() = reader.setFound(emptyMap(), -1, null)
+    }
+
     private fun setPanel(show: Boolean) {
         panelShown = show
         if (show && !menuShown) setMenu(true)
         panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
+        liftSearchBar()
     }
 
     private fun fade(v: View, show: Boolean, animate: Boolean, fromTop: Boolean) {

@@ -214,6 +214,10 @@ class ReaderView(context: Context) : View(context) {
     // ---------------- bookmarks, highlights, text selection ----------------
     private var highlights: Map<Int, List<Highlight>> = emptyMap()
     private var bookmarks: Set<Int> = emptySet()
+    /** Places search found, as boxes per page, and the one being looked at. */
+    private var found: Map<Int, List<FloatArray>> = emptyMap()
+    private var foundPage = -1
+    private var foundCurrent: FloatArray? = null
     /** The text being picked (drawn with handles), or null. */
     private var selection: TextSel? = null
     /** The saved highlight whose actions are open (drawn outlined), or null. */
@@ -325,6 +329,25 @@ class ReaderView(context: Context) : View(context) {
         curlAnim?.end()
         scroller.forceFinished(true)
         applyPosition(page, 0f)
+    }
+
+    /** Go to [page] with the spot [y] (0..1 down the whole page) in view, about a third of the way down. */
+    fun goTo(page: Int, y: Float) {
+        if (!laidOut || !scrollMode || page !in 0 until count) { goTo(page); return }
+        turnAnim?.end()
+        curlAnim?.end()
+        scroller.forceFinished(true)
+        boxOf(page, box)
+        val f = ((y - box[1]) / (box[3] - box[1]).coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
+        applyPosition(page, (f - height / 3f / heights[page].coerceAtLeast(1f)).coerceAtLeast(0f))
+    }
+
+    /** Mark what search found: boxes per page, with [current] (on [page]) stronger. Empty clears. */
+    fun setFound(boxes: Map<Int, List<FloatArray>>, page: Int, current: FloatArray?) {
+        found = boxes
+        foundPage = page
+        foundCurrent = current
+        invalidate()
     }
 
     fun next() = step(1)
@@ -1303,11 +1326,27 @@ class ReaderView(context: Context) : View(context) {
         val sel = selection?.takeIf { it.page == p }
         val active = activeHl?.takeIf { it.page == p }
         val marked = p in bookmarks
-        if (hl == null && sel == null && !marked) return
+        val hits = found[p]
+        if (hl == null && sel == null && !marked && hits == null) return
         c.save()
         c.clipRect(r.left * zoom - sx + dx, r.top * zoom - sy, r.right * zoom - sx + dx, r.bottom * zoom - sy)
         val pad = dp(1f)
         hl?.forEach { h -> drawRects(c, p, r, dx, h.rects, Notes.COLORS[h.color.coerceIn(0, Notes.COLORS.size - 1)], pad) }
+        if (hits != null) {
+            // places search found: amber marker, the one being looked at outlined as well
+            val cur = foundCurrent?.takeIf { foundPage == p }
+            for (rects in hits) if (rects !== cur) drawRects(c, p, r, dx, rects, FOUND_COLOR, pad)
+            if (cur != null) {
+                drawRects(c, p, r, dx, cur, FOUND_COLOR, pad)
+                drawRects(c, p, r, dx, cur, FOUND_COLOR, pad)
+                hlPaint.blendMode = null
+                hlPaint.style = Paint.Style.STROKE
+                hlPaint.strokeWidth = dp(2f)
+                hlPaint.color = if (dark) 0xFFFFC94D.toInt() else 0xFFD98200.toInt()
+                forRects(p, r, dx, cur, pad + dp(1f)) { c.drawRoundRect(markRect, dp(3f), dp(3f), hlPaint) }
+                hlPaint.style = Paint.Style.FILL
+            }
+        }
         if (active != null) {
             hlPaint.blendMode = null
             hlPaint.style = Paint.Style.STROKE

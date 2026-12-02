@@ -92,7 +92,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
-        BOOKMARK, BOOKMARK_ON, COPY,
+        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -130,6 +130,8 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 canvas.drawCircle(6f, 12f, 1.7f, p); canvas.drawCircle(12f, 12f, 1.7f, p); canvas.drawCircle(18f, 12f, 1.7f, p)
             }
             Kind.CLOSE -> { line(canvas, 6.5f, 6.5f, 17.5f, 17.5f); line(canvas, 17.5f, 6.5f, 6.5f, 17.5f) }
+            Kind.UP -> poly(canvas, 6f, 15f, 12f, 9f, 18f, 15f)
+            Kind.DOWN -> poly(canvas, 6f, 9f, 12f, 15f, 18f, 9f)
             Kind.CHECK -> poly(canvas, 5f, 12.5f, 10f, 17.5f, 19f, 7f)
             Kind.LOCK -> {
                 r.set(5f, 11f, 19f, 20.5f); canvas.drawRoundRect(r, 2.5f, 2.5f, p)
@@ -716,6 +718,9 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
 
     private val bodyPadBottom = act.dp(if (sheet) 28 else 24)
 
+    /** Sheets only: called with each new set of window insets (the keyboard opening, say). */
+    var onInsets: ((android.view.WindowInsets) -> Unit)? = null
+
     init {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val frame = MaxWidthFrame(act, act.dp(if (sheet) 640 else 440)).apply {
@@ -724,8 +729,10 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
         frame.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         if (sheet) {
             frame.setOnApplyWindowInsetsListener { _, insets ->
-                val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars()).bottom
+                // stay above the navigation bar, and above the keyboard when a sheet has a text field
+                val nav = insets.getInsets(android.view.WindowInsets.Type.navigationBars() or android.view.WindowInsets.Type.ime()).bottom
                 body.setPadding(body.paddingLeft, body.paddingTop, body.paddingRight, bodyPadBottom + nav)
+                onInsets?.invoke(insets)
                 insets
             }
         }

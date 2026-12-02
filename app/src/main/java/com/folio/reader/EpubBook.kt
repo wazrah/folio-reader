@@ -139,6 +139,22 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         return sb.toString()
     }
 
+    /**
+     * The text of spine item [i] as the reader sees it, for search: the markup, styles and
+     * scripts left out and character references decoded. Tags are dropped without a space,
+     * as a page's text joins across them (EpubView counts matches in the page the same way).
+     */
+    fun chapterText(i: Int): String {
+        if (i !in spine.indices) return ""
+        val raw = try {
+            open(spine[i].path)?.use { it.readBytes().toString(Charsets.UTF_8) }
+        } catch (e: Exception) {
+            null
+        } ?: return ""
+        val stripped = raw.replace(MARKUP_COMMENT, "").replace(TEXT_SKIP_EMPTY, "").replace(TEXT_SKIP, "").replace(MARKUP_TAG, "")
+        return decodeEntities(stripped)
+    }
+
     override fun close() {
         try { zip.close() } catch (_: Exception) {}
     }
@@ -351,6 +367,34 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         private val MARKUP_SKIP = Regex("<(head|style|script)\\b.*?</\\1\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val MARKUP_TAG = Regex("<[^>]*>")
         private val MARKUP_ENTITY = Regex("&#?\\w{1,10};")
+        // for search: head, styles and scripts (written out, or as empty tags), and comments
+        private val TEXT_SKIP_EMPTY = Regex("<(head|style|script|noscript)\\b[^>]*/>", RegexOption.IGNORE_CASE)
+        private val TEXT_SKIP = Regex("<(head|style|script|noscript)\\b.*?</\\1\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        private val MARKUP_COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+        private val NAMED = mapOf(
+            "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'", "nbsp" to "\u00A0",
+            "shy" to "\u00AD", "mdash" to "\u2014", "ndash" to "\u2013", "hellip" to "\u2026",
+            "lsquo" to "\u2018", "rsquo" to "\u2019", "ldquo" to "\u201C", "rdquo" to "\u201D",
+            "laquo" to "\u00AB", "raquo" to "\u00BB", "copy" to "\u00A9", "reg" to "\u00AE",
+            "trade" to "\u2122", "middot" to "\u00B7", "bull" to "\u2022", "deg" to "\u00B0",
+            "zwnj" to "\u200C", "zwj" to "\u200D", "lrm" to "\u200E", "rlm" to "\u200F",
+        )
+
+        /** Character references (&amp;amp;, &amp;#1575;, &amp;#x627;) to the characters they stand for. */
+        fun decodeEntities(s: String): String = if ('&' !in s) s else MARKUP_ENTITY.replace(s) { m ->
+            val v = m.value
+            val body = v.substring(1, v.length - 1)
+            val cp = when {
+                body.startsWith("#x") || body.startsWith("#X") -> body.substring(2).toIntOrNull(16)
+                body.startsWith("#") -> body.substring(1).toIntOrNull()
+                else -> null
+            }
+            when {
+                cp != null && Character.isValidCodePoint(cp) -> String(Character.toChars(cp))
+                cp != null -> v
+                else -> NAMED[body] ?: v
+            }
+        }
 
         fun open(file: File): EpubBook {
             val zip = try { ZipFile(file) } catch (e: Exception) { throw EpubException(R.string.epub_invalid) }

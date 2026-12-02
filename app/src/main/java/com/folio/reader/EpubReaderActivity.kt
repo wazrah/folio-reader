@@ -22,6 +22,7 @@ import android.widget.SeekBar
 import android.widget.TextView
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import kotlin.math.roundToInt
 
 /** Reader for reflowable (and fixed-layout) EPUB books. */
@@ -40,6 +41,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private lateinit var root: FrameLayout
     private lateinit var epub: EpubView
+    private lateinit var search: BookSearch
     private var doc: EpubBook? = null
 
     private var topBar: LinearLayout? = null
@@ -85,6 +87,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         epub = EpubView(this).also { it.listener = this }
         root.addView(epub, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        search = BookSearch(this, c, root, finder)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             val cut = insets.getInsets(WindowInsets.Type.displayCutout())
@@ -153,6 +156,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::search.isInitialized) search.release()
         if (::epub.isInitialized) epub.release()
         val d = doc
         doc = null
@@ -165,6 +169,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         when {
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
+            search.active -> search.close()
             else -> @Suppress("DEPRECATION") super.onBackPressed()
         }
     }
@@ -326,6 +331,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         subView = calmText("", 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+            background = null; contentDescription = getString(R.string.search_in_book)
+        })
         top.addView(circleButton(c, LineIcon.Kind.LIST, raised = false) { showContents() }.apply {
             background = null; contentDescription = getString(R.string.contents)
         })
@@ -398,6 +406,16 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         top.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
+        search.restyle(c)
+        liftSearchBar()
+    }
+
+    /** The search bar sits above the bottom card while the menu is open, and hides behind the "Aa" sheet. */
+    private fun liftSearchBar() {
+        if (!::search.isInitialized) return
+        fun lift() = if (menuShown && !panelShown) (bottomBar?.height ?: 0) + dp(10) else 0
+        search.setChrome(lift(), panelShown)
+        if (menuShown && !panelShown && (bottomBar?.height ?: 0) == 0) bottomBar?.post { search.setChrome(lift(), panelShown) }
     }
 
     private fun placeChrome() {
@@ -412,6 +430,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             it.layoutParams = lp
         }
         panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
+        if (::search.isInitialized) search.place(insetL, insetR, insetB)
     }
 
     private fun applyWindowColors() {
@@ -439,6 +458,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
+        liftSearchBar()
     }
 
     /** The sheet was swiped down: it has already slid away, so hide it at once and go back to reading. */
@@ -454,6 +474,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
+        liftSearchBar()
     }
 
     private fun fade(v: View, show: Boolean, animate: Boolean, fromTop: Boolean) {
@@ -470,6 +491,52 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         } else if (v.visibility == View.VISIBLE) {
             v.animate().alpha(0f).translationY(dy).setDuration(140).withEndAction { v.visibility = View.GONE }.start()
         }
+    }
+
+    // =====================================================================
+    // Search
+    // =====================================================================
+
+    /** Looks through the book chapter by chapter on the background thread, in the file's own text. */
+    private val finder = object : BookSearch.Engine {
+        override fun start(key: String, typed: String, job: BookSearch.Run) {
+            val b = doc
+            if (b == null || b.spine.isEmpty()) { job.finish(); return }
+            val n = b.spine.size
+            var total = 0
+            lateinit var chapter: (Int) -> Unit
+            chapter = { i ->
+                try {
+                    io.execute {
+                        if (job.cancelled) return@execute
+                        val text = b.chapterText(i)
+                        val f = Find.fold(text)
+                        val spots = Find.spots(f, text, key, BookSearch.MAX - total)
+                        val hits = spots.mapIndexed { k, sp ->
+                            val p = Find.passage(text, sp)
+                            Hit(i, k, spots.size, sp.at / f.text.length.coerceAtLeast(1).toFloat(), p[0], p[1], p[2])
+                        }
+                        total += hits.size
+                        job.add(hits, i + 1, n)
+                        if (i + 1 < n && total < BookSearch.MAX) chapter(i + 1) else job.finish()
+                    }
+                } catch (_: RejectedExecutionException) {
+                    // the book is closing
+                }
+            }
+            chapter(0)
+        }
+
+        override fun place(h: Hit): String = doc?.chapterTitle(h.at) ?: getString(R.string.chapter_n, h.at + 1)
+
+        override fun show(h: Hit, all: List<Hit>, key: String) {
+            if (menuShown) setMenu(false)
+            returnPill?.let { root.removeView(it) }
+            returnPill = null
+            epub.showFind(key, h.at, h.nth, h.of, h.pos)
+        }
+
+        override fun unmark() = epub.clearFind()
     }
 
     // =====================================================================

@@ -237,4 +237,23 @@
     <string name="hl_green">Green</string>
     <string name="hl_blue">Blue</string>
     <string name="hl_pink">Pink</string>
+    <!-- search inside a book -->
+    <string name="search_in_book">Search in this book</string>
+    <string name="search_hint">Words to find</string>
+    <string name="clear_search">Clear</string>
+    <string name="search_tip">Capitals, accents and Arabic vowel marks don\'t matter.</string>
+    <string name="searching_pct">Searching… %1$d%%</string>
+    <plurals name="n_results">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <string name="search_nothing">Nothing found. Check the spelling, or try fewer words.</string>
+    <string name="search_no_text">This book\'s pages are pictures (scanned), so there\'s no text to search.</string>
+    <string name="search_first_n">Showing the first %1$d results</string>
+    <string name="search_n_of">%1$d of %2$d</string>
+    <string name="search_n_of_more">%1$d of %2$d so far</string>
+    <string name="search_prev">Previous match</string>
+    <string name="search_next">Next match</string>
+    <string name="close_search">Close search</string>
+    <string name="search_results">Search results</string>
 </resources>

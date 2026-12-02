@@ -59,6 +59,15 @@ phone.
   <img src="https://raw.githubusercontent.com/wazrah/folio-reader/main/docs/screens/phone-password.jpg" width="240" alt="Password prompt for a protected PDF">
 </p>
 
+### Search inside a book
+- Tap the magnifier in the top bar and type. Results appear as you type, in PDFs and EPUBs, each
+  with its page (or chapter) and the passage around it.
+- Tap a result to jump there. The words are marked on the page in amber, and a small bar at the
+  bottom steps to the previous or next match; tap its text to see the list again.
+- Capitals and accents don't matter, and in Arabic neither do the vowel marks (tashkeel), the
+  hamza on alef (أ إ آ ا), ى or ي, ة or ه, or the stretched letters (ـ).
+- Scanned PDFs (pictures of pages) have no text to search, and Folio says so.
+
 ### Highlights and bookmarks (PDF)
 - **Highlight text:** press and hold a word, then slide your finger (or drag the blue handles) to
   mark more. In Arabic the handles sit where the lines start and end, on the right and the left.
@@ -143,6 +152,8 @@ by Android's built-in `PdfRenderer`; EPUBs are paginated in a WebView with CSS c
 | `TurnOverlay.kt` | Curl and slide animation between two screens (used for EPUB) |
 | `Store.kt` | Library index, settings, Keystore-encrypted passwords |
 | `TextDir.kt` | Tells right-to-left (Arabic) text from left-to-right: page direction, selection handles |
+| `Find.kt` | Search matching that ignores case, accents and Arabic vowel marks (mirrored in `EpubView`'s script) |
+| `BookSearch.kt` | The search sheet, its results and the bar that steps through them |
 | `Themes.kt` | Paper colour presets |
 | `Calm.kt` | Design kit: colours, type, line icons, buttons, toggles, tabs, dialogs |
 | `Ui.kt` | Shared views, including the bottom sheet that slides in and swipes away |
