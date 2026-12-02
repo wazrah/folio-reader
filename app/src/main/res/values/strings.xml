@@ -1,3 +1,206 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Folio</string>
+    <string name="app_name" translatable="false">Folio</string>
+
+    <!-- common -->
+    <string name="cancel">Cancel</string>
+    <string name="open">Open</string>
+    <string name="all_set">All set!</string>
+    <string name="back_to_library">Back to library</string>
+    <string name="percent">%1$d%%</string>
+    <string name="number">%1$d</string>
+    <string name="page_of">Page %1$d of %2$d</string>
+    <string name="pages_of">Pages %1$d–%2$d of %3$d</string>
+    <string name="reading_settings">Reading settings</string>
+    <string name="settings">Settings</string>
+
+    <!-- library -->
+    <string name="library">Library</string>
+    <string name="search_books">Search your books…</string>
+    <string name="tab_all">All</string>
+    <string name="tab_reading">Reading</string>
+    <string name="tab_finished">Finished</string>
+    <string name="all_books">All books</string>
+    <string name="grid_label">%1$s  ·  %2$d</string>
+    <string name="open_book">Open book</string>
+    <string name="open_a_book">Open a book</string>
+    <string name="percent_read">%1$d%% read</string>
+    <string name="no_books_yet">No books yet</string>
+    <string name="one_book_reading">1 book · reading it now</string>
+    <plurals name="books">
+        <item quantity="one">%d book</item>
+        <item quantity="other">%d books</item>
+    </plurals>
+    <string name="in_progress_suffix">\u0020· %1$d in progress</string>
+    <string name="continue_reading">CONTINUE READING</string>
+    <string name="no_match">No books match “%1$s”.</string>
+    <string name="nothing_in_progress">Nothing in progress.</string>
+    <string name="no_finished">No finished books yet.</string>
+    <string name="epub_label" translatable="false">EPUB</string>
+    <string name="new_book">New</string>
+    <plurals name="pages_count">
+        <item quantity="one">%d page</item>
+        <item quantity="other">%d pages</item>
+    </plurals>
+    <string name="finished">Finished</string>
+    <string name="empty_title">Your library is empty</string>
+    <string name="empty_body">Open a PDF or EPUB to start reading — or choose Folio from “Open with” in Files, email or WhatsApp.</string>
+    <string name="sort_by">Sort books by</string>
+    <string name="sort_recent">Recently read</string>
+    <string name="sort_title">Title</string>
+    <string name="sort_title_sub">A to Z</string>
+    <string name="sort_progress">Progress</string>
+    <string name="sort_progress_sub">Furthest along first</string>
+    <string name="not_opened">Not opened yet</string>
+    <string name="forget_pw">Forget saved password</string>
+    <string name="forget_pw_sub">You\'ll be asked for it next time</string>
+    <string name="pw_forgotten">Password forgotten</string>
+    <string name="pw_forgotten_body">Folio will ask for it next time.</string>
+    <string name="remove_from_library">Remove from library</string>
+    <string name="remove_sub">Your original file is not touched</string>
+    <string name="remove_title">Remove “%1$s”?</string>
+    <string name="remove_body">Folio\'s copy, your reading position and the saved password will be deleted. The original file stays where it is.</string>
+    <string name="remove">Remove</string>
+    <string name="removed">Removed</string>
+    <string name="removed_body">“%1$s” is no longer in your library.</string>
+    <string name="couldnt_add">Couldn\'t add that file</string>
+    <plurals name="books_added">
+        <item quantity="one">%d book was added to your library.</item>
+        <item quantity="other">%d books were added to your library.</item>
+    </plurals>
+    <string name="err_read_file">Can\'t read the file.</string>
+    <string name="err_not_supported">Folio opens PDF and EPUB files.</string>
+    <string name="err_save_file">Couldn\'t save the file.</string>
+    <string name="adding">Adding to your library…</string>
+
+    <!-- PDF reader -->
+    <string name="opening">Opening…</string>
+    <string name="no_pages">This PDF has no pages</string>
+    <string name="pw_saved_stale">The saved password no longer works. Please enter it again.</string>
+    <string name="pw_wrong">That password didn\'t work. Try again.</string>
+    <string name="cant_open_pdf">Can\'t open this PDF</string>
+    <string name="cant_open_pdf_body">The file may be damaged, or use a format Android can\'t read.</string>
+    <string name="pw_saved">Password saved — this book will open straight away next time.</string>
+    <string name="pw_save_failed">Couldn\'t save the password</string>
+    <string name="pw_save_failed_body">This phone\'s secure storage refused it. You\'ll be asked again next time.</string>
+    <string name="password">Password</string>
+    <string name="remember_pw">Remember password on this phone</string>
+    <string name="pdf_protected">This PDF is protected</string>
+    <string name="measuring">Measuring margins…</string>
+    <string name="measuring_body">This takes a moment the first time.</string>
+    <string name="nothing_to_trim">Nothing to trim</string>
+    <string name="nothing_to_trim_body">This PDF has no white margins.</string>
+    <string name="margins_trimmed">White margins trimmed.</string>
+    <string name="go_to_page">Go to page</string>
+    <string name="page_number">Page number</string>
+    <string name="pages_range">Pages %1$d – %2$d</string>
+    <string name="go">Go</string>
+    <string name="s_page_colour">01.  Page colour</string>
+    <string name="warmth">Warmth</string>
+    <string name="dim">Dim</string>
+    <string name="s_layout">02.  Layout</string>
+    <string name="book_pages">Book pages</string>
+    <string name="continuous_scroll">Continuous scroll</string>
+    <string name="s_side_by_side">03.  Pages side by side</string>
+    <string name="auto">Auto</string>
+    <string name="one">One</string>
+    <string name="two">Two</string>
+    <string name="folio_mode">Folio</string>
+    <string name="side_by_side_note">Auto shows two pages when unfolded and one when folded. Folio shows one big page with the facing page peeking in — tap the side to slide across, tap again to turn.</string>
+    <string name="s_page_turn">04.  Page turn</string>
+    <string name="curl">Curl</string>
+    <string name="slide">Slide</string>
+    <string name="none">None</string>
+    <string name="curl_note">Curl follows your finger: drag from a corner to peel it, or from the middle of the edge to turn the page.</string>
+    <string name="s_this_book">05.  This book</string>
+    <string name="white_margins">White margins</string>
+    <string name="keep">Keep</string>
+    <string name="trim">Trim</string>
+    <string name="tight">Tight</string>
+    <string name="margins_note">Trim cuts the blank paper around the text. Tight also cuts running headers, page numbers and footers, so the text grows wherever the page fills the screen\'s height — Folio, or one page unfolded. In Two the screen\'s width sets the size, so Tight adds little there.</string>
+    <string name="cover_alone">Cover page on its own</string>
+    <string name="rtl_pages">Right-to-left pages</string>
+    <string name="rtl_pages_sub">For Arabic books</string>
+    <string name="remember_this_pw">Remember this PDF\'s password</string>
+    <string name="remember_this_pw_sub">Stored encrypted on this phone</string>
+    <string name="s_display">06.  Display</string>
+    <string name="eink">E-ink look</string>
+    <string name="eink_sub_pdf">Grayscale pages</string>
+    <string name="texture">Paper texture</string>
+    <string name="volume_keys">Volume keys turn pages</string>
+    <string name="keep_screen_on">Keep screen on</string>
+
+    <!-- page colours -->
+    <string name="pc_white">White</string>
+    <string name="pc_ivory">Ivory</string>
+    <string name="pc_kindle">Kindle</string>
+    <string name="pc_mist">Mist</string>
+    <string name="pc_illume">Illume</string>
+    <string name="pc_sand">Sand</string>
+    <string name="pc_sepia">Sepia</string>
+    <string name="pc_night">Night</string>
+    <string name="pc_custom">Custom</string>
+
+    <!-- EPUB reader -->
+    <string name="couldnt_open_book">Couldn\'t open this book.</string>
+    <string name="cant_open_book">Can\'t open this book</string>
+    <string name="open_link">Open this link?</string>
+    <string name="back_where_i_was">Back to where I was</string>
+    <string name="chapter_n">Chapter %1$d</string>
+    <string name="chapter_page">%1$s  ·  page %2$d of %3$d</string>
+    <string name="contents">Contents</string>
+    <string name="section_n">Section %1$d</string>
+    <string name="e_s_text">02.  Text</string>
+    <string name="publisher_font">Publisher</string>
+    <string name="serif">Serif</string>
+    <string name="sans">Sans</string>
+    <string name="sp_tight">Tight</string>
+    <string name="sp_normal">Normal</string>
+    <string name="sp_loose">Loose</string>
+    <string name="m_narrow">Narrow</string>
+    <string name="m_normal">Normal</string>
+    <string name="m_wide">Wide</string>
+    <string name="text_note">Font, line spacing and page margins. “Publisher” keeps the book\'s own font.</string>
+    <string name="e_s_layout">03.  Layout</string>
+    <string name="pages">Pages</string>
+    <string name="scroll">Scroll</string>
+    <string name="e_s_columns">04.  Columns</string>
+    <string name="columns_note">Auto shows two columns, like an open book, when the phone is unfolded.</string>
+    <string name="e_s_page_turn">05.  Page turn</string>
+    <string name="e_s_this_book">06.  This book</string>
+    <string name="e_s_display">07.  Display</string>
+    <string name="eink_sub_epub">Grayscale pictures</string>
+    <string name="smaller_text">Smaller text</string>
+    <string name="bigger_text">Bigger text</string>
+    <string name="epub_damaged">This EPUB is damaged or incomplete.</string>
+    <string name="epub_no_chapters">This EPUB has no readable chapters.</string>
+    <string name="epub_drm">This EPUB is DRM-protected, so it can only be opened in the store\'s own app.</string>
+    <string name="epub_invalid">This file isn\'t a valid EPUB.</string>
+    <string name="epub_unreadable">Couldn\'t read this EPUB.</string>
+
+    <!-- settings page -->
+    <string name="s_appearance">01.  Appearance</string>
+    <string name="theme_light">Light</string>
+    <string name="theme_dark">Dark</string>
+    <string name="theme_system">System</string>
+    <string name="appearance_note">Applies to the library, menus and dialogs. The reading page keeps its own paper colour — change it from “Aa” while reading.</string>
+    <string name="s_language">02.  Language</string>
+    <string name="lang_system">System default</string>
+    <string name="lang_system_sub">Follow the phone\'s language</string>
+    <string name="lang_en" translatable="false">English</string>
+    <string name="lang_ar" translatable="false">العربية</string>
+    <string name="s_privacy">03.  Privacy</string>
+    <string name="forget_all_pw">Forget all saved passwords</string>
+    <plurals name="saved_count">
+        <item quantity="one">Saved for %d book</item>
+        <item quantity="other">Saved for %d books</item>
+    </plurals>
+    <string name="none_saved">No passwords saved</string>
+    <string name="forget_all_title">Forget all saved passwords?</string>
+    <string name="forget_all_body">Locked books will ask for their password again the next time you open them.</string>
+    <string name="forget">Forget</string>
+    <string name="passwords_forgotten">Passwords forgotten</string>
+    <string name="s_about">04.  About</string>
+    <string name="version">Version %1$s</string>
+    <string name="about_body">Folio keeps everything on this phone — no account, no ads, no internet access.</string>
 </resources>

@@ -1,0 +1,223 @@
+package com.folio.reader
+
+import android.app.Activity
+import android.app.LocaleManager
+import android.app.UiModeManager
+import android.content.res.Configuration
+import android.os.Bundle
+import android.os.LocaleList
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.WindowInsetsController
+import android.widget.FrameLayout
+import android.widget.LinearLayout
+import android.widget.ScrollView
+
+/** App settings: colours (light / dark / system), language, saved passwords, about. */
+class SettingsActivity : Activity() {
+
+    private lateinit var c: CalmColors
+    private lateinit var settings: Settings
+    private lateinit var root: FrameLayout
+    private lateinit var content: LinearLayout
+    private var bottomInset = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        CalmType.init(this)
+        settings = Settings(this)
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        c = CalmColors(night)
+        window.setDecorFitsSystemWindows(false)
+        window.decorView.setBackgroundColor(c.bg)
+        val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        build()
+        window.insetsController?.setSystemBarsAppearance(if (night) 0 else mask, mask)
+    }
+
+    private fun build() {
+        root = FrameLayout(this).apply { setBackgroundColor(c.bg) }
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; clipToPadding = false }
+        content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            clipChildren = false
+            clipToPadding = false
+        }
+        scroll.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        root.addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        // header: back button, then the big light title like the library
+        content.addView(circleButton(c, LineIcon.Kind.BACK) { finish() }.apply {
+            contentDescription = getString(R.string.back_to_library)
+        })
+        content.addView(calmText(getString(R.string.settings), 38f, c.text, CalmType.light).apply {
+            setPaddingRelative(0, dp(18), 0, 0)
+        })
+
+        // 01. Appearance
+        section(getString(R.string.s_appearance))
+        content.addView(Segmented(
+            this, c,
+            listOf(
+                LineIcon.Kind.SUN to getString(R.string.theme_light),
+                LineIcon.Kind.MOON to getString(R.string.theme_dark),
+                LineIcon.Kind.PHONE to getString(R.string.theme_system),
+            ),
+            settings.appTheme.coerceIn(0, 2),
+        ) { setAppTheme(it) }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        content.addView(note(getString(R.string.appearance_note)))
+
+        // 02. Language
+        section(getString(R.string.s_language))
+        val current = getSystemService(LocaleManager::class.java)?.applicationLocales?.takeIf { !it.isEmpty }?.get(0)?.language
+        val card = card()
+        langRow(card, getString(R.string.lang_system), getString(R.string.lang_system_sub), current == null) { setLanguage(null) }
+        langRow(card, getString(R.string.lang_en), null, current == "en") { setLanguage("en") }
+        langRow(card, getString(R.string.lang_ar), null, current == "ar") { setLanguage("ar") }
+
+        // 03. Privacy
+        section(getString(R.string.s_privacy))
+        val saved = Library.all(this).count { Secrets.has(this, it.id) }
+        val privacy = card()
+        actionRow(
+            privacy, LineIcon.Kind.KEY, getString(R.string.forget_all_pw),
+            if (saved > 0) resources.getQuantityString(R.plurals.saved_count, saved, saved) else getString(R.string.none_saved),
+            enabled = saved > 0,
+        ) { confirmForgetAll() }
+
+        // 04. About
+        section(getString(R.string.s_about))
+        val about = card()
+        val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+        about.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(0, dp(14), 0, dp(14))
+            addView(iconBadge(c, LineIcon.Kind.BOOK, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+            addView(LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPaddingRelative(dp(16), 0, 0, 0)
+                addView(calmText(getString(R.string.app_name), 16f, c.text, CalmType.semibold))
+                addView(calmText(getString(R.string.version, version), 13f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        })
+        content.addView(note(getString(R.string.about_body)))
+
+        setContentView(root)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            content.setPadding(b.left + dp(20), b.top + dp(16), b.right + dp(20), b.bottom + dp(40))
+            bottomInset = b.bottom
+            insets
+        }
+    }
+
+    // =====================================================================
+    // Actions
+    // =====================================================================
+
+    /** 0 light, 1 dark, 2 system. Android remembers it for the app and redraws every screen. */
+    private fun setAppTheme(which: Int) {
+        if (settings.appTheme == which) return
+        settings.appTheme = which
+        val mode = when (which) {
+            0 -> UiModeManager.MODE_NIGHT_NO
+            1 -> UiModeManager.MODE_NIGHT_YES
+            else -> UiModeManager.MODE_NIGHT_AUTO
+        }
+        getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)
+    }
+
+    /** null = follow the phone. Android keeps the choice (also visible in the system's app settings). */
+    private fun setLanguage(tag: String?) {
+        val lm = getSystemService(LocaleManager::class.java) ?: return
+        lm.applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
+    }
+
+    private fun confirmForgetAll() {
+        CalmDialog(this, c)
+            .badge(LineIcon.Kind.KEY)
+            .title(getString(R.string.forget_all_title))
+            .message(getString(R.string.forget_all_body))
+            .actions(getString(R.string.cancel), primary = getString(R.string.forget), primaryIcon = null) {
+                for (b in Library.all(this)) Secrets.forget(this, b.id)
+                Session.passwords.clear()
+                // rebuild so the row shows "No passwords saved", then confirm
+                build()
+                root.post { Notice.show(root, c, getString(R.string.passwords_forgotten), null, offsetPx = bottomInset) }
+            }
+            .show()
+    }
+
+    // =====================================================================
+    // Building blocks
+    // =====================================================================
+
+    private fun section(title: String) {
+        content.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
+            topMargin = dp(30); bottomMargin = dp(14)
+        })
+    }
+
+    private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPaddingRelative(dp(4), dp(10), dp(4), 0) }
+
+    private fun card(): LinearLayout {
+        val g = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = cardBackground(c, 22f)
+            soften(c, 2f)
+            setPaddingRelative(dp(16), dp(2), dp(16), dp(2))
+        }
+        content.addView(g, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        return g
+    }
+
+    private fun divider(group: LinearLayout) {
+        if (group.childCount > 0) group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
+    }
+
+    private fun langRow(group: LinearLayout, label: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
+        divider(group)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPaddingRelative(0, dp(10), 0, dp(10))
+            pressable(c, dpf(14f))
+            setOnClickListener { if (!selected) onClick() }
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        texts.addView(calmText(label, 16f, c.text, if (selected) CalmType.semibold else CalmType.regular))
+        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        if (selected) {
+            row.addView(FrameLayout(this).apply {
+                background = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(c.accent) }
+                addView(icon(LineIcon.Kind.CHECK, c.onAccent, 16), FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(28), dp(28)))
+        }
+        group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    private fun actionRow(group: LinearLayout, kind: LineIcon.Kind, label: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
+        divider(group)
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(0, dp(14), 0, dp(14))
+            alpha = if (enabled) 1f else 0.55f
+            if (enabled) { pressable(c, dpf(14f)); setOnClickListener { onClick() } }
+        }
+        row.addView(iconBadge(c, kind, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), 0, dp(8), 0) }
+        texts.addView(calmText(label, 16f, c.text, CalmType.medium).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
+        texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        if (enabled) row.addView(icon(LineIcon.Kind.ARROW_RIGHT, c.text2, 20))
+        group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+}

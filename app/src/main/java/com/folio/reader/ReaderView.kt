@@ -66,7 +66,7 @@ class ReaderView(context: Context) : View(context) {
     var menuOpen = false
         set(v) { field = v; invalidate() }
     var turnStyle = TURN_CURL
-    var message: String? = "Opening…"
+    var message: String? = context.getString(R.string.opening)
         set(v) { field = v; invalidate() }
 
     private val density get() = resources.displayMetrics.density
@@ -177,7 +177,7 @@ class ReaderView(context: Context) : View(context) {
     private val spineMatrix = Matrix()
     private val pts = FloatArray(22)
 
-    // ---------------- Mix (one big page, the facing page peeking in) ----------------
+    // ---------------- Folio mode (one big page, the facing page peeking in) ----------------
     /** 0 = reading the spread's first page, 1 = its second page (animated in between). */
     private var peekT = 0f
     private var peekAnim: ValueAnimator? = null
@@ -215,7 +215,7 @@ class ReaderView(context: Context) : View(context) {
         cropGen++
         cache.evictAll(); latestKey.clear(); patches.clear(); inFlight.clear(); failures.clear()
         reportedFirst = -1; reportedLast = -1
-        message = if (count == 0) "This PDF has no pages" else null
+        message = if (count == 0) context.getString(R.string.no_pages) else null
         pendingPos = page to frac
         relayout()
         if (laidOut) applyPosition(page, frac)
@@ -264,7 +264,7 @@ class ReaderView(context: Context) : View(context) {
             val p = pageAtY(y)
             p to ((y - tops[p]) / heights[p]).coerceIn(0f, 1f)
         } else if (spreads[cur].size == 2 && peekT >= 0.5f) {
-            // the reader is on the spread's second page (Mix focus, or arrived on it by fold/unfold)
+            // the reader is on the spread's second page (Folio mode focus, or arrived on it by fold/unfold)
             spreads[cur][1] to 0f
         } else {
             spreads[cur][0] to 0f
@@ -281,7 +281,7 @@ class ReaderView(context: Context) : View(context) {
         if (!laidOut) return 0 to 0
         return if (scrollMode) {
             val p = pageAtY((sy + height * 0.4f) / zoom); p to p
-        } else if (mixActive(cur)) {
+        } else if (folioActive(cur)) {
             val p = spreads[cur][if (peekT >= 0.5f) 1 else 0]; p to p
         } else {
             val s = spreads[cur]; s.min() to s.max()
@@ -381,10 +381,14 @@ class ReaderView(context: Context) : View(context) {
         var asp = 0f
         for (i in 0 until count) asp += ew(i) / eh(i)
         asp /= count
+        val wideScreen = w / density >= 580f && w > h * 0.7f
         twoUp = when (pagesSetting) {
             1 -> false
             2 -> true
-            else -> w / density >= 580f && w > h * 0.7f && asp < 1.0f
+            // Folio: always side by side on a wide (unfolded) screen, whatever shape the trimmed pages are
+            3 -> wideScreen
+            // Auto: landscape pages (slides) stay one per screen
+            else -> wideScreen && asp < 1.0f
         }
 
         // continuous column
@@ -451,25 +455,27 @@ class ReaderView(context: Context) : View(context) {
 
     private fun colRect(i: Int) = RectF(colX, tops[i], colX + colW, tops[i] + heights[i])
 
-    /** "Mix": pages at single-page size, the facing page peeking in at the side. */
-    private val mix get() = pagesSetting == 3 && twoUp
+    /** "Folio mode": pages at single-page size, the facing page peeking in at the side. */
+    private val folioMode get() = pagesSetting == 3 && twoUp
 
     /** Area that spreads are laid out in (zoom 1, view coordinates). */
     private fun spreadArea(): RectF {
         // Two pages side by side are usually limited by the screen width, so keep the
         // side margins thin; a trimmed page gets a little breathing room.
-        val mx = if (crop != null) dp(6f) else dp(2f)
-        val my = dp(10f)
+        val mx = if (crop != null) dp(3f) else dp(2f)
+        // side by side the pages are as big as the screen allows, so keep the top edge slim too
+        val my = if (twoUp) dp(4f) else dp(10f)
         return RectF(insetL + mx, insetT + my, width - insetR - mx, height - footerH)
     }
 
     private fun spreadHeight(s: Int, aw: Float, ah: Float): Float {
         val pages = spreads[s]
-        if (mix) {
-            // every page as big as it would be on its own
+        if (folioMode) {
+            // every page as big as it would be on its own, but never the full width:
+            // a strip of the facing page always stays in view (that is what Folio mode is)
             var maxAsp = 0f
             for (p in pages) maxAsp = max(maxAsp, ew(p) / eh(p))
-            return floor(min(ah, aw / maxAsp))
+            return floor(min(ah, aw * 0.92f / maxAsp))
         }
         var asp = 0f
         for (p in pages) asp += ew(p) / eh(p)
@@ -477,9 +483,9 @@ class ReaderView(context: Context) : View(context) {
         return floor(min(ah, aw / asp))
     }
 
-    /** How far (px) a Mix spread slides between its two pages; 0 when it fits on screen. */
+    /** How far (px) a Folio mode spread slides between its two pages; 0 when it fits on screen. */
     private fun peekRange(s: Int): Float {
-        if (!mix || !spreadExists(s) || spreads[s].size != 2) return 0f
+        if (!folioMode || !spreadExists(s) || spreads[s].size != 2) return 0f
         val a = spreadArea()
         val hh = spreadHeight(s, a.width(), a.height())
         var total = 0f
@@ -487,11 +493,11 @@ class ReaderView(context: Context) : View(context) {
         return max(0f, total - a.width())
     }
 
-    private fun mixActive(s: Int) = peekRange(s) > 1f
+    private fun folioActive(s: Int) = peekRange(s) > 1f
 
     /**
      * Page rectangles (zoom 1, view coordinates) for one spread, in display order (left to right).
-     * [peek] is the Mix focus to lay it out with (0 = first page, 1 = second page).
+     * [peek] is the Folio mode focus to lay it out with (0 = first page, 1 = second page).
      */
     private fun spreadRects(s: Int, peek: Float = peekT): List<Pair<Int, RectF>> {
         val pages = spreads[s]
@@ -502,7 +508,7 @@ class ReaderView(context: Context) : View(context) {
         var total = 0f
         for (p in pages) total += floor(hh * ew(p) / eh(p))
         var x0 = a.left + (aw - total) / 2f
-        if (mix && pages.size == 2 && total > aw + 1f) {
+        if (folioMode && pages.size == 2 && total > aw + 1f) {
             // slide so the page being read is fully on screen, the other one peeking in
             val dispT = if (rtl) 1f - peek else peek
             x0 += (total - aw) / 2f * (1f - 2f * dispT)
@@ -578,8 +584,8 @@ class ReaderView(context: Context) : View(context) {
         peekAnim?.end()
         if (curlDragging || peekDragging) return
         if (zoom > 1f) { zoom = 1f; sx = 0f; sy = 0f; patches.clear() }
-        // Mix: first slide across to the other page of this spread, then turn the page.
-        if (mixActive(cur)) {
+        // Folio mode: first slide across to the other page of this spread, then turn the page.
+        if (folioActive(cur)) {
             if (d > 0 && peekT < 0.5f) { animatePeek(1f); return }
             if (d < 0 && peekT >= 0.5f) { animatePeek(0f); return }
         }
@@ -590,7 +596,7 @@ class ReaderView(context: Context) : View(context) {
         when (turnStyle) {
             TURN_CURL -> curlTurn(d > 0)
             TURN_SLIDE -> {
-                if (!mixActive(cur)) peekT = want
+                if (!folioActive(cur)) peekT = want
                 val dir = if ((d > 0) != rtl) -1f else 1f
                 animateSlide(dir * width) { cur = target; turnX = 0f; dragX = 0f; peekT = want; checkPage() }
             }
@@ -599,7 +605,7 @@ class ReaderView(context: Context) : View(context) {
     }
 
     // =====================================================================
-    // Mix: sliding between the two pages of a spread
+    // Folio mode: sliding between the two pages of a spread
     // =====================================================================
 
     private fun animatePeek(to: Float, instant: Boolean = turnStyle == TURN_NONE) {
@@ -626,7 +632,7 @@ class ReaderView(context: Context) : View(context) {
 
     /** After landing on a new spread, bring the right page into focus. */
     private fun settlePeek(want: Float) {
-        if (mixActive(cur) && abs(peekT - want) > 0.001f) animatePeek(want, instant = false)
+        if (folioActive(cur) && abs(peekT - want) > 0.001f) animatePeek(want, instant = false)
         else peekT = want
     }
 
@@ -717,7 +723,7 @@ class ReaderView(context: Context) : View(context) {
         val from = if (forward) cur else cur - 1
         if (from < 0 || from + 1 >= spreads.size) return false
         peekAnim?.end()
-        if (!mixActive(cur)) peekT = if (forward) 0f else 1f
+        if (!folioActive(cur)) peekT = if (forward) 0f else 1f
         val sh = sheetFor(from)
         val w = sh.rect.width()
         val h = sh.rect.height()
@@ -771,7 +777,7 @@ class ReaderView(context: Context) : View(context) {
     private fun curlTurn(forward: Boolean) {
         val from = if (forward) cur else cur - 1
         if (from < 0 || from + 1 >= spreads.size) return
-        if (!mixActive(cur)) peekT = if (forward) 0f else 1f
+        if (!folioActive(cur)) peekT = if (forward) 0f else 1f
         val sh = sheetFor(from)
         val w = sh.rect.width()
         val h = sh.rect.height()
@@ -1097,8 +1103,8 @@ class ReaderView(context: Context) : View(context) {
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scaling || e2.pointerCount > 1 || !laidOut || zoomAnim != null) return false
             if (!scrollMode && zoom <= 1.001f) {
-                // Mix: dragging towards the other page of this spread slides across to it
-                if (mixActive(cur) && curl == null && !turnDragging && curlAnim == null && turnAnim == null) {
+                // Folio mode: dragging towards the other page of this spread slides across to it
+                if (folioActive(cur) && curl == null && !turnDragging && curlAnim == null && turnAnim == null) {
                     if (!peekDragging) {
                         val tdx = e2.x - downX
                         val tdy = e2.y - downY
@@ -1326,8 +1332,8 @@ class ReaderView(context: Context) : View(context) {
 
     private fun drawFooter(c: Canvas) {
         val (a, b) = currentRange()
-        val left = if (b > a) "Pages ${a + 1}–${b + 1} of $count" else "Page ${a + 1} of $count"
-        val pct = "${((b + 1) * 100f / count).roundToInt()}%"
+        val left = if (b > a) context.getString(R.string.pages_of, a + 1, b + 1, count) else context.getString(R.string.page_of, a + 1, count)
+        val pct = context.getString(R.string.percent, ((b + 1) * 100f / count).roundToInt())
         val top = height - footerH
         if (scrollMode || zoom > 1f) {
             fillPaint.color = paper
@@ -1337,10 +1343,12 @@ class ReaderView(context: Context) : View(context) {
         footPaint.color = Themes.withAlpha(ink, 150)
         val y = height - insetB - dp(8f)
         val pad = dp(26f)
-        footPaint.textAlign = Paint.Align.LEFT
-        c.drawText(left, insetL + pad, y, footPaint)
-        footPaint.textAlign = Paint.Align.RIGHT
-        c.drawText(pct, width - insetR - pad, y, footPaint)
+        // Arabic (right-to-left) interface: the page label goes on the right, the percentage on the left
+        val rtlUi = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
+        c.drawText(left, if (rtlUi) width - insetR - pad else insetL + pad, y, footPaint)
+        footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT
+        c.drawText(pct, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
     }
 
     private fun sp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, resources.displayMetrics)

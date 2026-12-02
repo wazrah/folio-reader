@@ -112,34 +112,43 @@ class PdfDoc private constructor(
      * gutter), so even and odd pages are measured separately. Both boxes get the same size
      * (so every page is shown at the same scale) but each is centred on its own text block.
      *
+     * [tight] trims harder on every side:
+     *  - top / bottom: running headers, page numbers and footer lines (thin, separate bands at
+     *    the very top or bottom of a page) are cut away;
+     *  - left / right: one unusually wide sample page (a big table or figure) no longer widens
+     *    every page; the second-widest page decides;
+     *  - only a hairline of padding is kept.
+     *
      * Returns 8 floats: normalized l,t,r,b for even-index pages, then for odd-index pages;
      * or null when there is nothing worth trimming.
      */
-    fun computeCrop(): FloatArray? {
+    fun computeCrop(tight: Boolean = false): FloatArray? {
         val n = pageCount
         if (n == 0) return null
         val boxes = arrayOfNulls<FloatArray>(2)
         for (parity in 0..1) {
             // the cover usually bleeds to the edges, so leave it out
             val idx = (0 until n).filter { it % 2 == parity && (n < 4 || it != 0) }
-            val samples = if (idx.size <= 10) idx else (0 until 10).map { idx[it * (idx.size - 1) / 9] }.distinct()
-            var l = 1f; var t = 1f; var r = 0f; var b = 0f
-            var found = false
+            val samples = if (idx.size <= 12) idx else (0 until 12).map { idx[it * (idx.size - 1) / 11] }.distinct()
+            val found = ArrayList<FloatArray>()
             for (i in samples) {
                 if (closing) return null
-                val box = contentBox(i) ?: continue
-                found = true
-                l = minOf(l, box[0]); t = minOf(t, box[1]); r = maxOf(r, box[2]); b = maxOf(b, box[3])
+                contentBox(i, tight)?.let { found += it }
             }
-            if (found) boxes[parity] = floatArrayOf(l, t, r, b)
+            if (found.isEmpty()) continue
+            val ls = found.map { it[0] }.sorted()
+            val rs = found.map { it[2] }.sortedDescending()
+            // tight: ignore the single most extreme page on each side (when there are enough samples)
+            val k = if (tight && found.size >= 5) 1 else 0
+            boxes[parity] = floatArrayOf(ls[k], found.minOf { it[1] }, rs[k], found.maxOf { it[3] })
         }
         val e = boxes[0] ?: boxes[1] ?: return null
         val o = boxes[1] ?: e
-        val pad = 0.02f
+        val pad = if (tight) 0.006f else 0.012f
         val t = (minOf(e[1], o[1]) - pad).coerceAtLeast(0f)
         val b = (maxOf(e[3], o[3]) + pad).coerceAtMost(1f)
         val w = (maxOf(e[2] - e[0], o[2] - o[0]) + 2 * pad).coerceAtMost(1f)
-        if (w > 0.94f && b - t > 0.94f) return null
+        if (w > 0.97f && b - t > 0.97f) return null
         if (w < 0.2f || b - t < 0.2f) return null
         fun place(box: FloatArray): Float = ((box[0] + box[2]) / 2f - w / 2f).coerceIn(0f, 1f - w)
         val le = place(e)
@@ -147,30 +156,74 @@ class PdfDoc private constructor(
         return floatArrayOf(le, t, le + w, b, lo, t, lo + w, b)
     }
 
-    /** Render thread only. Normalized l,t,r,b of the ink on one page, or null if blank. */
-    private fun contentBox(i: Int): FloatArray? {
-        val bmp = renderWhole(i, 240) ?: return null
+    /**
+     * Render thread only. Normalized l,t,r,b of the ink on one page, or null if blank.
+     * With [tight], thin isolated bands at the top/bottom edge (headers, rules, page numbers,
+     * footers) are left out, and the sides are measured on the remaining body only.
+     */
+    private fun contentBox(i: Int, tight: Boolean): FloatArray? {
+        val bmp = renderWhole(i, 260) ?: return null
         val w = bmp.width
         val h = bmp.height
         val px = IntArray(w * h)
         bmp.getPixels(px, 0, w, 0, 0, w, h)
         bmp.recycle()
-        var minX = w; var maxX = -1; var minY = h; var maxY = -1
+        val rowMin = IntArray(h) { w }
+        val rowMax = IntArray(h) { -1 }
         for (y in 0 until h) {
             val row = y * w
             for (x in 0 until w) {
                 val c = px[row + x]
                 val lum = (Color.red(c) * 3 + Color.green(c) * 6 + Color.blue(c)) / 10
                 if (lum < 200) {
-                    if (x < minX) minX = x
-                    if (x > maxX) maxX = x
-                    if (y < minY) minY = y
-                    if (y > maxY) maxY = y
+                    if (x < rowMin[y]) rowMin[y] = x
+                    if (x > rowMax[y]) rowMax[y] = x
                 }
             }
         }
+        // bands of inked rows, joined across the small gaps between lines of text
+        val joinGap = maxOf(2, (h * 0.012f).toInt())
+        val bands = ArrayList<IntArray>()
+        var y = 0
+        while (y < h) {
+            if (rowMax[y] < 0) { y++; continue }
+            var end = y
+            var gap = 0
+            var k = y + 1
+            while (k < h) {
+                if (rowMax[k] >= 0) { end = k; gap = 0 } else if (++gap > joinGap) break
+                k++
+            }
+            bands += intArrayOf(y, end)
+            y = end + 1
+        }
+        if (bands.isEmpty()) return null
+        if (tight && bands.size >= 2) {
+            val thin = h * 0.045f
+            val sep = h * 0.012f
+            val zone = h * 0.16f
+            repeat(3) {
+                if (bands.size >= 2) {
+                    val b0 = bands[0]; val b1 = bands[1]
+                    if (b0[1] < zone && b0[1] - b0[0] < thin && b1[0] - b0[1] > sep) bands.removeAt(0)
+                }
+                if (bands.size >= 2) {
+                    val bl = bands[bands.size - 1]; val bp = bands[bands.size - 2]
+                    if (bl[0] > h - zone && bl[1] - bl[0] < thin && bl[0] - bp[1] > sep) bands.removeAt(bands.size - 1)
+                }
+            }
+        }
+        val top = bands.first()[0]
+        val bottom = bands.last()[1]
+        var minX = w
+        var maxX = -1
+        for (r in top..bottom) {
+            if (rowMax[r] < 0) continue
+            if (rowMin[r] < minX) minX = rowMin[r]
+            if (rowMax[r] > maxX) maxX = rowMax[r]
+        }
         if (maxX < 0) return null
-        return floatArrayOf(minX / w.toFloat(), minY / h.toFloat(), (maxX + 1) / w.toFloat(), (maxY + 1) / h.toFloat())
+        return floatArrayOf(minX / w.toFloat(), top / h.toFloat(), (maxX + 1) / w.toFloat(), (bottom + 1) / h.toFloat())
     }
 
     fun close() {

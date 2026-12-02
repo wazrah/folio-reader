@@ -3,9 +3,16 @@ package com.folio.reader
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
+import android.view.ViewConfiguration
+import android.view.ViewTreeObserver
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ScrollView
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
@@ -23,8 +30,128 @@ class AspectFrame(context: Context, private val ratio: Float) : FrameLayout(cont
     }
 }
 
-/** ScrollView that never grows past a fraction of its parent's height or a max width. */
+/**
+ * ScrollView that never grows past a fraction of its parent's height or a max width.
+ * With [onSwipeDown] set it behaves like a bottom sheet: dragging down while scrolled to the
+ * top pulls the sheet down with the finger, and letting go far enough (or flicking) closes it.
+ */
 class CappedScrollView(context: Context, private val maxHeightFrac: Float, private val maxWidthPx: Int) : ScrollView(context) {
+    var onSwipeDown: (() -> Unit)? = null
+
+    private var pendingOpen: ViewTreeObserver.OnPreDrawListener? = null
+
+    /**
+     * Bottom-sheet entrance and exit: slide up from below the screen into place, or back down
+     * and out of sight. The sheet is GONE (height 0) before its first showing, so the slide-in
+     * starts only once it has been laid out and its real height is known.
+     */
+    fun slide(show: Boolean) {
+        animate().cancel()
+        pendingOpen?.let { viewTreeObserver.removeOnPreDrawListener(it) }
+        pendingOpen = null
+        alpha = 1f
+        if (show) {
+            if (visibility == View.VISIBLE && height > 0) {
+                animate().translationY(0f).setDuration(260).setInterpolator(DecelerateInterpolator(2f)).start()
+                return
+            }
+            // park it off-screen until the layout pass has measured it
+            translationY = resources.displayMetrics.heightPixels.toFloat()
+            visibility = View.VISIBLE
+            val l = object : ViewTreeObserver.OnPreDrawListener {
+                override fun onPreDraw(): Boolean {
+                    viewTreeObserver.removeOnPreDrawListener(this)
+                    if (pendingOpen !== this) return true
+                    pendingOpen = null
+                    translationY = height.toFloat()
+                    animate().translationY(0f).setDuration(320).setInterpolator(DecelerateInterpolator(2.2f)).start()
+                    return true
+                }
+            }
+            pendingOpen = l
+            viewTreeObserver.addOnPreDrawListener(l)
+        } else if (visibility == View.VISIBLE) {
+            animate().translationY(height.toFloat().coerceAtLeast(1f)).setDuration(220)
+                .setInterpolator(AccelerateInterpolator(1.6f))
+                .withEndAction { visibility = View.GONE; translationY = 0f }
+                .start()
+        }
+    }
+
+    /** Show or hide at once, with no slide (used when the chrome is rebuilt). */
+    fun place(show: Boolean) {
+        animate().cancel()
+        pendingOpen?.let { viewTreeObserver.removeOnPreDrawListener(it) }
+        pendingOpen = null
+        alpha = 1f
+        translationY = 0f
+        visibility = if (show) View.VISIBLE else View.GONE
+    }
+
+    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+    private var downX = 0f
+    private var downY = 0f
+    private var atTopOnDown = false
+    private var sheetDrag = false
+    private var tracker: VelocityTracker? = null
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        val dismiss = onSwipeDown ?: return super.dispatchTouchEvent(ev)
+        // track in screen coordinates: the view itself moves while being dragged
+        val raw = MotionEvent.obtain(ev).apply { setLocation(ev.rawX, ev.rawY) }
+        try {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    downX = ev.rawX; downY = ev.rawY
+                    atTopOnDown = scrollY == 0
+                    sheetDrag = false
+                    tracker?.recycle()
+                    tracker = VelocityTracker.obtain().also { it.addMovement(raw) }
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    tracker?.addMovement(raw)
+                    val dy = ev.rawY - downY
+                    val dx = ev.rawX - downX
+                    if (!sheetDrag && atTopOnDown && scrollY == 0 && dy > slop && dy > abs(dx) * 1.2f) {
+                        sheetDrag = true
+                        animate().cancel()
+                        alpha = 1f
+                        // take the gesture away from the children (buttons, sliders, the scroll view)
+                        val cancel = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                        super.dispatchTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    if (sheetDrag) {
+                        translationY = (dy - slop).coerceAtLeast(0f)
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (sheetDrag) {
+                    sheetDrag = false
+                    tracker?.addMovement(raw)
+                    tracker?.computeCurrentVelocity(1000)
+                    val vy = tracker?.yVelocity ?: 0f
+                    tracker?.recycle(); tracker = null
+                    val close = ev.actionMasked == MotionEvent.ACTION_UP &&
+                        (translationY > height * 0.25f || vy > context.dpf(900f))
+                    if (close) {
+                        animate().translationY(height.toFloat()).setDuration(170)
+                            .setInterpolator(DecelerateInterpolator()).withEndAction {
+                                dismiss()
+                                translationY = 0f
+                            }.start()
+                    } else {
+                        animate().translationY(0f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
+                    }
+                    return true
+                }
+            }
+        } finally {
+            raw.recycle()
+        }
+        return super.dispatchTouchEvent(ev)
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // use the height offered right now (not the parent's old size), so folding/unfolding re-caps it
         val offered = MeasureSpec.getSize(heightMeasureSpec)

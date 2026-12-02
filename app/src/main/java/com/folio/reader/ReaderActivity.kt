@@ -154,7 +154,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     // =====================================================================
 
     private fun open(pw: String?, remember: Boolean, fromSaved: Boolean) {
-        reader.message = "Opening…"
+        reader.message = getString(R.string.opening)
         PdfDoc.open(Library.file(this, book.id), pw) { res ->
             if (isFinishing || isDestroyed) {
                 res.getOrNull()?.close()
@@ -165,8 +165,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 if (e is PasswordException) {
                     reader.message = ""
                     val msg = when {
-                        fromSaved -> "The saved password no longer works. Please enter it again."
-                        e.wrong -> "That password didn't work. Try again."
+                        fromSaved -> getString(R.string.pw_saved_stale)
+                        e.wrong -> getString(R.string.pw_wrong)
                         else -> null
                     }
                     if (fromSaved) {
@@ -177,12 +177,12 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                     Library.save(this, book)
                     askPassword(msg)
                 } else {
-                    reader.message = "Can't open this PDF"
+                    reader.message = getString(R.string.cant_open_pdf)
                     CalmDialog(this, c)
                         .badge(LineIcon.Kind.INFO)
-                        .title("Can't open this PDF")
-                        .message(e.message ?: e.toString())
-                        .actions(null, primary = "Back to library", primaryIcon = null) { finish() }
+                        .title(getString(R.string.cant_open_pdf))
+                        .message(getString(R.string.cant_open_pdf_body))
+                        .actions(null, primary = getString(R.string.back_to_library), primaryIcon = null) { finish() }
                         .apply { dialog.setOnCancelListener { finish() } }
                         .show()
                 }
@@ -203,19 +203,19 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         Library.save(this, book)
         seek?.max = max(0, d.pageCount - 1)
         reader.setDocument(d, cropFor(book), book.page, book.pageOffset)
-        if (book.trim && book.crop?.size != 8) computeCrop(d)
+        if (book.trim && (book.crop?.size != 8 || book.cropLevel != book.trimLevel)) computeCrop(d)
         makeThumb(d)
         rebuildPanel()
         if (pw != null && remember) {
-            if (savedOk) notice("All set!", "Password saved — this book will open straight away next time.")
-            else notice("Couldn't save the password", "This phone's secure storage refused it. You'll be asked again next time.", ok = false)
+            if (savedOk) notice(getString(R.string.all_set), getString(R.string.pw_saved))
+            else notice(getString(R.string.pw_save_failed), getString(R.string.pw_save_failed_body), ok = false)
         }
     }
 
     private fun askPassword(error: String?) {
         var visible = false
         lateinit var pill: InputPill
-        pill = InputPill(this, c, LineIcon.Kind.KEY, "Password", LineIcon.Kind.EYE) {
+        pill = InputPill(this, c, LineIcon.Kind.KEY, getString(R.string.password), LineIcon.Kind.EYE) {
             visible = !visible
             val pos = pill.edit.selectionEnd
             pill.edit.inputType = InputType.TYPE_CLASS_TEXT or
@@ -233,19 +233,19 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(check)
-            addView(calmText("Remember password on this phone", 15f, c.text).apply { setPadding(dp(12), 0, 0, 0) })
+            addView(calmText(getString(R.string.remember_pw), 15f, c.text).apply { setPaddingRelative(dp(12), 0, 0, 0) })
             setOnClickListener { check.checked = !check.checked }
         }
 
-        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.LOCK).title("This PDF is protected").message(book.title)
+        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.LOCK).title(getString(R.string.pdf_protected)).message(book.title)
         if (error != null) {
             dlg.add(LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = roundRect(c.mist, dpf(14f))
-                setPadding(dp(12), dp(10), dp(12), dp(10))
+                setPaddingRelative(dp(12), dp(10), dp(12), dp(10))
                 addView(icon(LineIcon.Kind.INFO, c.accent, 18))
-                addView(calmText(error, 13.5f, c.text).apply { setPadding(dp(10), 0, 0, 0) })
+                addView(calmText(error, 13.5f, c.text).apply { setPaddingRelative(dp(10), 0, 0, 0) })
             }, 16)
         }
         dlg.add(pill, 20)
@@ -258,7 +258,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 open(pw, check.checked, fromSaved = false)
             }
         }
-        dlg.actions("Cancel", { finish() }, primary = "Open", autoDismiss = false) { submit() }
+        dlg.actions(getString(R.string.cancel), { finish() }, primary = getString(R.string.open), autoDismiss = false) { submit() }
         dlg.dialog.setCanceledOnTouchOutside(false)
         dlg.dialog.setOnCancelListener { finish() }
         pill.edit.setOnEditorActionListener { _, action, _ ->
@@ -272,21 +272,23 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun cropFor(b: Book): FloatArray? {
         val cr = b.crop ?: return null
-        if (!b.trim || cr.size != 8) return null
+        if (!b.trim || cr.size != 8 || b.cropLevel != b.trimLevel) return null
         val nothingToTrim = (0 until 8).all { cr[it] == NO_TRIM[it] }
         return if (nothingToTrim) null else cr
     }
 
     private fun computeCrop(d: PdfDoc) {
-        notice("Measuring margins…", "This takes a moment the first time.")
+        notice(getString(R.string.measuring), getString(R.string.measuring_body))
+        val level = book.trimLevel
         d.submit {
-            val cr = d.computeCrop()
+            val cr = d.computeCrop(tight = level == 2)
             runOnUiThread {
-                if (doc !== d || isDestroyed) return@runOnUiThread
+                if (doc !== d || isDestroyed || book.trimLevel != level) return@runOnUiThread
                 book.crop = cr ?: NO_TRIM.copyOf()
+                book.cropLevel = level
                 Library.save(this, book)
-                if (cr == null) notice("Nothing to trim", "This PDF has no white margins.", ok = false)
-                else notice("All set!", "White margins trimmed.")
+                if (cr == null) notice(getString(R.string.nothing_to_trim), getString(R.string.nothing_to_trim_body), ok = false)
+                else notice(getString(R.string.all_set), getString(R.string.margins_trimmed))
                 reader.setCrop(cropFor(book))
             }
         }
@@ -337,8 +339,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun updateLabels() {
         if (count == 0) return
-        val pages = if (last > first) "Pages ${first + 1}–${last + 1} of $count" else "Page ${first + 1} of $count"
-        val pct = "${((last + 1) * 100f / count).roundToInt()}%"
+        val pages = if (last > first) getString(R.string.pages_of, first + 1, last + 1, count) else getString(R.string.page_of, first + 1, count)
+        val pct = getString(R.string.percent, ((last + 1) * 100f / count).roundToInt())
         pageLabel?.text = pages
         pctLabel?.text = pct
         subView?.text = "$pages  ·  $pct"
@@ -363,24 +365,24 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             gravity = Gravity.CENTER_VERTICAL
             background = cardBackground(c, 26f)
             soften(c, 6f)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
         }
         top.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
             background = null
-            contentDescription = "Back to library"
+            contentDescription = getString(R.string.back_to_library)
         })
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(10), 0) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(6), 0, dp(10), 0) }
         titleView = calmText(book.title, 16f, c.text, CalmType.semibold).apply {
             maxLines = 1; ellipsize = TextUtils.TruncateAt.END
         }
-        subView = calmText("", 12.5f, c.text2).apply { setPadding(0, dp(3), 0, 0); maxLines = 1 }
+        subView = calmText("", 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0); maxLines = 1 }
         col.addView(titleView)
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         top.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
-            contentDescription = "Reading settings"
+            contentDescription = getString(R.string.reading_settings)
         })
         root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         topBar = top
@@ -390,17 +392,17 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 26f)
             soften(c, 6f)
-            setPadding(dp(20), dp(12), dp(12), dp(10))
+            setPaddingRelative(dp(20), dp(12), dp(12), dp(10))
             isClickable = true
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         pageLabel = calmText("", 15f, c.text, CalmType.medium)
-        pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPadding(dp(10), 0, dp(10), 0) }
+        pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(10), 0, dp(10), 0) }
         row.addView(pageLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(pctLabel)
         row.addView(circleButton(c, LineIcon.Kind.PAGE, sizeDp = 48, raised = false) { goToDialog() }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
-            contentDescription = "Go to page"
+            contentDescription = getString(R.string.go_to_page)
         })
         bottom.addView(row)
         val sb = SeekBar(this).apply {
@@ -408,11 +410,11 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             max = max(0, count - 1)
             progress = first
-            setPadding(dp(10), dp(12), dp(14), dp(8))
+            setPaddingRelative(dp(10), dp(12), dp(14), dp(8))
         }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) pageLabel?.text = "Page ${progress + 1} of ${book.pageCount}"
+                if (fromUser) pageLabel?.text = getString(R.string.page_of, progress + 1, book.pageCount)
             }
             override fun onStartTrackingTouch(s: SeekBar) { seekTracking = true }
             override fun onStopTrackingTouch(s: SeekBar) {
@@ -427,6 +429,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
         // ---- the "Aa" sheet ----
         val sheet = CappedScrollView(this, 0.74f, dp(620)).apply {
+            onSwipeDown = { closeSheetBySwipe() }
             isVerticalScrollBarEnabled = false
             isClickable = true
             visibility = View.GONE
@@ -465,7 +468,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             lp.setMargins(insetL + dp(12), 0, insetR + dp(12), insetB + dp(12))
             it.layoutParams = lp
         }
-        panelBody?.setPadding(dp(22), dp(12), dp(22), insetB + dp(24))
+        panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
     }
 
     private fun applyAll() {
@@ -523,10 +526,17 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
     }
 
+    /** The sheet was swiped down: it has already slid away, so hide it at once and go back to reading. */
+    private fun closeSheetBySwipe() {
+        panelShown = false
+        panel?.place(false)
+        setMenu(false)
+    }
+
     private fun setPanel(show: Boolean) {
         panelShown = show
         if (show && !menuShown) setMenu(true)
-        panel?.let { fade(it, show, true, fromTop = false) }
+        panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
     }
@@ -549,16 +559,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     private fun goToDialog() {
-        val pill = InputPill(this, c, LineIcon.Kind.PAGE, "Page number", null)
+        val pill = InputPill(this, c, LineIcon.Kind.PAGE, getString(R.string.page_number), null)
         pill.edit.inputType = InputType.TYPE_CLASS_NUMBER
         pill.edit.imeOptions = EditorInfo.IME_ACTION_GO
-        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.PAGE).title("Go to page").message("Pages 1 – ${book.pageCount}")
+        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.PAGE).title(getString(R.string.go_to_page)).message(getString(R.string.pages_range, 1, book.pageCount))
         dlg.add(pill, 20)
         val go = {
             pill.edit.text.toString().toIntOrNull()?.let { reader.goTo((it - 1).coerceIn(0, max(0, book.pageCount - 1))) }
             dlg.dismiss()
         }
-        dlg.actions("Cancel", primary = "Go", autoDismiss = false) { go() }
+        dlg.actions(getString(R.string.cancel), primary = getString(R.string.go), autoDismiss = false) { go() }
         pill.edit.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_GO) { go(); true } else false }
         dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
         dlg.show()
@@ -578,7 +588,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         })
 
         // 01. Page colour
-        section(col, "01.  Page colour")
+        section(col, getString(R.string.s_page_colour))
         val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var selectedSwatch: View? = null
         for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == settings.theme) selectedSwatch = it })
@@ -595,70 +605,71 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.theme == "custom") View.VISIBLE else View.GONE
         }
-        custom.addView(slider("Warmth", 100, settings.warmth) { settings.warmth = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
-        custom.addView(slider("Dim", 40, settings.dim) { settings.dim = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
+        custom.addView(slider(getString(R.string.warmth), 100, settings.warmth) { settings.warmth = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
+        custom.addView(slider(getString(R.string.dim), 40, settings.dim) { settings.dim = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
         col.addView(custom)
         customBox = custom
 
         // 02. Layout
-        section(col, "02.  Layout")
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to "Book pages", LineIcon.Kind.SCROLL to "Continuous scroll"), if (settings.scrollMode) 1 else 0) {
+        section(col, getString(R.string.s_layout))
+        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollMode) 1 else 0) {
             settings.scrollMode = it == 1
             reader.setScrollMode(it == 1)
         })
 
         // 03. Pages side by side
-        section(col, "03.  Pages side by side")
-        col.addView(Segmented(this, c, listOf(null to "Auto", null to "One", null to "Two", null to "Mix"), settings.pages.coerceIn(0, 3)) {
+        section(col, getString(R.string.s_side_by_side))
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pages.coerceIn(0, 3)) {
             settings.pages = it
             reader.setPagesSetting(it)
         })
-        col.addView(note(
-            "Auto shows two pages when unfolded and one when folded. Mix shows one big page with the facing page " +
-                "peeking in — tap the side to slide across, tap again to turn."
-        ))
+        col.addView(note(getString(R.string.side_by_side_note)))
 
         // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
-        section(col, "04.  Page turn")
-        col.addView(Segmented(this, c, listOf(null to "Curl", null to "Slide", null to "None"), (2 - settings.turnStyle).coerceIn(0, 2)) {
+        section(col, getString(R.string.s_page_turn))
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
             settings.turnStyle = 2 - it
             reader.turnStyle = 2 - it
         })
-        col.addView(note("Curl follows your finger: drag from a corner to peel it, or from the middle of the edge to turn the page."))
+        col.addView(note(getString(R.string.curl_note)))
 
         // 05. This book
-        section(col, "05.  This book")
-        val group = toggleGroup(col)
-        toggleRow(group, "Trim white margins", "Bigger text on small screens", book.trim) { v ->
-            book.trim = v
+        section(col, getString(R.string.s_this_book))
+        col.addView(calmText(getString(R.string.white_margins), 14.5f, c.text, CalmType.medium).apply { setPaddingRelative(dp(4), 0, 0, dp(10)) })
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.keep), null to getString(R.string.trim), null to getString(R.string.tight)), book.trimLevel.coerceIn(0, 2)) { level ->
+            book.trimLevel = level
             Library.save(this, book)
             val d = doc
-            if (v && book.crop?.size != 8 && d != null) computeCrop(d) else reader.setCrop(cropFor(book))
-        }
-        toggleRow(group, "Cover page on its own", null, book.coverAlone) { v ->
+            if (level > 0 && (book.crop?.size != 8 || book.cropLevel != level) && d != null) computeCrop(d)
+            else reader.setCrop(cropFor(book))
+        })
+        col.addView(note(getString(R.string.margins_note)))
+        val group = toggleGroup(col)
+        group.layoutParams = (group.layoutParams as LinearLayout.LayoutParams).apply { topMargin = dp(16) }
+        toggleRow(group, getString(R.string.cover_alone), null, book.coverAlone) { v ->
             book.coverAlone = v
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
         }
-        toggleRow(group, "Right-to-left pages", "For Arabic books", book.rtl) { v ->
+        toggleRow(group, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
             book.rtl = v
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
         if (book.encrypted) {
-            toggleRow(group, "Remember this PDF's password", "Stored encrypted on this phone", Secrets.has(this, book.id)) { v ->
+            toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
                 if (v) Session.passwords[book.id]?.let { Secrets.put(this, book.id, it) } else Secrets.forget(this, book.id)
             }
         }
 
         // 06. Display
-        section(col, "06.  Display")
+        section(col, getString(R.string.s_display))
         val g2 = toggleGroup(col)
-        toggleRow(g2, "E-ink look", "Grayscale pages", settings.grayscale) { settings.grayscale = it; reader.setLook(look, it, settings.texture) }
-        toggleRow(g2, "Paper texture", null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
-        toggleRow(g2, "Volume keys turn pages", null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, "Keep screen on", null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_pdf), settings.grayscale) { settings.grayscale = it; reader.setLook(look, it, settings.texture) }
+        toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
+        toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
+        toggleRow(g2, getString(R.string.keep_screen_on), null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
 
     private var swatchRow: HorizontalScrollView? = null
@@ -685,7 +696,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         })
     }
 
-    private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPadding(dp(4), dp(10), dp(4), 0) }
+    private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPaddingRelative(dp(4), dp(10), dp(4), 0) }
 
     private fun swatch(p: Preset): View {
         val custom = p.id == "custom"
@@ -694,7 +705,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
             pressable(c, dpf(16f))
             setOnClickListener {
                 settings.theme = p.id
@@ -711,8 +722,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         }
         box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
-        box.addView(calmText(p.label, 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
-        box.addView(calmText("#%06X".format(paper and 0xFFFFFF), 10.5f, c.text3).apply { setPadding(0, dp(3), 0, 0) })
+        box.addView(calmText(getString(p.labelRes), 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
+        box.addView(calmText("#%06X".format(paper and 0xFFFFFF), 10.5f, c.text3).apply { setPaddingRelative(0, dp(3), 0, 0) })
         return box
     }
 
@@ -720,14 +731,14 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(12), 0, 0)
+            setPaddingRelative(0, dp(12), 0, 0)
         }
         row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
-        val valueText = calmText("$value", 13f, c.text2, CalmType.medium)
+        val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
         val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                valueText.text = "$p"
+                valueText.text = getString(R.string.number, p)
                 if (fromUser) onChange(p)
             }
             override fun onStartTrackingTouch(s: SeekBar) {}
@@ -749,7 +760,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val g = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundRect(c.bg, dpf(20f), c.line, dp(1))
-            setPadding(dp(16), dp(4), dp(12), dp(4))
+            setPaddingRelative(dp(16), dp(4), dp(12), dp(4))
         }
         col.addView(g, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return g
@@ -763,12 +774,12 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(13), 0, dp(13))
+            setPaddingRelative(0, dp(13), 0, dp(13))
             setOnClickListener { toggle.performClick() }
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(calmText(label, 15.5f, c.text))
-        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPadding(0, dp(3), 0, 0) })
+        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(toggle)
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

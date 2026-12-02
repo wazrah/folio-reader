@@ -106,7 +106,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             runOnUiThread {
                 if (isDestroyed) { result.getOrNull()?.close(); return@runOnUiThread }
                 result.onSuccess { onOpened(it) }
-                result.onFailure { onFailed(it.message ?: "Couldn't open this book.") }
+                result.onFailure { onFailed(if (it is UserError) getString(it.res) else getString(R.string.couldnt_open_book)) }
             }
         }
     }
@@ -200,9 +200,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     override fun onExternalLink(url: String) {
         CalmDialog(this, c)
             .badge(LineIcon.Kind.INFO)
-            .title("Open this link?")
+            .title(getString(R.string.open_link))
             .message(url)
-            .actions("Cancel", primary = "Open") {
+            .actions(getString(R.string.cancel), primary = getString(R.string.open)) {
                 try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
             }
             .show()
@@ -210,7 +210,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     override fun onLinkJump() {
         returnPill?.let { root.removeView(it) }
-        val pill = primaryButton(c, "Back to where I was", LineIcon.Kind.BACK) {
+        val pill = primaryButton(c, getString(R.string.back_where_i_was), LineIcon.Kind.BACK) {
             epub.returnFromLink()
             returnPill?.let { root.removeView(it) }
             returnPill = null
@@ -225,9 +225,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     override fun onFailed(message: String) {
         CalmDialog(this, c)
             .badge(LineIcon.Kind.INFO)
-            .title("Can't open this book")
+            .title(getString(R.string.cant_open_book))
             .message(message)
-            .actions(null, primary = "Back to library", primaryIcon = null) { finish() }
+            .actions(null, primary = getString(R.string.back_to_library), primaryIcon = null) { finish() }
             .apply { dialog.setOnCancelListener { finish() } }
             .show()
     }
@@ -285,11 +285,11 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private fun updateLabels() {
         val b = doc ?: return
-        val title = b.chapterTitle(curChapter) ?: "Chapter ${curChapter + 1}"
-        val pct = "${(progress * 100).roundToInt()}%"
+        val title = b.chapterTitle(curChapter) ?: getString(R.string.chapter_n, curChapter + 1)
+        val pct = getString(R.string.percent, (progress * 100).roundToInt())
         chapterLabel?.text = title
         pctLabel?.text = pct
-        subView?.text = if (curPages > 0) "$title  ·  page ${curPage + 1} of $curPages" else title
+        subView?.text = if (curPages > 0) getString(R.string.chapter_page, title, curPage + 1, curPages) else title
         if (!seekTracking) seek?.progress = (progress * 1000).roundToInt()
     }
 
@@ -303,23 +303,23 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             gravity = Gravity.CENTER_VERTICAL
             background = cardBackground(c, 26f)
             soften(c, 6f)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
         }
         top.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
-            background = null; contentDescription = "Back to library"
+            background = null; contentDescription = getString(R.string.back_to_library)
         })
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(6), 0, dp(10), 0) }
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(6), 0, dp(10), 0) }
         col.addView(calmText(book.title, 16f, c.text, CalmType.semibold).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        subView = calmText("", 12.5f, c.text2).apply { setPadding(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        subView = calmText("", 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         col.addView(subView)
         top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         top.addView(circleButton(c, LineIcon.Kind.LIST, raised = false) { showContents() }.apply {
-            background = null; contentDescription = "Contents"
+            background = null; contentDescription = getString(R.string.contents)
         })
         top.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
-            contentDescription = "Reading settings"
+            contentDescription = getString(R.string.reading_settings)
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
         root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
         topBar = top
@@ -328,12 +328,12 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 26f)
             soften(c, 6f)
-            setPadding(dp(20), dp(14), dp(20), dp(10))
+            setPaddingRelative(dp(20), dp(14), dp(20), dp(10))
             isClickable = true
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         chapterLabel = calmText("", 15f, c.text, CalmType.medium).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
-        pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPadding(dp(12), 0, 0, 0) }
+        pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(12), 0, 0, 0) }
         row.addView(chapterLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(pctLabel)
         bottom.addView(row)
@@ -342,15 +342,15 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             max = 1000
             progress = (this@EpubReaderActivity.progress * 1000).roundToInt()
-            setPadding(dp(10), dp(14), dp(10), dp(8))
+            setPaddingRelative(dp(10), dp(14), dp(10), dp(8))
         }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val b = doc ?: return
                 val (ch, _) = b.locate(p / 1000f)
-                chapterLabel?.text = b.chapterTitle(ch) ?: "Chapter ${ch + 1}"
-                pctLabel?.text = "${p / 10}%"
+                chapterLabel?.text = b.chapterTitle(ch) ?: getString(R.string.chapter_n, ch + 1)
+                pctLabel?.text = getString(R.string.percent, p / 10)
             }
             override fun onStartTrackingTouch(s: SeekBar) { seekTracking = true }
             override fun onStopTrackingTouch(s: SeekBar) {
@@ -366,6 +366,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         seek = sb
 
         val sheet = CappedScrollView(this, 0.74f, dp(620)).apply {
+            onSwipeDown = { closeSheetBySwipe() }
             isVerticalScrollBarEnabled = false
             isClickable = true
             val r = dpf(30f)
@@ -398,7 +399,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             lp.setMargins(insetL + dp(12), 0, insetR + dp(12), insetB + dp(12))
             it.layoutParams = lp
         }
-        panelBody?.setPadding(dp(22), dp(12), dp(22), insetB + dp(24))
+        panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
     }
 
     private fun applyWindowColors() {
@@ -428,10 +429,17 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
     }
 
+    /** The sheet was swiped down: it has already slid away, so hide it at once and go back to reading. */
+    private fun closeSheetBySwipe() {
+        panelShown = false
+        panel?.place(false)
+        setMenu(false)
+    }
+
     private fun setPanel(show: Boolean) {
         panelShown = show
         if (show && !menuShown) setMenu(true)
-        panel?.let { fade(it, show, true, fromTop = false) }
+        panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
     }
@@ -458,10 +466,10 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private fun showContents() {
         val b = doc ?: return
-        val dlg = CalmDialog(this, c, sheet = true).label("Contents")
+        val dlg = CalmDialog(this, c, sheet = true).label(getString(R.string.contents))
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         val entries = b.toc.ifEmpty {
-            b.spine.mapIndexed { i, s -> EpubBook.TocEntry("Section ${i + 1}", s.path, null, 0) }
+            b.spine.mapIndexed { i, s -> EpubBook.TocEntry(getString(R.string.section_n, i + 1), s.path, null, 0) }
         }
         val currentPath = b.spine.getOrNull(curChapter)?.path
         var currentRow: View? = null
@@ -470,7 +478,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding(dp(8 + 18 * e.depth.coerceAtMost(3)), dp(13), dp(8), dp(13))
+                setPaddingRelative(dp(8 + 18 * e.depth.coerceAtMost(3)), dp(13), dp(8), dp(13))
                 if (here) background = roundRect(c.mist, dpf(14f))
                 pressable(c, dpf(14f))
                 setOnClickListener { dlg.dismiss(); setMenu(false); epub.goToEntry(e) }
@@ -502,7 +510,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6)
         })
 
-        section(col, "01.  Page colour")
+        section(col, getString(R.string.s_page_colour))
         val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var selected: View? = null
         for (p in Themes.presets.filter { it.id != "custom" }) swatches.addView(swatch(p).also { if (p.id == settings.theme) selected = it })
@@ -512,48 +520,48 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         chosenSwatch = selected
         scrollToChosenSwatch()
 
-        section(col, "02.  Text")
+        section(col, getString(R.string.e_s_text))
         col.addView(sizeStepper())
-        col.addView(Segmented(this, c, listOf(null to "Publisher", null to "Serif", null to "Sans"), settings.epubFont) {
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.publisher_font), null to getString(R.string.serif), null to getString(R.string.sans)), settings.epubFont) {
             settings.epubFont = it; reconfigure()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-        col.addView(Segmented(this, c, listOf(null to "Tight", null to "Normal", null to "Loose"), settings.epubSpacing) {
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.sp_tight), null to getString(R.string.sp_normal), null to getString(R.string.sp_loose)), settings.epubSpacing) {
             settings.epubSpacing = it; reconfigure()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        col.addView(Segmented(this, c, listOf(null to "Narrow", null to "Normal", null to "Wide"), settings.epubMargins) {
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.m_narrow), null to getString(R.string.m_normal), null to getString(R.string.m_wide)), settings.epubMargins) {
             settings.epubMargins = it; reconfigure()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        col.addView(note("Font, line spacing and page margins. “Publisher” keeps the book's own font."))
+        col.addView(note(getString(R.string.text_note)))
 
-        section(col, "03.  Layout")
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to "Pages", LineIcon.Kind.SCROLL to "Scroll"), if (settings.epubScroll) 1 else 0) {
+        section(col, getString(R.string.e_s_layout))
+        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.epubScroll) 1 else 0) {
             settings.epubScroll = it == 1; reconfigure()
         })
-        section(col, "04.  Columns")
-        col.addView(Segmented(this, c, listOf(null to "Auto", null to "One", null to "Two"), settings.epubPages.coerceIn(0, 2)) {
+        section(col, getString(R.string.e_s_columns))
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), settings.epubPages.coerceIn(0, 2)) {
             settings.epubPages = it; reconfigure()
         })
-        col.addView(note("Auto shows two columns, like an open book, when the phone is unfolded."))
+        col.addView(note(getString(R.string.columns_note)))
 
-        section(col, "05.  Page turn")
-        col.addView(Segmented(this, c, listOf(null to "Curl", null to "Slide", null to "None"), (2 - settings.turnStyle).coerceIn(0, 2)) {
+        section(col, getString(R.string.e_s_page_turn))
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
             settings.turnStyle = 2 - it
             epub.cfg.turnStyle = 2 - it
         })
 
-        section(col, "06.  This book")
+        section(col, getString(R.string.e_s_this_book))
         val g1 = toggleGroup(col)
-        toggleRow(g1, "Right-to-left pages", "For Arabic books", book.rtl) { v ->
+        toggleRow(g1, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
             book.rtl = v; Library.save(this, book); reconfigure()
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
 
-        section(col, "07.  Display")
+        section(col, getString(R.string.e_s_display))
         val g2 = toggleGroup(col)
-        toggleRow(g2, "E-ink look", "Grayscale pictures", settings.grayscale) { settings.grayscale = it; reconfigure() }
-        toggleRow(g2, "Paper texture", null, settings.texture) { settings.texture = it; reconfigure() }
-        toggleRow(g2, "Volume keys turn pages", null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, "Keep screen on", null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_epub), settings.grayscale) { settings.grayscale = it; reconfigure() }
+        toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reconfigure() }
+        toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
+        toggleRow(g2, getString(R.string.keep_screen_on), null, settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
 
     private var swatchRow: HorizontalScrollView? = null
@@ -579,27 +587,27 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             background = roundRect(c.bg, dpf(20f), c.line, dp(1))
-            setPadding(dp(8), dp(8), dp(8), dp(8))
+            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
         }
-        val value = calmText("${settings.epubZoom}%", 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
+        val value = calmText(getString(R.string.percent, settings.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
         fun change(d: Int) {
             val i = ZOOMS.indexOfFirst { it >= settings.epubZoom }.let { if (it < 0) ZOOMS.size - 1 else it }
             val n = ZOOMS[(i + d).coerceIn(0, ZOOMS.size - 1)]
             if (n == settings.epubZoom) return
             settings.epubZoom = n
-            value.text = "$n%"
+            value.text = getString(R.string.percent, n)
             reconfigure()
         }
         row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(-1) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             (getChildAt(0) as? TextView)?.textSize = 13f
-            contentDescription = "Smaller text"
+            contentDescription = getString(R.string.smaller_text)
         })
         row.addView(value, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(1) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             (getChildAt(0) as? TextView)?.textSize = 21f
-            contentDescription = "Bigger text"
+            contentDescription = getString(R.string.bigger_text)
         })
         return row
     }
@@ -608,14 +616,14 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         col.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24); bottomMargin = dp(14) })
     }
 
-    private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPadding(dp(4), dp(10), dp(4), 0) }
+    private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPaddingRelative(dp(4), dp(10), dp(4), 0) }
 
     private fun swatch(p: Preset): View {
         val sel = settings.theme == p.id
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(4), dp(2), dp(4), dp(2))
+            setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
             pressable(c, dpf(16f))
             setOnClickListener {
                 settings.theme = p.id
@@ -636,7 +644,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         }
         box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
-        box.addView(calmText(p.label, 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
+        box.addView(calmText(getString(p.labelRes), 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
         return box
     }
 
@@ -644,7 +652,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         val g = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundRect(c.bg, dpf(20f), c.line, dp(1))
-            setPadding(dp(16), dp(4), dp(12), dp(4))
+            setPaddingRelative(dp(16), dp(4), dp(12), dp(4))
         }
         col.addView(g, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return g
@@ -656,12 +664,12 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, dp(13), 0, dp(13))
+            setPaddingRelative(0, dp(13), 0, dp(13))
             setOnClickListener { toggle.performClick() }
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(calmText(label, 15.5f, c.text))
-        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPadding(0, dp(3), 0, 0) })
+        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(toggle)
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

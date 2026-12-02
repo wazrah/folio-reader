@@ -10,7 +10,8 @@ import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipFile
 
-class EpubException(message: String) : Exception(message)
+/** A problem with the EPUB itself; [res] is the message to show. */
+class EpubException(res: Int) : UserError(res)
 
 /**
  * A read-only view of an EPUB (2 or 3) file: metadata, reading order (spine), table of
@@ -108,9 +109,9 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
     private fun parse() {
         checkDrm()
         var opfPath: String? = null
-        val container = open("META-INF/container.xml") ?: throw EpubException("This EPUB is missing META-INF/container.xml.")
+        val container = open("META-INF/container.xml") ?: throw EpubException(R.string.epub_damaged)
         container.use { xml(it) { p -> if (p.eventType == XmlPullParser.START_TAG && p.name == "rootfile" && opfPath == null) opfPath = p.getAttributeValue(null, "full-path") } }
-        val opf = opfPath?.let { normalize(it) } ?: throw EpubException("This EPUB doesn't say where its contents are.")
+        val opf = opfPath?.let { normalize(it) } ?: throw EpubException(R.string.epub_damaged)
         val base = dirOf(opf)
 
         val items = LinkedHashMap<String, Item>()
@@ -122,7 +123,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
         var inTitle = false
         var inCreator = false
         var inLayoutMeta = false
-        val opfStream = open(opf) ?: throw EpubException("This EPUB's package file is missing.")
+        val opfStream = open(opf) ?: throw EpubException(R.string.epub_damaged)
         opfStream.use {
             xml(it) { p ->
                 when (p.eventType) {
@@ -173,7 +174,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
             spineIndex[item.path] = sp.size
             sp += SpineItem(item.path, entry.size.coerceAtLeast(512))
         }
-        if (sp.isEmpty()) throw EpubException("This EPUB has no readable chapters.")
+        if (sp.isEmpty()) throw EpubException(R.string.epub_no_chapters)
         spine = sp
         totalSize = sp.sumOf { it.size.toDouble() }.coerceAtLeast(1.0)
         starts = DoubleArray(sp.size)
@@ -276,7 +277,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
     /** Refuse DRM-protected books up front (font obfuscation alone is fine). */
     private fun checkDrm() {
         if (zip.getEntry("META-INF/rights.xml") != null || zip.getEntry("META-INF/sinf.xml") != null) {
-            throw EpubException("This EPUB is DRM-protected, so it can only be opened in the store's own app.")
+            throw EpubException(R.string.epub_drm)
         }
         val enc = open("META-INF/encryption.xml") ?: return
         val fontOnly = setOf("http://www.idpf.org/2008/embedding", "http://ns.adobe.com/pdf/enc#RC")
@@ -292,12 +293,12 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
             }
         } catch (_: Exception) {
         }
-        if (drm) throw EpubException("This EPUB is DRM-protected, so it can only be opened in the store's own app.")
+        if (drm) throw EpubException(R.string.epub_drm)
     }
 
     companion object {
         fun open(file: File): EpubBook {
-            val zip = try { ZipFile(file) } catch (e: Exception) { throw EpubException("This file isn't a valid EPUB.") }
+            val zip = try { ZipFile(file) } catch (e: Exception) { throw EpubException(R.string.epub_invalid) }
             try {
                 val b = EpubBook(zip)
                 b.parse()
@@ -305,7 +306,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
             } catch (e: EpubException) {
                 zip.close(); throw e
             } catch (e: Exception) {
-                zip.close(); throw EpubException("Couldn't read this EPUB (${e.message ?: e.javaClass.simpleName}).")
+                zip.close(); throw EpubException(R.string.epub_unreadable)
             }
         }
 

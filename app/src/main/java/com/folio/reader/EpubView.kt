@@ -867,14 +867,16 @@ window.__folio = (function(){
         footPaint.color = Themes.withAlpha(cfg.ink, 150)
         val y = height - insetB - dp(8f)
         val pad = dp(26f)
-        val pct = "${(b.chapterStart(chapter) * 100 + b.chapterWeight(chapter) * 100 * endFrac()).roundToInt().coerceIn(0, 100)}%"
-        footPaint.textAlign = Paint.Align.RIGHT
-        c.drawText(pct, width - insetR - pad, y, footPaint)
+        val pct = context.getString(R.string.percent, (b.chapterStart(chapter) * 100 + b.chapterWeight(chapter) * 100 * endFrac()).roundToInt().coerceIn(0, 100))
+        // Arabic (right-to-left) interface: the chapter goes on the right, the percentage on the left
+        val rtlUi = layoutDirection == View.LAYOUT_DIRECTION_RTL
+        footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT
+        c.drawText(pct, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
         val room = width - insetL - insetR - 2 * pad - footPaint.measureText(pct) - dp(24f)
         val title = b.chapterTitle(chapter) ?: b.title
-        footPaint.textAlign = Paint.Align.LEFT
+        footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
         val label = TextUtils.ellipsize(title, android.text.TextPaint(footPaint), room, TextUtils.TruncateAt.END).toString()
-        c.drawText(label, insetL + pad, y, footPaint)
+        c.drawText(label, if (rtlUi) width - insetR - pad else insetL + pad, y, footPaint)
     }
 
     private fun makeTexture(): Paint {

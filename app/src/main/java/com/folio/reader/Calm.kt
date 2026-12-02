@@ -84,9 +84,13 @@ object CalmType {
 // ---------------------------------------------------------------------------------------
 
 class LineIcon(private val kind: Kind, color: Int) : Drawable() {
+    private companion object {
+        val MIRRORED = setOf(Kind.BACK, Kind.ARROW_RIGHT, Kind.LIST, Kind.SORT)
+    }
+
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
-        CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST,
+        CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -109,6 +113,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
         canvas.save()
         canvas.translate(b.left + (b.width() - 24f * s) / 2f, b.top + (b.height() - 24f * s) / 2f)
         canvas.scale(s, s)
+        if (layoutDirection == View.LAYOUT_DIRECTION_RTL && kind in MIRRORED) canvas.scale(-1f, 1f, 12f, 12f)
         p.style = Paint.Style.STROKE
         when (kind) {
             Kind.SEARCH -> { canvas.drawCircle(10.5f, 10.5f, 6.5f, p); line(canvas, 15.4f, 15.4f, 20f, 20f) }
@@ -175,6 +180,54 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
             Kind.SORT -> {
                 line(canvas, 4f, 7f, 20f, 7f); line(canvas, 4f, 12f, 15f, 12f); line(canvas, 4f, 17f, 10f, 17f)
             }
+            Kind.SETTINGS -> {
+                // a gear: 8 teeth around a ring, with a hole in the middle
+                path.reset()
+                for (t in 0 until 8) {
+                    val base = t * 45.0
+                    fun pt(deg: Double, r: Float, first: Boolean) {
+                        val a = Math.toRadians(deg - 90.0)
+                        val x = 12f + r * kotlin.math.cos(a).toFloat()
+                        val y = 12f + r * kotlin.math.sin(a).toFloat()
+                        if (first) path.moveTo(x, y) else path.lineTo(x, y)
+                    }
+                    pt(base - 14.0, 7.2f, t == 0)
+                    pt(base - 8.5, 9.6f, false)
+                    pt(base + 8.5, 9.6f, false)
+                    pt(base + 14.0, 7.2f, false)
+                }
+                path.close()
+                canvas.drawPath(path, p)
+                canvas.drawCircle(12f, 12f, 3f, p)
+            }
+            Kind.SUN -> {
+                canvas.drawCircle(12f, 12f, 4f, p)
+                for (t in 0 until 8) {
+                    val a = Math.toRadians(t * 45.0)
+                    val cx = kotlin.math.cos(a).toFloat()
+                    val cy = kotlin.math.sin(a).toFloat()
+                    line(canvas, 12f + cx * 7f, 12f + cy * 7f, 12f + cx * 9.5f, 12f + cy * 9.5f)
+                }
+            }
+            Kind.MOON -> {
+                path.reset()
+                path.moveTo(15.5f, 4.2f)
+                path.cubicTo(10f, 4.2f, 5.5f, 8.2f, 5.5f, 13f)
+                path.cubicTo(5.5f, 17.5f, 9.2f, 20.5f, 13.5f, 20.5f)
+                path.cubicTo(16.5f, 20.5f, 19f, 19f, 20.2f, 16.6f)
+                path.cubicTo(13.5f, 17.5f, 9.8f, 10.5f, 15.5f, 4.2f)
+                path.close()
+                canvas.drawPath(path, p)
+            }
+            Kind.PHONE -> {
+                r.set(7f, 3f, 17f, 21f); canvas.drawRoundRect(r, 2.5f, 2.5f, p)
+                line(canvas, 10.5f, 18f, 13.5f, 18f)
+            }
+            Kind.GLOBE -> {
+                canvas.drawCircle(12f, 12f, 9f, p)
+                line(canvas, 3f, 12f, 21f, 12f)
+                r.set(8f, 3f, 16f, 21f); canvas.drawOval(r, p)
+            }
             Kind.LIST -> {
                 line(canvas, 9f, 7f, 20f, 7f); line(canvas, 9f, 12f, 20f, 12f); line(canvas, 9f, 17f, 20f, 17f)
                 p.style = Paint.Style.FILL
@@ -232,8 +285,23 @@ fun Context.icon(kind: LineIcon.Kind, color: Int, sizeDp: Int = 22): ImageView =
     layoutParams = LinearLayout.LayoutParams(dp(sizeDp), dp(sizeDp))
 }
 
+/**
+ * Text that lines up on the reading side of the interface: right in Arabic, left in English,
+ * even when the text itself is in the other script (an English book title in the Arabic app).
+ * Text that is deliberately centred stays centred.
+ */
+class CalmTextView(context: Context) : TextView(context) {
+    init { textAlignment = TEXT_ALIGNMENT_VIEW_START }
+
+    override fun setGravity(gravity: Int) {
+        super.setGravity(gravity)
+        textAlignment = if (gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.CENTER_HORIZONTAL) TEXT_ALIGNMENT_CENTER
+        else TEXT_ALIGNMENT_VIEW_START
+    }
+}
+
 fun Context.calmText(s: CharSequence, sizeSp: Float, color: Int, face: Typeface = CalmType.regular): TextView =
-    TextView(this).apply {
+    CalmTextView(this).apply {
         text = s
         textSize = sizeSp
         setTextColor(color)
@@ -244,7 +312,7 @@ fun Context.calmText(s: CharSequence, sizeSp: Float, color: Int, face: Typeface 
 
 /** Kit section label: "01.  COLOR PALETTE". */
 fun Context.sectionLabel(c: CalmColors, s: String): TextView = calmText(s.uppercase(), 11f, c.text2, CalmType.medium).apply {
-    letterSpacing = 0.2f
+    letterSpacing = spacing(0.2f)
 }
 
 fun Context.primaryButton(
@@ -253,7 +321,7 @@ fun Context.primaryButton(
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER
     background = roundRect(c.accent, dpf(100f))
-    setPadding(dp(26), dp(14), dp(if (trailing != null) 22 else 26), dp(14))
+    setPaddingRelative(dp(26), dp(14), dp(if (trailing != null) 22 else 26), dp(14))
     soften(c, 3f)
     addView(calmText(label, 16f, c.onAccent, CalmType.medium))
     if (trailing != null) {
@@ -267,7 +335,7 @@ fun Context.secondaryButton(c: CalmColors, label: String, onClick: () -> Unit): 
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER
     background = roundRect(Color.TRANSPARENT, dpf(100f), c.outline, dp(1))
-    setPadding(dp(26), dp(14), dp(26), dp(14))
+    setPaddingRelative(dp(26), dp(14), dp(26), dp(14))
     addView(calmText(label, 16f, c.text, CalmType.medium))
     pressable(c, dpf(100f))
     setOnClickListener { onClick() }
@@ -369,7 +437,8 @@ class CalmToggle(context: Context, private val c: CalmColors) : View(context) {
         canvas.drawRoundRect(r, h / 2, h / 2, p)
         val inset = context.dpf(3f)
         val kr = h / 2 - inset
-        val cx = inset + kr + (width - 2 * (inset + kr)) * pos
+        val travel = (width - 2 * (inset + kr)) * pos
+        val cx = if (layoutDirection == LAYOUT_DIRECTION_RTL) width - inset - kr - travel else inset + kr + travel
         p.color = Color.WHITE
         p.setShadowLayer(context.dpf(2f), 0f, context.dpf(1f), 0x33000000)
         canvas.drawCircle(cx, h / 2, kr, p)
@@ -436,7 +505,8 @@ class CalmProgress(context: Context, private val c: CalmColors, private val heig
         p.color = c.track
         canvas.drawRoundRect(r, h / 2, h / 2, p)
         if (progress > 0f) {
-            r.right = maxOf(h, width * progress)
+            val fill = maxOf(h, width * progress)
+            if (layoutDirection == LAYOUT_DIRECTION_RTL) r.left = width - fill else r.right = fill
             p.color = c.accent
             canvas.drawRoundRect(r, h / 2, h / 2, p)
         }
@@ -475,7 +545,7 @@ class Segmented(
             val cell = LinearLayout(context).apply {
                 orientation = VERTICAL
                 gravity = Gravity.CENTER
-                setPadding(context.dp(6), context.dp(if (withIcons) 12 else 13), context.dp(6), context.dp(if (withIcons) 10 else 13))
+                setPaddingRelative(context.dp(6), context.dp(if (withIcons) 12 else 13), context.dp(6), context.dp(if (withIcons) 10 else 13))
                 setOnClickListener { select(i); onSelect(i) }
             }
             val ic = kind?.let { LineIcon(it, c.text2) }
@@ -521,7 +591,7 @@ class InputPill(
         gravity = Gravity.CENTER_VERTICAL
         background = context.cardBackground(c, 100f)
         soften(c, 2f)
-        setPadding(context.dp(20), 0, context.dp(if (trailing != null) 10 else 20), 0)
+        setPaddingRelative(context.dp(20), 0, context.dp(if (trailing != null) 10 else 20), 0)
         minimumHeight = context.dp(56)
         addView(context.icon(leading, c.text2, 22))
         edit = EditText(context).apply {
@@ -533,7 +603,7 @@ class InputPill(
             setHintTextColor(c.text3)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
-            setPadding(context.dp(14), context.dp(14), context.dp(8), context.dp(14))
+            setPaddingRelative(context.dp(14), context.dp(14), context.dp(8), context.dp(14))
         }
         addView(edit, LayoutParams(0, WRAP_CONTENT, 1f))
         if (trailing != null) {
@@ -573,16 +643,16 @@ object Notice {
             gravity = Gravity.CENTER_VERTICAL
             background = roundRect(c.mist, ctx.dpf(22f), c.cardEdge, ctx.dp(1))
             soften(c, 6f)
-            setPadding(ctx.dp(14), ctx.dp(14), ctx.dp(8), ctx.dp(14))
+            setPaddingRelative(ctx.dp(14), ctx.dp(14), ctx.dp(8), ctx.dp(14))
         }
         val badge = FrameLayout(ctx).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(if (ok) c.accent else c.sand) }
             addView(ctx.icon(if (ok) LineIcon.Kind.CHECK else LineIcon.Kind.INFO, if (ok) c.onAccent else 0xFF2A2620.toInt(), 18), FrameLayout.LayoutParams(ctx.dp(18), ctx.dp(18), Gravity.CENTER))
         }
         card.addView(badge, LinearLayout.LayoutParams(ctx.dp(38), ctx.dp(38)))
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(ctx.dp(14), 0, ctx.dp(8), 0) }
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(ctx.dp(14), 0, ctx.dp(8), 0) }
         col.addView(ctx.calmText(title, 15.5f, c.text, CalmType.semibold))
-        if (message != null) col.addView(ctx.calmText(message, 13f, c.text2).apply { setPadding(0, ctx.dp(4), 0, 0) })
+        if (message != null) col.addView(ctx.calmText(message, 13f, c.text2).apply { setPaddingRelative(0, ctx.dp(4), 0, 0) })
         card.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val close = FrameLayout(ctx).apply {
             addView(ctx.icon(LineIcon.Kind.CLOSE, c.text2, 18), FrameLayout.LayoutParams(ctx.dp(18), ctx.dp(18), Gravity.CENTER))
@@ -619,7 +689,7 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         } else roundRect(c.card, r, c.cardEdge, act.dp(1))
         soften(c, 10f)
-        setPadding(act.dp(24), act.dp(if (sheet) 12 else 26), act.dp(24), act.dp(if (sheet) 28 else 24))
+        setPaddingRelative(act.dp(24), act.dp(if (sheet) 12 else 26), act.dp(24), act.dp(if (sheet) 28 else 24))
     }
 
     private val bodyPadBottom = act.dp(if (sheet) 28 else 24)
@@ -627,7 +697,7 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
     init {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val frame = MaxWidthFrame(act, act.dp(if (sheet) 640 else 440)).apply {
-            setPadding(if (sheet) 0 else act.dp(16), act.dp(16), if (sheet) 0 else act.dp(16), if (sheet) 0 else act.dp(16))
+            setPaddingRelative(if (sheet) 0 else act.dp(16), act.dp(16), if (sheet) 0 else act.dp(16), if (sheet) 0 else act.dp(16))
         }
         frame.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         if (sheet) {
@@ -669,7 +739,7 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
     }
 
     fun message(s: String) = apply {
-        body.addView(act.calmText(s, 14.5f, c.text2).apply { setPadding(0, act.dp(8), 0, 0) })
+        body.addView(act.calmText(s, 14.5f, c.text2).apply { setPaddingRelative(0, act.dp(8), 0, 0) })
     }
 
     fun add(v: View, topMarginDp: Int = 18) = apply {
@@ -684,14 +754,14 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
         val row = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(act.dp(6), act.dp(10), act.dp(6), act.dp(10))
+            setPaddingRelative(act.dp(6), act.dp(10), act.dp(6), act.dp(10))
             pressable(c, act.dpf(16f))
             setOnClickListener { dialog.dismiss(); onClick() }
         }
         row.addView(act.iconBadge(c, kind, 44), LinearLayout.LayoutParams(act.dp(44), act.dp(44)))
-        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPadding(act.dp(16), 0, act.dp(8), 0) }
+        val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(act.dp(16), 0, act.dp(8), 0) }
         col.addView(act.calmText(label, 16f, c.text, CalmType.medium))
-        if (sub != null) col.addView(act.calmText(sub, 13f, c.text2).apply { setPadding(0, act.dp(3), 0, 0) })
+        if (sub != null) col.addView(act.calmText(sub, 13f, c.text2).apply { setPaddingRelative(0, act.dp(3), 0, 0) })
         row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         if (selected) row.addView(act.icon(LineIcon.Kind.CHECK, c.accent, 22))
         body.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -715,3 +785,12 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
     fun show() = apply { dialog.show() }
     fun dismiss() = dialog.dismiss()
 }
+
+/** True when the interface is in Arabic (or another right-to-left language). */
+fun Context.rtlUi(): Boolean = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
+
+/**
+ * Letter spacing for Latin labels only: spacing out Arabic letters breaks the way they join,
+ * so right-to-left interfaces get none.
+ */
+fun Context.spacing(em: Float): Float = if (rtlUi()) 0f else em

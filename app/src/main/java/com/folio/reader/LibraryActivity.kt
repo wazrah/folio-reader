@@ -133,7 +133,7 @@ class LibraryActivity : Activity() {
         }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(24), dp(20), dp(120))
+            setPaddingRelative(dp(20), dp(24), dp(20), dp(120))
             clipChildren = false
             clipToPadding = false
         }
@@ -143,15 +143,21 @@ class LibraryActivity : Activity() {
         root.addView(statusScrim, FrameLayout.LayoutParams(MATCH_PARENT, 0, Gravity.TOP))
 
         // header: spaced caption, big light title, count
-        content.addView(calmText("F O L I O", 12f, c.text2, CalmType.medium).apply { letterSpacing = 0.3f })
-        content.addView(calmText("Library", 38f, c.text, CalmType.light).apply {
-            setPadding(0, dp(10), 0, 0)
+        // first row: the spaced-out brand on one side, the settings button on the other
+        val brandRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        brandRow.addView(calmText("F O L I O", 12f, c.text2, CalmType.medium).apply { letterSpacing = 0.3f }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        brandRow.addView(circleButton(c, LineIcon.Kind.SETTINGS) {
+            startActivity(Intent(this, SettingsActivity::class.java))
+        }.apply { contentDescription = getString(R.string.settings) })
+        content.addView(brandRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        content.addView(calmText(getString(R.string.library), 38f, c.text, CalmType.light).apply {
+            setPaddingRelative(0, dp(10), 0, 0)
         })
-        countLabel = calmText("", 14f, c.text2).apply { setPadding(0, dp(8), 0, 0) }
+        countLabel = calmText("", 14f, c.text2).apply { setPaddingRelative(0, dp(8), 0, 0) }
         content.addView(countLabel)
 
         // search pill with a sort button
-        search = InputPill(this, c, LineIcon.Kind.SEARCH, "Search your books…", LineIcon.Kind.TUNE) { showSort() }
+        search = InputPill(this, c, LineIcon.Kind.SEARCH, getString(R.string.search_books), LineIcon.Kind.TUNE) { showSort() }
         search.edit.addTextChangedListener(object : TextWatcher {
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
@@ -168,7 +174,7 @@ class LibraryActivity : Activity() {
 
         tabs = Segmented(
             this, c,
-            listOf(LineIcon.Kind.GRID to "All", LineIcon.Kind.BOOK to "Reading", LineIcon.Kind.CHECK_CIRCLE to "Finished"),
+            listOf(LineIcon.Kind.GRID to getString(R.string.tab_all), LineIcon.Kind.BOOK to getString(R.string.tab_reading), LineIcon.Kind.CHECK_CIRCLE to getString(R.string.tab_finished)),
             settings.libTab.coerceIn(0, 2),
         ) { settings.libTab = it; renderGrid() }
         content.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(24) })
@@ -181,7 +187,7 @@ class LibraryActivity : Activity() {
         emptyHost = FrameLayout(this)
         content.addView(emptyHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        openButton = primaryButton(c, "Open book", LineIcon.Kind.PLUS) { pickPdf() }.apply { soften(c, 8f) }
+        openButton = primaryButton(c, getString(R.string.open_book), LineIcon.Kind.PLUS) { pickPdf() }.apply { soften(c, 8f) }
         root.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
 
         setContentView(root)
@@ -191,6 +197,8 @@ class LibraryActivity : Activity() {
             statusScrim?.let { v -> v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply { height = b.top } }
             bottomInset = b.bottom
             (openButton.layoutParams as FrameLayout.LayoutParams).apply {
+                // the button sits at the END corner: right in English, left in Arabic
+                leftMargin = b.left + dp(20)
                 rightMargin = b.right + dp(20)
                 bottomMargin = b.bottom + dp(20)
                 openButton.layoutParams = this
@@ -213,8 +221,8 @@ class LibraryActivity : Activity() {
 
     /** "Page 12 of 300" for PDFs; the chapter for EPUBs. */
     private fun whereLine(b: Book): String = when {
-        b.isEpub -> b.chapterTitle ?: "${(b.progressValue * 100).roundToInt()}% read"
-        else -> "Page ${b.page + 1} of ${b.pageCount}"
+        b.isEpub -> b.chapterTitle ?: getString(R.string.percent_read, (b.progressValue * 100).roundToInt())
+        else -> getString(R.string.page_of, b.page + 1, b.pageCount)
     }
     private fun isReading(b: Book) = b.lastOpenedAt > 0 && !isFinished(b)
 
@@ -222,9 +230,9 @@ class LibraryActivity : Activity() {
         books = Library.all(this)
         val reading = books.count(::isReading)
         countLabel.text = when (books.size) {
-            0 -> "No books yet"
-            1 -> if (reading == 1) "1 book · reading it now" else "1 book"
-            else -> "${books.size} books" + if (reading > 0) " · $reading in progress" else ""
+            0 -> getString(R.string.no_books_yet)
+            1 -> if (reading == 1) getString(R.string.one_book_reading) else resources.getQuantityString(R.plurals.books, 1, 1)
+            else -> resources.getQuantityString(R.plurals.books, books.size, books.size) + if (reading > 0) getString(R.string.in_progress_suffix, reading) else ""
         }
         renderGrid()
     }
@@ -238,18 +246,18 @@ class LibraryActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             background = cardBackground(c, 24f)
             soften(c, 3f)
-            setPadding(dp(14), dp(14), dp(16), dp(14))
+            setPaddingRelative(dp(14), dp(14), dp(16), dp(14))
             pressable(c, dpf(24f))
             setOnClickListener { openBook(b.id) }
             setOnLongClickListener { bookOptions(b); true }
         }
         card.addView(cover(b, 12f), LinearLayout.LayoutParams(dp(64), dp(92)))
-        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(16), 0, dp(12), 0) }
-        col.addView(calmText("CONTINUE READING", 10.5f, c.accent, CalmType.semibold).apply { letterSpacing = 0.16f })
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), 0, dp(12), 0) }
+        col.addView(calmText(getString(R.string.continue_reading), 10.5f, c.accent, CalmType.semibold).apply { letterSpacing = spacing(0.16f) })
         col.addView(calmText(b.title, 17f, c.text, CalmType.semibold).apply {
-            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(6), 0, 0)
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPaddingRelative(0, dp(6), 0, 0)
         })
-        col.addView(calmText(whereLine(b), 13f, c.text2).apply { setPadding(0, dp(5), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        col.addView(calmText(whereLine(b), 13f, c.text2).apply { setPaddingRelative(0, dp(5), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         col.addView(progressRow(b.progress), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         card.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         card.addView(circleButton(c, LineIcon.Kind.ARROW_RIGHT, filled = true, raised = false) { openBook(b.id) })
@@ -271,7 +279,7 @@ class LibraryActivity : Activity() {
             2 -> list.sortedByDescending { it.progress }
             else -> list.sortedByDescending { max(it.lastOpenedAt, it.addedAt) }
         }
-        gridLabel.text = (when (tab) { 1 -> "Reading"; 2 -> "Finished"; else -> "All books" } + "  ·  ${list.size}").uppercase()
+        gridLabel.text = getString(R.string.grid_label, getString(when (tab) { 1 -> R.string.tab_reading; 2 -> R.string.tab_finished; else -> R.string.all_books }), list.size).uppercase()
         coverViews.clear()
         renderContinue()
 
@@ -284,9 +292,9 @@ class LibraryActivity : Activity() {
         if (books.isEmpty()) { emptyHost.addView(emptyCard()); return }
         if (list.isEmpty()) {
             emptyHost.addView(calmText(
-                if (query.isNotEmpty()) "No books match “$query”." else if (tab == 1) "Nothing in progress." else "No finished books yet.",
+                if (query.isNotEmpty()) getString(R.string.no_match, query) else if (tab == 1) getString(R.string.nothing_in_progress) else getString(R.string.no_finished),
                 15f, c.text2,
-            ).apply { gravity = Gravity.CENTER; setPadding(dp(16), dp(32), dp(16), dp(32)) })
+            ).apply { gravity = Gravity.CENTER; setPaddingRelative(dp(16), dp(32), dp(16), dp(32)) })
             return
         }
         val widthDp = (resources.configuration.screenWidthDp - 40).coerceAtLeast(200)
@@ -311,7 +319,7 @@ class LibraryActivity : Activity() {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
         addView(CalmProgress(context, c, 6).apply { this.progress = progress }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        addView(calmText("${(progress * 100).roundToInt()}%", 12f, c.text2, CalmType.medium).apply { setPadding(dp(10), 0, 0, 0) })
+        addView(calmText(getString(R.string.percent, (progress * 100).roundToInt()), 12f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(10), 0, 0, 0) })
     }
 
     private fun bookCard(b: Book): View {
@@ -319,7 +327,7 @@ class LibraryActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 22f)
             soften(c, 3f)
-            setPadding(dp(10), dp(10), dp(10), dp(14))
+            setPaddingRelative(dp(10), dp(10), dp(10), dp(14))
             pressable(c, dpf(22f))
             setOnClickListener { openBook(b.id) }
             setOnLongClickListener { bookOptions(b); true }
@@ -333,20 +341,20 @@ class LibraryActivity : Activity() {
                 soften(c, 2f)
                 addView(icon(LineIcon.Kind.LOCK, c.accent, 15), FrameLayout.LayoutParams(dp(15), dp(15), Gravity.CENTER))
             }
-            frame.addView(lock, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END).apply { setMargins(0, dp(8), dp(8), 0) })
+            frame.addView(lock, FrameLayout.LayoutParams(dp(30), dp(30), Gravity.TOP or Gravity.END).apply { setMargins(dp(8), dp(8), dp(8), 0) })
         }
         card.addView(frame, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(4), 0, dp(4), 0) }
+        val inner = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(4), 0, dp(4), 0) }
         inner.addView(calmText(b.title, 14.5f, c.text, CalmType.medium).apply {
-            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPadding(0, dp(12), 0, 0)
+            maxLines = 2; ellipsize = TextUtils.TruncateAt.END; setPaddingRelative(0, dp(12), 0, 0)
         })
         val meta = when {
-            b.lastOpenedAt == 0L -> if (b.isEpub) (b.author ?: "EPUB") else if (b.pageCount == 0) "New" else "${b.pageCount} pages"
-            b.pageCount == 0 -> "New"
-            isFinished(b) -> "Finished"
+            b.lastOpenedAt == 0L -> if (b.isEpub) (b.author ?: getString(R.string.epub_label)) else if (b.pageCount == 0) getString(R.string.new_book) else resources.getQuantityString(R.plurals.pages_count, b.pageCount, b.pageCount)
+            b.pageCount == 0 -> getString(R.string.new_book)
+            isFinished(b) -> getString(R.string.finished)
             else -> whereLine(b)
         }
-        inner.addView(calmText(meta, 12.5f, c.text2).apply { setPadding(0, dp(4), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        inner.addView(calmText(meta, 12.5f, c.text2).apply { setPaddingRelative(0, dp(4), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         if (b.pageCount > 0 && b.lastOpenedAt > 0) {
             inner.addView(progressRow(b.progress), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         }
@@ -369,7 +377,7 @@ class LibraryActivity : Activity() {
         val placeholder = calmText(b.title, 14f, if (bg == c.accent || bg == 0xFF8E9F90.toInt()) Color.WHITE else 0xFF2A2620.toInt(), CalmType.medium).apply {
             gravity = Gravity.CENTER
             setBackgroundColor(bg)
-            setPadding(dp(10), dp(10), dp(10), dp(10))
+            setPaddingRelative(dp(10), dp(10), dp(10), dp(10))
             maxLines = 6
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -388,19 +396,19 @@ class LibraryActivity : Activity() {
             gravity = Gravity.CENTER_HORIZONTAL
             background = cardBackground(c, 26f)
             soften(c, 3f)
-            setPadding(dp(24), dp(32), dp(24), dp(28))
+            setPaddingRelative(dp(24), dp(32), dp(24), dp(28))
         }
         card.addView(iconBadge(c, LineIcon.Kind.BOOK, 64), LinearLayout.LayoutParams(dp(64), dp(64)))
-        card.addView(calmText("Your library is empty", 20f, c.text, CalmType.semibold).apply {
-            gravity = Gravity.CENTER; setPadding(0, dp(18), 0, 0)
+        card.addView(calmText(getString(R.string.empty_title), 20f, c.text, CalmType.semibold).apply {
+            gravity = Gravity.CENTER; setPaddingRelative(0, dp(18), 0, 0)
         })
         card.addView(calmText(
-            "Open a PDF or EPUB to start reading — or choose Folio from “Open with” in Files, email or WhatsApp.",
+            getString(R.string.empty_body),
             14.5f, c.text2,
-        ).apply { gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0) })
-        card.addView(primaryButton(c, "Open a book", LineIcon.Kind.ARROW_RIGHT) { pickPdf() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
+        ).apply { gravity = Gravity.CENTER; setPaddingRelative(0, dp(8), 0, 0) })
+        card.addView(primaryButton(c, getString(R.string.open_a_book), LineIcon.Kind.ARROW_RIGHT) { pickPdf() }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(24) })
         return FrameLayout(this).apply {
-            setPadding(0, dp(28), 0, 0)
+            setPaddingRelative(0, dp(28), 0, 0)
             addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
     }
@@ -421,39 +429,39 @@ class LibraryActivity : Activity() {
     private fun showSort() {
         val s = settings.sort
         CalmDialog(this, c, sheet = true)
-            .label("Sort books by")
-            .row(LineIcon.Kind.CLOCK, "Recently read", selected = s == 0) { settings.sort = 0; renderGrid() }
-            .row(LineIcon.Kind.SORT, "Title", "A to Z", selected = s == 1) { settings.sort = 1; renderGrid() }
-            .row(LineIcon.Kind.CHECK_CIRCLE, "Progress", "Furthest along first", selected = s == 2) { settings.sort = 2; renderGrid() }
+            .label(getString(R.string.sort_by))
+            .row(LineIcon.Kind.CLOCK, getString(R.string.sort_recent), selected = s == 0) { settings.sort = 0; renderGrid() }
+            .row(LineIcon.Kind.SORT, getString(R.string.sort_title), getString(R.string.sort_title_sub), selected = s == 1) { settings.sort = 1; renderGrid() }
+            .row(LineIcon.Kind.CHECK_CIRCLE, getString(R.string.sort_progress), getString(R.string.sort_progress_sub), selected = s == 2) { settings.sort = 2; renderGrid() }
             .show()
     }
 
     private fun bookOptions(b: Book) {
         val d = CalmDialog(this, c, sheet = true)
             .title(b.title)
-            .message(if (b.lastOpenedAt > 0 && b.pageCount > 0) whereLine(b) else "Not opened yet")
-        d.row(LineIcon.Kind.BOOK, "Open") { openBook(b.id) }
+            .message(if (b.lastOpenedAt > 0 && b.pageCount > 0) whereLine(b) else getString(R.string.not_opened))
+        d.row(LineIcon.Kind.BOOK, getString(R.string.open)) { openBook(b.id) }
         if (Secrets.has(this, b.id)) {
-            d.row(LineIcon.Kind.KEY, "Forget saved password", "You'll be asked for it next time") {
+            d.row(LineIcon.Kind.KEY, getString(R.string.forget_pw), getString(R.string.forget_pw_sub)) {
                 Secrets.forget(this, b.id)
                 Session.passwords.remove(b.id)
-                notice("Password forgotten", "Folio will ask for it next time.")
+                notice(getString(R.string.pw_forgotten), getString(R.string.pw_forgotten_body))
             }
         }
-        d.row(LineIcon.Kind.TRASH, "Remove from library", "Your original file is not touched") { confirmRemove(b) }
+        d.row(LineIcon.Kind.TRASH, getString(R.string.remove_from_library), getString(R.string.remove_sub)) { confirmRemove(b) }
         d.show()
     }
 
     private fun confirmRemove(b: Book) {
         CalmDialog(this, c)
             .badge(LineIcon.Kind.TRASH)
-            .title("Remove “${b.title}”?")
-            .message("Folio's copy, your reading position and the saved password will be deleted. The original file stays where it is.")
-            .actions("Cancel", primary = "Remove", primaryIcon = null) {
+            .title(getString(R.string.remove_title, b.title))
+            .message(getString(R.string.remove_body))
+            .actions(getString(R.string.cancel), primary = getString(R.string.remove), primaryIcon = null) {
                 Library.remove(this, b.id)
                 thumbs.remove(b.id)
                 refresh()
-                notice("Removed", "“${b.title}” is no longer in your library.")
+                notice(getString(R.string.removed), getString(R.string.removed_body, b.title))
             }
             .show()
     }
@@ -490,17 +498,19 @@ class LibraryActivity : Activity() {
             for (u in uris) {
                 try {
                     added += importOne(u)
+                } catch (e: UserError) {
+                    error = getString(e.res)
                 } catch (e: Exception) {
-                    error = e.message ?: e.toString()
+                    error = getString(R.string.err_read_file)
                 }
             }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
                 hideBusy()
                 refresh()
-                if (error != null) notice("Couldn't add that file", error, ok = false)
+                if (error != null) notice(getString(R.string.couldnt_add), error, ok = false)
                 if (added.size == 1) openBook(added[0])
-                else if (added.size > 1) notice("All set!", "${added.size} books were added to your library.")
+                else if (added.size > 1) notice(getString(R.string.all_set), resources.getQuantityString(R.plurals.books_added, added.size, added.size))
             }
         }
     }
@@ -514,7 +524,7 @@ class LibraryActivity : Activity() {
         val head = ByteArray(1024)
         var headLen = 0
         try {
-            val input = contentResolver.openInputStream(uri) ?: throw IOException("Can't read the file.")
+            val input = contentResolver.openInputStream(uri) ?: throw UserError(R.string.err_read_file)
             input.use { inp ->
                 FileOutputStream(tmp).use { out ->
                     val buf = ByteArray(256 * 1024)
@@ -535,11 +545,11 @@ class LibraryActivity : Activity() {
             val format = when {
                 headStr.startsWith("PK") && EpubBook.looksLikeEpub(tmp) -> "epub"
                 headStr.contains("%PDF") -> "pdf"
-                else -> throw IOException("Folio opens PDF and EPUB files.")
+                else -> throw UserError(R.string.err_not_supported)
             }
             val id = md.digest().take(8).joinToString("") { "%02x".format(it) }
             val dest = Library.file(this, id, format)
-            if (dest.exists()) tmp.delete() else if (!tmp.renameTo(dest)) throw IOException("Couldn't save the file.")
+            if (dest.exists()) tmp.delete() else if (!tmp.renameTo(dest)) throw UserError(R.string.err_save_file)
             if (Library.get(this, id) == null) {
                 var title = name
                 var author: String? = null
@@ -556,7 +566,7 @@ class LibraryActivity : Activity() {
                         }
                     } catch (e: EpubException) {
                         dest.delete()
-                        throw IOException(e.message)
+                        throw e
                     }
                 }
                 Library.save(this, Book(id = id, title = title, addedAt = System.currentTimeMillis(), format = format, author = author, rtl = rtl))
@@ -584,7 +594,7 @@ class LibraryActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             addView(ProgressBar(this@LibraryActivity).apply { indeterminateTintList = ColorStateList.valueOf(c.accent) }, LinearLayout.LayoutParams(dp(34), dp(34)))
-            addView(calmText("Adding to your library…", 16f, c.text, CalmType.medium).apply { setPadding(dp(18), 0, 0, 0) })
+            addView(calmText(getString(R.string.adding), 16f, c.text, CalmType.medium).apply { setPaddingRelative(dp(18), 0, 0, 0) })
         }
         busy = CalmDialog(this, c).add(row, 0).apply { dialog.setCancelable(false) }.show()
     }

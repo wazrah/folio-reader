@@ -5,19 +5,19 @@ import android.graphics.Color
 /** A reading surface: paper is what white turns into, ink is what black turns into. */
 class Look(val paper: Int, val ink: Int, val dark: Boolean)
 
-class Preset(val id: String, val label: String, val paper: Int, val ink: Int, val dark: Boolean = false)
+class Preset(val id: String, val labelRes: Int, val paper: Int, val ink: Int, val dark: Boolean = false)
 
 object Themes {
     val presets = listOf(
-        Preset("white", "White", 0xFFFFFFFF.toInt(), 0xFF000000.toInt()),
-        Preset("paper", "Ivory", 0xFFF4EFE8.toInt(), 0xFF1E2420.toInt()),
-        Preset("kindle", "Kindle", 0xFFEDEBE5.toInt(), 0xFF151515.toInt()),
-        Preset("mist", "Mist", 0xFFD9E1D9.toInt(), 0xFF1E2A22.toInt()),
-        Preset("illume", "Illume", 0xFFF4E8D0.toInt(), 0xFF2B241B.toInt()),
-        Preset("sand", "Sand", 0xFFC9BDAF.toInt(), 0xFF231D17.toInt()),
-        Preset("sepia", "Sepia", 0xFFFBF0D9.toInt(), 0xFF5B4630.toInt()),
-        Preset("night", "Night", 0xFF161917.toInt(), 0xFFD2D6CF.toInt(), dark = true),
-        Preset("custom", "Custom", 0, 0),
+        Preset("white", R.string.pc_white, 0xFFFFFFFF.toInt(), 0xFF000000.toInt()),
+        Preset("paper", R.string.pc_ivory, 0xFFF4EFE8.toInt(), 0xFF1E2420.toInt()),
+        Preset("kindle", R.string.pc_kindle, 0xFFEDEBE5.toInt(), 0xFF151515.toInt()),
+        Preset("mist", R.string.pc_mist, 0xFFD9E1D9.toInt(), 0xFF1E2A22.toInt()),
+        Preset("illume", R.string.pc_illume, 0xFFF4E8D0.toInt(), 0xFF2B241B.toInt()),
+        Preset("sand", R.string.pc_sand, 0xFFC9BDAF.toInt(), 0xFF231D17.toInt()),
+        Preset("sepia", R.string.pc_sepia, 0xFFFBF0D9.toInt(), 0xFF5B4630.toInt()),
+        Preset("night", R.string.pc_night, 0xFF161917.toInt(), 0xFFD2D6CF.toInt(), dark = true),
+        Preset("custom", R.string.pc_custom, 0, 0),
     )
 
     /** warmth 0..100 (white -> warm front-light), dim 0..40 (% darker). */

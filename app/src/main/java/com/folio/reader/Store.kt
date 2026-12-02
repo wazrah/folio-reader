@@ -25,12 +25,15 @@ class Book(
     var encrypted: Boolean = false,
     var rtl: Boolean = false,
     var coverAlone: Boolean = true,
-    var trim: Boolean = false,
+    /** White margins: 0 = keep, 1 = trim, 2 = tight (also headers, page numbers, footers). */
+    var trimLevel: Int = 0,
     /**
      * Trim boxes: 8 floats (l,t,r,b for even pages, then odd pages), all 0/1 when there is
      * nothing to trim, or null if not measured yet. Older 4-float values get re-measured.
      */
     var crop: FloatArray? = null,
+    /** Which trim level [crop] was measured for. */
+    var cropLevel: Int = 0,
     /** "pdf" or "epub". For EPUB, [page] is the chapter, [pageOffset] how far into it. */
     var format: String = "pdf",
     /** EPUB: overall progress through the book, 0..1. */
@@ -40,6 +43,7 @@ class Book(
     /** PDF: last page that was on screen (the right page of a spread, the bottom in scroll mode). */
     var endPage: Int = -1,
 ) {
+    val trim get() = trimLevel > 0
     val isEpub get() = format == "epub"
     val progress: Float get() = if (isEpub) progressValue else if (pageCount <= 0) 0f else (maxOf(page, endPage) + 1f) / pageCount
     val finished: Boolean get() = if (isEpub) progressValue >= 0.995f else pageCount > 0 && maxOf(page, endPage) >= pageCount - 1
@@ -47,7 +51,8 @@ class Book(
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("title", title); put("addedAt", addedAt); put("lastOpenedAt", lastOpenedAt)
         put("pageCount", pageCount); put("page", page); put("pageOffset", pageOffset.toDouble())
-        put("encrypted", encrypted); put("rtl", rtl); put("coverAlone", coverAlone); put("trim", trim)
+        put("encrypted", encrypted); put("rtl", rtl); put("coverAlone", coverAlone)
+        put("trimLevel", trimLevel); put("cropLevel", cropLevel)
         crop?.let { c -> put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } }) }
         put("format", format); put("progressValue", progressValue.toDouble()); put("endPage", endPage)
         chapterTitle?.let { put("chapterTitle", it) }
@@ -68,8 +73,10 @@ class Book(
                 encrypted = o.optBoolean("encrypted"),
                 rtl = o.optBoolean("rtl"),
                 coverAlone = o.optBoolean("coverAlone", true),
-                trim = o.optBoolean("trim"),
+                // older versions stored a plain on/off "trim"
+                trimLevel = o.optInt("trimLevel", if (o.optBoolean("trim")) 1 else 0),
                 crop = o.optJSONArray("crop")?.let { a -> FloatArray(a.length()) { a.getDouble(it).toFloat() } },
+                cropLevel = o.optInt("cropLevel", if (o.has("crop")) 1 else 0),
                 format = o.optString("format", "pdf"),
                 progressValue = o.optDouble("progressValue", 0.0).toFloat(),
                 chapterTitle = o.optString("chapterTitle").ifEmpty { null },
@@ -173,6 +180,11 @@ class Settings(c: Context) {
         get() = p.getInt("epubPages", 0)
         set(v) = p.edit().putInt("epubPages", v).apply()
 
+    /** App colours: 0 = light, 1 = dark, 2 = follow the system. */
+    var appTheme: Int
+        get() = p.getInt("appTheme", 2)
+        set(v) = p.edit().putInt("appTheme", v).apply()
+
     /** Library sort: 0 = recently read, 1 = title, 2 = progress. */
     var sort: Int
         get() = p.getInt("sort", 0)
@@ -242,3 +254,6 @@ object Secrets {
         prefs(c).edit().remove(id).apply()
     }
 }
+
+/** An error the user should see; [res] is a string resource with the message. */
+open class UserError(val res: Int) : Exception()
