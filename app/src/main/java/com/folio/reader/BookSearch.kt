@@ -1,7 +1,11 @@
 package com.folio.reader
 
 import android.app.Activity
+import android.app.Dialog
+import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.GradientDrawable
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
@@ -13,10 +17,14 @@ import android.text.style.BackgroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.Window
 import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.FrameLayout
@@ -26,8 +34,9 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /**
- * Search inside the open book: a sheet with the search field and the list of places found, and,
- * once one is picked, a small bar at the bottom of the page to step through them.
+ * Search inside the open book: a panel that comes down from the top with the search field and the
+ * list of places found, and, once one is picked, a small bar at the bottom of the page to step
+ * through them.
  *
  * The reader screens supply the [Engine] (how to look through a PDF or an EPUB, and how to show a
  * place on the page); this class keeps the words, the results and the bar.
@@ -79,7 +88,7 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
     /** The result being looked at (marked on the page, shown in the bar), or -1. */
     private var current = -1
 
-    private var sheet: CalmDialog? = null
+    private var sheet: Dialog? = null
     private var status: TextView? = null
     private var list: LinearLayout? = null
     private var scroll: ResultsScroll? = null
@@ -100,7 +109,8 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
 
     fun open() {
         sheet?.dismiss()
-        val dlg = CalmDialog(act, c, sheet = true).label(act.getString(R.string.search_in_book))
+        val d = Dialog(act)
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val pill = InputPill(act, c, LineIcon.Kind.SEARCH, act.getString(R.string.search_hint), LineIcon.Kind.CLOSE) {}
         val edit = pill.edit
         edit.imeOptions = EditorInfo.IME_ACTION_SEARCH
@@ -118,10 +128,64 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
         val st = act.calmText("", 13f, c.text2).apply { setPaddingRelative(act.dp(6), 0, act.dp(6), 0) }
         val col = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         val sc = ResultsScroll(act).apply { isVerticalScrollBarEnabled = false; addView(col) }
-        dlg.add(pill, 0)
-        dlg.add(st, 14)
-        dlg.add(sc, 8)
-        sheet = dlg; status = st; list = col; scroll = sc
+
+        // The search comes down from the top of the screen, so the keyboard never covers the field;
+        // the list of results takes the room left between the field and the keyboard.
+        val r = act.dpf(28f)
+        val card = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(c.card)
+                cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
+            }
+            soften(c, 10f)
+            isClickable = true // a tap on the card itself doesn't close it
+            setPaddingRelative(act.dp(16), act.dp(12), act.dp(16), act.dp(16))
+        }
+        card.addView(pill, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        card.addView(st, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = act.dp(12) })
+        card.addView(sc, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = act.dp(6) })
+        val width = MaxWidthFrame(act, act.dp(640))
+        width.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val screen = FrameLayout(act).apply {
+            // a tap below the card (on the dimmed page) puts the search away
+            setOnClickListener { d.dismiss() }
+        }
+        screen.addView(width, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        screen.setOnApplyWindowInsetsListener { v, insets ->
+            val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            val ime = insets.getInsets(WindowInsets.Type.ime())
+            card.setPaddingRelative(act.dp(16), bars.top + act.dp(12), act.dp(16), act.dp(16))
+            (width.layoutParams as FrameLayout.LayoutParams).apply { leftMargin = bars.left; rightMargin = bars.right }
+            sc.fitBetween(v.height.takeIf { it > 0 } ?: act.resources.displayMetrics.heightPixels, bars.top, maxOf(ime.bottom, bars.bottom))
+            width.requestLayout()
+            insets
+        }
+        d.setContentView(screen, ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        d.window?.apply {
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            // the whole screen, so that Android reports the keyboard's full height to it
+            setLayout(MATCH_PARENT, MATCH_PARENT)
+            setGravity(Gravity.TOP)
+            setDimAmount(0.32f)
+            setDecorFitsSystemWindows(false)
+            attributes = attributes.apply { fitInsetsTypes = 0; fitInsetsSides = 0 }
+            isNavigationBarContrastEnforced = false
+            // dark status bar icons on a light card
+            insetsController?.setSystemBarsAppearance(
+                if (c.dark) 0 else WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS,
+            )
+            // A fresh search opens with the keyboard; coming back to results, it stays down.
+            // ("resize" only makes Android report the keyboard's height; nothing is squeezed.)
+            @Suppress("DEPRECATION")
+            setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    if (hits.isEmpty() && !running) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+                    else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+            )
+        }
+        sheet = d; status = st; list = col; scroll = sc
 
         val pause = Runnable { search(edit.text.toString()) }
         edit.addTextChangedListener(object : TextWatcher {
@@ -142,23 +206,17 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
             act.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(edit.windowToken, 0)
             true
         }
-        dlg.onInsets = { insets -> sc.fitAbove(insets) }
-        dlg.dialog.setOnDismissListener {
+        d.setOnDismissListener {
             main.removeCallbacks(pause)
-            if (sheet === dlg) { sheet = null; status = null; list = null; scroll = null }
+            if (sheet === d) { sheet = null; status = null; list = null; scroll = null }
         }
-        // A fresh search opens with the keyboard; coming back to results, it stays down. (The sheet
-        // draws behind the system bars, so "resize" only makes Android report the keyboard's height,
-        // which the sheet and the list then make room for.)
-        @Suppress("DEPRECATION")
-        dlg.dialog.window?.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                if (hits.isEmpty() && !running) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
-        )
         fillList()
         updateStatus()
-        dlg.show()
+        d.show()
+        // slide down from the top
+        card.translationY = -act.dpf(40f)
+        card.alpha = 0f
+        card.animate().translationY(0f).alpha(1f).setDuration(200).setInterpolator(DecelerateInterpolator()).start()
         if (hits.isEmpty() && !running) edit.requestFocus()
         if (current >= 0) sc.post { list?.getChildAt(current)?.let { sc.scrollTo(0, (it.top - act.dp(80)).coerceAtLeast(0)) } }
     }
@@ -262,7 +320,7 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
     }
 
     private fun pick(i: Int) {
-        sheet?.dialog?.currentFocus?.let { act.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken, 0) }
+        sheet?.currentFocus?.let { act.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(it.windowToken, 0) }
         sheet?.dismiss()
         go(i)
     }
@@ -404,19 +462,18 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
     }
 
     /**
-     * The results list: as tall as the room left above the keyboard (or most of the screen
-     * without one), so the search field is never pushed off the top.
+     * The results list: as tall as the room left between the search field and the keyboard (or
+     * the bottom of the screen without one).
      */
     private class ResultsScroll(context: Activity) : ScrollView(context) {
-        private var cap = (context.resources.displayMetrics.heightPixels * 0.5f).roundToInt()
+        // until the keyboard's height is known, leave room for one
+        private var cap = (context.resources.displayMetrics.heightPixels * 0.3f).roundToInt()
 
-        fun fitAbove(insets: WindowInsets) {
-            val h = rootView?.height?.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
-            val bottom = insets.getInsets(WindowInsets.Type.ime() or WindowInsets.Type.navigationBars()).bottom
-            val top = insets.getInsets(WindowInsets.Type.statusBars() or WindowInsets.Type.displayCutout()).top
-            // the label, field, status line and paddings above and below the list take about 230dp
-            val room = h - bottom - top - context.dp(230)
-            val newCap = room.coerceIn(context.dp(120), (h * 0.55f).roundToInt().coerceAtLeast(context.dp(120)))
+        /** [h]: the screen's height; [top]: the status bar; [bottom]: the keyboard, or the navigation bar. */
+        fun fitBetween(h: Int, top: Int, bottom: Int) {
+            // above the list: the card's top padding, the field and the status line, about 110dp
+            val room = h - top - bottom - context.dp(110) - context.dp(16 + 12)
+            val newCap = room.coerceAtLeast(context.dp(96))
             if (newCap != cap) { cap = newCap; requestLayout() }
         }
 

@@ -62,8 +62,9 @@ phone.
 </p>
 
 ### Search inside a book
-- Tap the magnifier in the top bar and type. Results appear as you type, in PDFs and EPUBs, each
-  with its page (or chapter) and the passage around it.
+- Tap the magnifier in the top bar and type. The search field comes down from the top of the
+  screen, so the keyboard never covers it. Results appear as you type, in PDFs and EPUBs, each
+  with its page (or chapter) and the passage around it, in the space above the keyboard.
 - Tap a result to jump there. The words are marked on the page in amber, and a small bar at the
   bottom steps to the previous or next match; tap its text to see the list again.
 - Capitals and accents don't matter, and in Arabic neither do the vowel marks (tashkeel), the
