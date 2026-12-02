@@ -63,6 +63,17 @@
     <string name="remove">Remove</string>
     <string name="removed">Removed</string>
     <string name="removed_body">“%1$s” is no longer in your library.</string>
+    <!-- shown when the book being removed has highlights or bookmarks; %1$s = "12 highlights and 3 bookmarks" -->
+    <string name="remove_notes_warning">Your %1$s in this book will be deleted too.</string>
+    <string name="notes_and">%1$s and %2$s</string>
+    <plurals name="n_highlights">
+        <item quantity="one">%d highlight</item>
+        <item quantity="other">%d highlights</item>
+    </plurals>
+    <plurals name="n_bookmarks">
+        <item quantity="one">%d bookmark</item>
+        <item quantity="other">%d bookmarks</item>
+    </plurals>
     <string name="couldnt_add">Couldn\'t add that file</string>
     <plurals name="books_added">
         <item quantity="one">%d book was added to your library.</item>

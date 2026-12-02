@@ -24,6 +24,11 @@ class Book(
     var pageOffset: Float = 0f,
     var encrypted: Boolean = false,
     var rtl: Boolean = false,
+    /**
+     * The page direction has been settled: Folio looked at the book's language and text once
+     * (and turned [rtl] on for an Arabic book), or the reader set it. Never guessed again after.
+     */
+    var rtlChecked: Boolean = false,
     var coverAlone: Boolean = true,
     /** White margins: 0 = keep, 1 = trim, 2 = tight (also headers, page numbers, footers). */
     var trimLevel: Int = 0,
@@ -51,7 +56,7 @@ class Book(
     fun toJson(): String = JSONObject().apply {
         put("id", id); put("title", title); put("addedAt", addedAt); put("lastOpenedAt", lastOpenedAt)
         put("pageCount", pageCount); put("page", page); put("pageOffset", pageOffset.toDouble())
-        put("encrypted", encrypted); put("rtl", rtl); put("coverAlone", coverAlone)
+        put("encrypted", encrypted); put("rtl", rtl); put("rtlChecked", rtlChecked); put("coverAlone", coverAlone)
         put("trimLevel", trimLevel); put("cropLevel", cropLevel)
         crop?.let { c -> put("crop", JSONArray().apply { c.forEach { put(it.toDouble()) } }) }
         put("format", format); put("progressValue", progressValue.toDouble()); put("endPage", endPage)
@@ -72,6 +77,7 @@ class Book(
                 pageOffset = o.optDouble("pageOffset", 0.0).toFloat(),
                 encrypted = o.optBoolean("encrypted"),
                 rtl = o.optBoolean("rtl"),
+                rtlChecked = o.optBoolean("rtlChecked"),
                 coverAlone = o.optBoolean("coverAlone", true),
                 // older versions stored a plain on/off "trim"
                 trimLevel = o.optInt("trimLevel", if (o.optBoolean("trim")) 1 else 0),

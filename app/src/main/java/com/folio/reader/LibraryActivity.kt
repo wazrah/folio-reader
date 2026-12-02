@@ -453,17 +453,37 @@ class LibraryActivity : Activity() {
     }
 
     private fun confirmRemove(b: Book) {
-        CalmDialog(this, c)
+        val d = CalmDialog(this, c)
             .badge(LineIcon.Kind.TRASH)
             .title(getString(R.string.remove_title, b.title))
             .message(getString(R.string.remove_body))
-            .actions(getString(R.string.cancel), primary = getString(R.string.remove), primaryIcon = null) {
-                Library.remove(this, b.id)
-                thumbs.remove(b.id)
-                refresh()
-                notice(getString(R.string.removed), getString(R.string.removed_body, b.title))
+        // Highlights and bookmarks go with the book, so say how many will be lost.
+        val n = Notes.load(this, b.id)
+        val hl = n.highlights.size
+        val bm = n.bookmarks.size
+        if (hl > 0 || bm > 0) {
+            val hls = resources.getQuantityString(R.plurals.n_highlights, hl, hl)
+            val bms = resources.getQuantityString(R.plurals.n_bookmarks, bm, bm)
+            val what = when {
+                hl > 0 && bm > 0 -> getString(R.string.notes_and, hls, bms)
+                hl > 0 -> hls
+                else -> bms
             }
-            .show()
+            d.add(LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = roundRect(c.mist, dpf(14f))
+                setPaddingRelative(dp(12), dp(10), dp(12), dp(10))
+                addView(icon(LineIcon.Kind.INFO, c.accent, 18))
+                addView(calmText(getString(R.string.remove_notes_warning, what), 13.5f, c.text).apply { setPaddingRelative(dp(10), 0, 0, 0) })
+            }, 16)
+        }
+        d.actions(getString(R.string.cancel), primary = getString(R.string.remove), primaryIcon = null) {
+            Library.remove(this, b.id)
+            thumbs.remove(b.id)
+            refresh()
+            notice(getString(R.string.removed), getString(R.string.removed_body, b.title))
+        }.show()
     }
 
     private fun pickPdf() {
@@ -550,6 +570,11 @@ class LibraryActivity : Activity() {
             val id = md.digest().take(8).joinToString("") { "%02x".format(it) }
             val dest = Library.file(this, id, format)
             if (dest.exists()) tmp.delete() else if (!tmp.renameTo(dest)) throw UserError(R.string.err_save_file)
+            fun saveCover(e: EpubBook) {
+                e.coverBitmap(360)?.let { bmp ->
+                    try { FileOutputStream(Library.thumb(this, id)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) } } catch (_: Exception) {}
+                }
+            }
             if (Library.get(this, id) == null) {
                 var title = name
                 var author: String? = null
@@ -559,17 +584,20 @@ class LibraryActivity : Activity() {
                         EpubBook.open(dest).use { e ->
                             if (e.title.isNotBlank()) title = e.title
                             author = e.author
-                            rtl = e.rtl
-                            e.coverBitmap(360)?.let { bmp ->
-                                try { FileOutputStream(Library.thumb(this, id)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) } } catch (_: Exception) {}
-                            }
+                            rtl = try { e.readsRtl() } catch (_: Exception) { false }
+                            saveCover(e)
                         }
                     } catch (e: EpubException) {
                         dest.delete()
                         throw e
                     }
                 }
-                Library.save(this, Book(id = id, title = title, addedAt = System.currentTimeMillis(), format = format, author = author, rtl = rtl))
+                // a PDF's direction is judged from its text the first time it is opened
+                Library.save(this, Book(id = id, title = title, addedAt = System.currentTimeMillis(), format = format, author = author, rtl = rtl, rtlChecked = format == "epub"))
+            } else if (format == "epub" && !Library.thumb(this, id).exists()) {
+                // Added again after a restore: the backup kept its place, highlights and settings,
+                // but not the book or its cover, so draw the cover again.
+                try { EpubBook.open(dest).use { saveCover(it) } } catch (_: Exception) {}
             }
             return id
         } finally {

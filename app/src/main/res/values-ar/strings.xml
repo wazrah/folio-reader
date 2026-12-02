@@ -68,6 +68,24 @@
     <string name="remove">إزالة</string>
     <string name="removed">تمت الإزالة</string>
     <string name="removed_body">لم يعد «%1$s» في مكتبتك.</string>
+    <string name="remove_notes_warning">سيُحذف أيضًا %1$s في هذا الكتاب.</string>
+    <string name="notes_and">%1$s و%2$s</string>
+    <plurals name="n_highlights">
+        <item quantity="zero">لا يوجد تظليل</item>
+        <item quantity="one">تظليل واحد</item>
+        <item quantity="two">تظليلان</item>
+        <item quantity="few">%d تظليلات</item>
+        <item quantity="many">%d تظليلًا</item>
+        <item quantity="other">%d تظليل</item>
+    </plurals>
+    <plurals name="n_bookmarks">
+        <item quantity="zero">لا توجد إشارات مرجعية</item>
+        <item quantity="one">إشارة مرجعية واحدة</item>
+        <item quantity="two">إشارتان مرجعيتان</item>
+        <item quantity="few">%d إشارات مرجعية</item>
+        <item quantity="many">%d إشارة مرجعية</item>
+        <item quantity="other">%d إشارة مرجعية</item>
+    </plurals>
     <string name="couldnt_add">تعذّرت إضافة الملف</string>
     <plurals name="books_added">
         <item quantity="zero">لم يُضف أي كتاب.</item>

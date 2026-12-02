@@ -1254,6 +1254,18 @@ class ReaderView(context: Context) : View(context) {
         listener?.onSelection(sel, screenBounds(sel.page, sel.rects))
     }
 
+    /**
+     * Where the start handle stands (normalized page x): the leading edge of the first box. That
+     * is its left edge in English, but its right edge in Arabic, where a line starts on the right.
+     */
+    private fun startEdge(sel: TextSel): Float = if (sel.startRtl) sel.rects[2] else sel.rects[0]
+
+    /** Where the end handle stands: the trailing edge of the last box (its left edge in Arabic). */
+    private fun endEdge(sel: TextSel): Float {
+        val n = sel.rects.size
+        return if (sel.stopRtl) sel.rects[n - 4] else sel.rects[n - 2]
+    }
+
     /** -1 = the start handle, 1 = the end handle, 0 = neither. */
     private fun handleAt(x: Float, y: Float): Int {
         val sel = selection ?: return 0
@@ -1261,9 +1273,9 @@ class ReaderView(context: Context) : View(context) {
         val n = sel.rects.size
         if (n < 4) return 0
         val reach = dp(30f)
-        val ex = vx(sel.page, r, sel.rects[n - 2], 0f); val ey = vy(sel.page, r, sel.rects[n - 1])
+        val ex = vx(sel.page, r, endEdge(sel), 0f); val ey = vy(sel.page, r, sel.rects[n - 1])
         if (hypot(x - ex, y - ey - dp(8f)) < reach) return 1
-        val sx0 = vx(sel.page, r, sel.rects[0], 0f); val sy0 = vy(sel.page, r, sel.rects[3])
+        val sx0 = vx(sel.page, r, startEdge(sel), 0f); val sy0 = vy(sel.page, r, sel.rects[3])
         if (hypot(x - sx0, y - sy0 - dp(8f)) < reach) return -1
         return 0
     }
@@ -1273,9 +1285,10 @@ class ReaderView(context: Context) : View(context) {
         val sel = selection ?: return
         val n = sel.rects.size
         val fixed = if (which > 0) sel.start else sel.stop
-        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects)
-        if (which > 0) selAnchorPt.set(sel.rects[0] * pw[sel.page] + 0.5f, (sel.rects[1] + sel.rects[3]) / 2f * ph[sel.page])
-        else selAnchorPt.set(sel.rects[n - 2] * pw[sel.page] - 0.5f, (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * ph[sel.page])
+        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects, sel.startRtl, sel.stopRtl)
+        // the anchor point sits just inside the fixed end, on the side the text starts / ends
+        if (which > 0) selAnchorPt.set(startEdge(sel) * pw[sel.page] + (if (sel.startRtl) -0.5f else 0.5f), (sel.rects[1] + sel.rects[3]) / 2f * ph[sel.page])
+        else selAnchorPt.set(endEdge(sel) * pw[sel.page] + (if (sel.stopRtl) 0.5f else -0.5f), (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * ph[sel.page])
         selGen++
         selBusy = false
         selPending = null
@@ -1305,13 +1318,14 @@ class ReaderView(context: Context) : View(context) {
         }
         if (sel != null) {
             drawRects(c, p, r, dx, sel.rects, 0xFF7FB0F0.toInt(), pad)
-            // the two handles: drag either one to pick more or less
+            // the two handles: drag either one to pick more or less. They stand at the start of
+            // the first line and the end of the last, which in Arabic are the right and left ends.
             hlPaint.blendMode = null
             hlPaint.color = 0xFF3C7FD9.toInt()
             val n = sel.rects.size
             val rad = dp(6f)
-            val x0 = vx(p, r, sel.rects[0], dx); val y0 = vy(p, r, sel.rects[3])
-            val x1 = vx(p, r, sel.rects[n - 2], dx); val y1 = vy(p, r, sel.rects[n - 1])
+            val x0 = vx(p, r, startEdge(sel), dx); val y0 = vy(p, r, sel.rects[3])
+            val x1 = vx(p, r, endEdge(sel), dx); val y1 = vy(p, r, sel.rects[n - 1])
             c.drawRect(x0 - dp(1f), vy(p, r, sel.rects[1]), x0 + dp(1f), y0, hlPaint)
             c.drawCircle(x0, y0 + rad, rad, hlPaint)
             c.drawRect(x1 - dp(1f), vy(p, r, sel.rects[n - 3]), x1 + dp(1f), y1, hlPaint)

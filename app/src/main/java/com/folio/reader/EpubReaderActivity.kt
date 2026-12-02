@@ -101,18 +101,30 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         applyKeepScreen()
 
         val file = Library.file(this, book)
+        // books added before Folio judged the direction itself get it judged once, here
+        val judge = !book.rtlChecked && !book.rtl
         io.execute {
             val result = try { Result.success(EpubBook.open(file)) } catch (e: Exception) { Result.failure(e) }
+            val rtl = judge && result.getOrNull()?.let { b -> try { b.readsRtl() } catch (e: Exception) { false } } == true
             runOnUiThread {
                 if (isDestroyed) { result.getOrNull()?.close(); return@runOnUiThread }
-                result.onSuccess { onOpened(it) }
+                result.onSuccess { onOpened(it, rtl) }
                 result.onFailure { onFailed(if (it is UserError) getString(it.res) else getString(R.string.couldnt_open_book)) }
             }
         }
     }
 
-    private fun onOpened(b: EpubBook) {
+    private fun onOpened(b: EpubBook, looksRtl: Boolean) {
         doc = b
+        if (!book.rtlChecked) {
+            // Arabic books turn their pages right to left. Judged once; the switch in the
+            // reading settings has the last word.
+            book.rtlChecked = true
+            if (looksRtl && !book.rtl) {
+                book.rtl = true
+                configure() // the chrome is rebuilt just below, slider and switch included
+            }
+        }
         book.pageCount = b.spine.size
         book.lastOpenedAt = System.currentTimeMillis()
         if (b.title.isNotBlank() && book.title != b.title) book.title = b.title
@@ -552,7 +564,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         section(col, getString(R.string.e_s_this_book))
         val g1 = toggleGroup(col)
         toggleRow(g1, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
-            book.rtl = v; Library.save(this, book); reconfigure()
+            book.rtl = v; book.rtlChecked = true; Library.save(this, book); reconfigure()
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
 

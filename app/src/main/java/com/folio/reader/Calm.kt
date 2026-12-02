@@ -1,6 +1,7 @@
 package com.folio.reader
 
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
@@ -383,10 +384,13 @@ fun Context.iconBadge(c: CalmColors, kind: LineIcon.Kind, sizeDp: Int = 52): Fra
     addView(icon(kind, c.accent, sizeDp * 11 / 26), FrameLayout.LayoutParams(dp(sizeDp * 11 / 26), dp(sizeDp * 11 / 26), Gravity.CENTER))
 }
 
+@SuppressLint("RtlHardcoded") // Gravity.LEFT on purpose, see below
 fun SeekBar.calm(c: CalmColors) {
     val h = context.dp(6)
     val track = roundRect(c.track, h / 2f)
-    val fill = ClipDrawable(roundRect(c.accent, h / 2f), Gravity.START, ClipDrawable.HORIZONTAL)
+    // LEFT, not START: in right-to-left a SeekBar already mirrors its canvas (mirrorForRtl), so
+    // a START fill would be flipped twice and grow from the left while the thumb runs from the right.
+    val fill = ClipDrawable(roundRect(c.accent, h / 2f), Gravity.LEFT, ClipDrawable.HORIZONTAL)
     progressDrawable = LayerDrawable(arrayOf(track, fill)).apply {
         setId(0, android.R.id.background)
         setId(1, android.R.id.progress)

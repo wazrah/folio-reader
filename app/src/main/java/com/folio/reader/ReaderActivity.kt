@@ -168,7 +168,9 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun open(pw: String?, remember: Boolean, fromSaved: Boolean) {
         reader.message = getString(R.string.opening)
-        PdfDoc.open(Library.file(this, book.id), pw) { res ->
+        // the first time, read a little of the text to tell whether this is an Arabic book
+        val sample = !book.rtlChecked && !book.rtl
+        PdfDoc.open(Library.file(this, book.id), pw, sampleText = sample) { res ->
             if (isFinishing || isDestroyed) {
                 res.getOrNull()?.close()
                 return@open
@@ -213,6 +215,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
         book.pageCount = d.pageCount
         book.lastOpenedAt = System.currentTimeMillis()
+        if (!book.rtlChecked) {
+            // Arabic books turn their pages right to left from the start. Judged once; the
+            // switch in the reading settings has the last word.
+            book.rtlChecked = true
+            if (!book.rtl && TextDir.bookLooksRtl(d.textSample, book.title)) {
+                book.rtl = true
+                reader.setBookOptions(book.rtl, book.coverAlone)
+                seek?.layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+        }
         Library.save(this, book)
         seek?.max = max(0, d.pageCount - 1)
         reader.setDocument(d, cropFor(book), book.page, book.pageOffset)
@@ -935,6 +947,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
         toggleRow(group, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
             book.rtl = v
+            book.rtlChecked = true
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR

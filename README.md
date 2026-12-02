@@ -75,9 +75,15 @@ phone.
 - **Remembers your place** in every book, down to the spot on the page.
 - Tap the sides to turn, the middle for the menu. Volume keys and Bluetooth page turners work too.
 - Pinch or double-tap to zoom with sharp re-rendering, a page slider, and "go to page".
-- **Right-to-left page order** for Arabic books, and an option to show the cover on its own.
+- **Right-to-left page order** for Arabic books, switched on by itself when a book's text or
+  language is Arabic, and an option to show the cover on its own.
 - **Open with Folio** from Files, email or WhatsApp. Folio keeps its own copy, so the book stays in
   your library.
+- **Backed up with your phone.** Android's backup to your Google account keeps the library list,
+  reading places, settings, bookmarks and highlights, end-to-end encrypted with your screen lock.
+  The books themselves are too big for it: after a restore, add the same files again and they
+  pick up where you left off. Moving to a new phone by cable or Wi-Fi brings the books too.
+  Saved passwords are never backed up.
 
 ### Settings
 - **App colours:** Light, Dark, or follow the phone.
@@ -134,6 +140,7 @@ by Android's built-in `PdfRenderer`; EPUBs are paginated in a WebView with CSS c
 | `EpubReaderActivity.kt` | EPUB reader screen: text settings, contents, progress |
 | `TurnOverlay.kt` | Curl and slide animation between two screens (used for EPUB) |
 | `Store.kt` | Library index, settings, Keystore-encrypted passwords |
+| `TextDir.kt` | Tells right-to-left (Arabic) text from left-to-right: page direction, selection handles |
 | `Themes.kt` | Paper colour presets |
 | `Calm.kt` | Design kit: colours, type, line icons, buttons, toggles, tabs, dialogs |
 | `Ui.kt` | Shared views, including the bottom sheet that slides in and swipes away |
