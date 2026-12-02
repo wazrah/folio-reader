@@ -61,13 +61,15 @@ phone.
 
 ### Highlights and bookmarks (PDF)
 - **Highlight text:** press and hold a word, then slide your finger (or drag the blue handles) to
-  mark more. Pick yellow, green, blue or pink, or just copy the text. Tap a highlight later to
-  change its colour, copy it or remove it.
+  mark more. In Arabic the handles sit where the lines start and end, on the right and the left.
+  Pick yellow, green, blue or pink, or just copy the text. Tap a highlight later to change its
+  colour, copy it or remove it.
 - **Bookmark pages:** tap the ribbon in the top bar. Bookmarked pages show a small ribbon in the
   corner.
 - **Find them again:** the list button in the top bar shows every bookmark and highlight in the
   book; tap one to jump straight to its page.
-- Saved per book on the phone, and kept when you change the margins or the page layout.
+- Saved per book on the phone and in its backup, and kept when you change the margins or the page
+  layout. Removing a book deletes them too, and Folio tells you how many first.
   Scanned PDFs (pictures of pages) have no text to highlight, but can still be bookmarked.
 
 ### Comfortable to use
