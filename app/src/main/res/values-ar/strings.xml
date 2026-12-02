@@ -214,4 +214,27 @@
     <string name="s_about">04.  حول التطبيق</string>
     <string name="version">الإصدار %1$s</string>
     <string name="about_body">يحتفظ Folio بكل شيء على هذا الهاتف، بلا حساب ولا إعلانات ولا اتصال بالإنترنت.</string>
+    <!-- bookmarks and highlights -->
+    <string name="bookmark_page">إضافة إشارة مرجعية لهذه الصفحة</string>
+    <string name="remove_bookmark">إزالة الإشارة المرجعية</string>
+    <string name="bookmarked">أُضيفت إشارة مرجعية</string>
+    <string name="bookmark_removed">أُزيلت الإشارة المرجعية</string>
+    <string name="page_n">صفحة %1$d</string>
+    <string name="notes_title">الإشارات المرجعية والتظليل</string>
+    <string name="tab_bookmarks_n">الإشارات · %1$d</string>
+    <string name="tab_highlights_n">التظليل · %1$d</string>
+    <string name="no_bookmarks">لا توجد إشارات مرجعية بعد</string>
+    <string name="no_bookmarks_body">اضغط على الشريط في الأعلى لتعليم الصفحة التي تقرؤها.</string>
+    <string name="no_highlights">لا يوجد تظليل بعد</string>
+    <string name="no_highlights_body">اضغط مطولًا على كلمة، ثم اسحب إصبعك لتحديد المزيد من النص.</string>
+    <string name="quote">«%1$s»</string>
+    <string name="copy">نسخ</string>
+    <string name="remove_highlight">إزالة التظليل</string>
+    <string name="highlight_removed">أُزيل التظليل</string>
+    <string name="no_text_title">لا يوجد نص لتحديده هنا</string>
+    <string name="no_text_body">تبدو هذه الصفحة صورة ممسوحة ضوئيًا، لذا لا يمكن تحديد كلماتها.</string>
+    <string name="hl_yellow">أصفر</string>
+    <string name="hl_green">أخضر</string>
+    <string name="hl_blue">أزرق</string>
+    <string name="hl_pink">وردي</string>
 </resources>

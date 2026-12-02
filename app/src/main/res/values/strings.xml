@@ -203,4 +203,27 @@
     <string name="s_about">04.  About</string>
     <string name="version">Version %1$s</string>
     <string name="about_body">Folio keeps everything on this phone — no account, no ads, no internet access.</string>
+    <!-- bookmarks and highlights -->
+    <string name="bookmark_page">Bookmark this page</string>
+    <string name="remove_bookmark">Remove bookmark</string>
+    <string name="bookmarked">Page bookmarked</string>
+    <string name="bookmark_removed">Bookmark removed</string>
+    <string name="page_n">Page %1$d</string>
+    <string name="notes_title">Bookmarks and highlights</string>
+    <string name="tab_bookmarks_n">Bookmarks · %1$d</string>
+    <string name="tab_highlights_n">Highlights · %1$d</string>
+    <string name="no_bookmarks">No bookmarks yet</string>
+    <string name="no_bookmarks_body">Tap the ribbon at the top to mark the page you\'re on.</string>
+    <string name="no_highlights">No highlights yet</string>
+    <string name="no_highlights_body">Press and hold a word, then slide your finger to mark more text.</string>
+    <string name="quote">“%1$s”</string>
+    <string name="copy">Copy</string>
+    <string name="remove_highlight">Remove highlight</string>
+    <string name="highlight_removed">Highlight removed</string>
+    <string name="no_text_title">No text to mark here</string>
+    <string name="no_text_body">This page looks like a scanned image, so its words can\'t be selected.</string>
+    <string name="hl_yellow">Yellow</string>
+    <string name="hl_green">Green</string>
+    <string name="hl_blue">Blue</string>
+    <string name="hl_pink">Pink</string>
 </resources>

@@ -6,6 +6,7 @@ import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
@@ -14,12 +15,14 @@ import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -59,6 +62,12 @@ class ReaderView(context: Context) : View(context) {
     interface Listener {
         fun onPageChanged(first: Int, last: Int, count: Int)
         fun onMenuTap()
+        /** Text was picked (press and hold, then slide). [sel] null = nothing selected any more. */
+        fun onSelection(sel: TextSel?, anchor: RectF?) {}
+        /** A saved highlight was tapped; [anchor] is where it is on screen. */
+        fun onHighlightTap(h: Highlight, anchor: RectF) {}
+        /** Press and hold found no text (a scanned page). */
+        fun onNoText() {}
     }
 
     var listener: Listener? = null
@@ -202,6 +211,29 @@ class ReaderView(context: Context) : View(context) {
     private val dst = RectF()
     private val dst2 = RectF()
 
+    // ---------------- bookmarks, highlights, text selection ----------------
+    private var highlights: Map<Int, List<Highlight>> = emptyMap()
+    private var bookmarks: Set<Int> = emptySet()
+    /** The text being picked (drawn with handles), or null. */
+    private var selection: TextSel? = null
+    /** The saved highlight whose actions are open (drawn outlined), or null. */
+    private var activeHl: Highlight? = null
+    /** The finger is down and moving one end of [selection]. */
+    private var selecting = false
+    /** Dragging a selection handle (the gesture detectors are bypassed). */
+    private var handleDrag = false
+    /** The end of the selection that stays put while the other end follows the finger. */
+    private var selAnchor: TextSel? = null
+    private var selAnchorPt = PointF()
+    private var selBusy = false
+    private var selPending: PointF? = null
+    private var selGen = 0
+    private var swallowTap = false
+    private val hlPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val markPath = Path()
+    private val hlPath = Path().apply { fillType = Path.FillType.WINDING }
+    private val markRect = RectF()
+
     // =====================================================================
     // Public API
     // =====================================================================
@@ -298,6 +330,33 @@ class ReaderView(context: Context) : View(context) {
     fun next() = step(1)
     fun prev() = step(-1)
 
+    /** Saved highlights and bookmarked pages to draw on the pages. */
+    fun setNotes(hl: List<Highlight>, bookmarked: Collection<Int>) {
+        highlights = hl.groupBy { it.page }
+        bookmarks = bookmarked.toSet()
+        activeHl?.let { a -> if (hl.none { it.id == a.id }) activeHl = null }
+        invalidate()
+    }
+
+    /** Drop the picked text / the open highlight. [notify] tells the listener (to hide its actions). */
+    fun clearSelection(notify: Boolean = true) {
+        val had = selection != null || activeHl != null || selecting
+        selGen++
+        selecting = false; handleDrag = false
+        selection = null; activeHl = null; selAnchor = null; selPending = null
+        if (had) {
+            invalidate()
+            if (notify) listener?.onSelection(null, null)
+        }
+    }
+
+    /** Where the picked text (or the open highlight) is on screen, for placing its actions. */
+    fun selectionAnchor(): RectF? {
+        selection?.let { return screenBounds(it.page, it.rects) }
+        activeHl?.let { return screenBounds(it.page, it.rects) }
+        return null
+    }
+
     // =====================================================================
     // Colour helpers
     // =====================================================================
@@ -374,6 +433,7 @@ class ReaderView(context: Context) : View(context) {
         layoutGen++
         patches.clear()
         cancelTurns()
+        if (selection != null || activeHl != null) clearSelection()
         zoomAnim?.cancel(); zoomAnim = null
         scroller.forceFinished(true)
         zoom = 1f; sx = 0f; sy = 0f
@@ -550,6 +610,7 @@ class ReaderView(context: Context) : View(context) {
         val (a, b) = currentRange()
         if (a != reportedFirst || b != reportedLast) {
             reportedFirst = a; reportedLast = b
+            if (!selecting && (selection != null || activeHl != null)) clearSelection()
             listener?.onPageChanged(a, b, count)
         }
     }
@@ -1036,6 +1097,277 @@ class ReaderView(context: Context) : View(context) {
     }
 
     // =====================================================================
+    // Text selection and highlights
+    // =====================================================================
+
+    /** The trim box (normalized l,t,r,b of the whole page) that page [p] is shown with. */
+    private fun boxOf(p: Int, out: FloatArray = FloatArray(4)): FloatArray {
+        val c = crop
+        if (c == null) { out[0] = 0f; out[1] = 0f; out[2] = 1f; out[3] = 1f; return out }
+        val o = co(p)
+        out[0] = c[o]; out[1] = c[o + 1]; out[2] = c[o + 2]; out[3] = c[o + 3]
+        return out
+    }
+    private val box = FloatArray(4)
+
+    /** Normalized page point (u, v) -> view x for page [p] laid out in [r] (zoom-1 coordinates). */
+    private fun vx(p: Int, r: RectF, u: Float, dx: Float): Float {
+        boxOf(p, box)
+        return (r.left + (u - box[0]) / (box[2] - box[0]) * r.width()) * zoom - sx + dx
+    }
+    private fun vy(p: Int, r: RectF, v: Float): Float {
+        boxOf(p, box)
+        return (r.top + (v - box[1]) / (box[3] - box[1]) * r.height()) * zoom - sy
+    }
+
+    /** View point -> normalized page point (not clamped) for page [p] laid out in [r]. */
+    private fun toPage(p: Int, r: RectF, x: Float, y: Float): PointF {
+        boxOf(p, box)
+        val cx = (x + sx) / zoom
+        val cy = (y + sy) / zoom
+        return PointF(
+            box[0] + (cx - r.left) / r.width() * (box[2] - box[0]),
+            box[1] + (cy - r.top) / r.height() * (box[3] - box[1]),
+        )
+    }
+
+    private fun rectOf(p: Int): RectF? = visible().firstOrNull { it.first == p }?.second
+
+    /** The page under a view point, with its layout rect. */
+    private fun pageAt(x: Float, y: Float): Pair<Int, RectF>? {
+        val cx = (x + sx) / zoom
+        val cy = (y + sy) / zoom
+        return visible().firstOrNull { it.second.contains(cx, cy) }
+    }
+
+    /** On-screen bounding box of some normalized rects on page [p], or null if it is not showing. */
+    private fun screenBounds(p: Int, rects: FloatArray): RectF? {
+        val r = rectOf(p) ?: return null
+        val out = RectF()
+        var i = 0
+        while (i + 3 < rects.size) {
+            val l = vx(p, r, rects[i], 0f); val t = vy(p, r, rects[i + 1])
+            val rr = vx(p, r, rects[i + 2], 0f); val b = vy(p, r, rects[i + 3])
+            if (i == 0) out.set(l, t, rr, b) else out.union(l, t, rr, b)
+            i += 4
+        }
+        return out
+    }
+
+    private fun highlightAt(x: Float, y: Float): Highlight? {
+        val (p, r) = pageAt(x, y) ?: return null
+        val list = highlights[p] ?: return null
+        val pt = toPage(p, r, x, y)
+        // a little slop, in page units, so thin lines of text are easy to hit
+        val slop = dp(4f) / max(1f, r.height() * zoom)
+        return list.lastOrNull { it.contains(pt.x, pt.y, slop) }
+    }
+
+    private fun canPick() = laidOut && !menuOpen && !scaling && curl == null && curlAnim == null &&
+        turnX == 0f && turnAnim == null && !peekDragging && peekAnim == null && zoomAnim == null
+
+    /** Press and hold: open a saved highlight, or pick the word under the finger. */
+    private fun startPick(x: Float, y: Float) {
+        val d = doc ?: return
+        if (!canPick()) return
+        highlightAt(x, y)?.let { h ->
+            clearSelection(notify = false)
+            activeHl = h
+            invalidate()
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            screenBounds(h.page, h.rects)?.let { listener?.onHighlightTap(h, it) }
+            return
+        }
+        val (p, r) = pageAt(x, y) ?: return
+        clearSelection(notify = false)
+        listener?.onSelection(null, null)
+        val pt = toPage(p, r, x, y)
+        val px = pt.x.coerceIn(0f, 1f) * pw[p]
+        val py = pt.y.coerceIn(0f, 1f) * ph[p]
+        selAnchorPt.set(px, py)
+        selecting = true
+        val gen = ++selGen
+        selBusy = true
+        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        d.submit {
+            val w = d.selectWord(p, px, py)
+            // nothing under the finger: say so only when the whole page is a picture (a scan)
+            val scanned = w == null && !d.hasText(p)
+            post {
+                selBusy = false
+                if (gen != selGen || doc !== d) return@post
+                if (w == null) {
+                    selecting = false
+                    if (scanned) listener?.onNoText()
+                    return@post
+                }
+                selAnchor = w
+                selection = w
+                invalidate()
+                val next = selPending
+                selPending = null
+                if (next != null) extendPick(next.x, next.y)
+                else if (!selecting) finishPick()
+            }
+        }
+    }
+
+    /** Move the free end of the selection to the word under the finger. */
+    private fun extendPick(x: Float, y: Float) {
+        val d = doc ?: return
+        val anchor = selAnchor ?: run { selPending = PointF(x, y); return }
+        if (selBusy) { selPending = PointF(x, y); return }
+        val p = anchor.page
+        val r = rectOf(p) ?: run { if (!selecting) finishPick(); return }
+        val pt = toPage(p, r, x, y)
+        val px = pt.x.coerceIn(0f, 1f) * pw[p]
+        val py = pt.y.coerceIn(0f, 1f) * ph[p]
+        val ax = selAnchorPt.x
+        val ay = selAnchorPt.y
+        val gen = selGen
+        selBusy = true
+        d.submit {
+            val w = d.selectWord(p, px, py)
+            val res = when {
+                w == null -> null // between words: keep what is selected
+                anchor.start >= 0 && w.start >= 0 ->
+                    d.selectRange(p, min(anchor.start, w.start), max(max(anchor.stop, anchor.start), w.stop))
+                else -> d.selectBetween(p, ax, ay, px, py)
+            }
+            post {
+                selBusy = false
+                if (gen != selGen || doc !== d) return@post
+                if (res != null) { selection = res; invalidate() }
+                val next = selPending
+                selPending = null
+                if (next != null) extendPick(next.x, next.y)
+                else if (!selecting) finishPick()
+            }
+        }
+    }
+
+    /** The finger is up: offer the actions for the picked text. */
+    private fun finishPick() {
+        selecting = false
+        if (selPending != null || selBusy) return
+        val sel = selection ?: return
+        listener?.onSelection(sel, screenBounds(sel.page, sel.rects))
+    }
+
+    /** -1 = the start handle, 1 = the end handle, 0 = neither. */
+    private fun handleAt(x: Float, y: Float): Int {
+        val sel = selection ?: return 0
+        val r = rectOf(sel.page) ?: return 0
+        val n = sel.rects.size
+        if (n < 4) return 0
+        val reach = dp(30f)
+        val ex = vx(sel.page, r, sel.rects[n - 2], 0f); val ey = vy(sel.page, r, sel.rects[n - 1])
+        if (hypot(x - ex, y - ey - dp(8f)) < reach) return 1
+        val sx0 = vx(sel.page, r, sel.rects[0], 0f); val sy0 = vy(sel.page, r, sel.rects[3])
+        if (hypot(x - sx0, y - sy0 - dp(8f)) < reach) return -1
+        return 0
+    }
+
+    /** Start dragging one handle: the other end becomes the fixed anchor. */
+    private fun startHandleDrag(which: Int) {
+        val sel = selection ?: return
+        val n = sel.rects.size
+        val fixed = if (which > 0) sel.start else sel.stop
+        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects)
+        if (which > 0) selAnchorPt.set(sel.rects[0] * pw[sel.page] + 0.5f, (sel.rects[1] + sel.rects[3]) / 2f * ph[sel.page])
+        else selAnchorPt.set(sel.rects[n - 2] * pw[sel.page] - 0.5f, (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * ph[sel.page])
+        selGen++
+        selBusy = false
+        selPending = null
+        selecting = true
+        handleDrag = true
+        listener?.onSelection(null, null)
+    }
+
+    /** Highlights, the selection and the bookmark ribbon on top of page [p]. */
+    private fun drawMarks(c: Canvas, p: Int, r: RectF, dx: Float) {
+        val hl = highlights[p]
+        val sel = selection?.takeIf { it.page == p }
+        val active = activeHl?.takeIf { it.page == p }
+        val marked = p in bookmarks
+        if (hl == null && sel == null && !marked) return
+        c.save()
+        c.clipRect(r.left * zoom - sx + dx, r.top * zoom - sy, r.right * zoom - sx + dx, r.bottom * zoom - sy)
+        val pad = dp(1f)
+        hl?.forEach { h -> drawRects(c, p, r, dx, h.rects, Notes.COLORS[h.color.coerceIn(0, Notes.COLORS.size - 1)], pad) }
+        if (active != null) {
+            hlPaint.blendMode = null
+            hlPaint.style = Paint.Style.STROKE
+            hlPaint.strokeWidth = dp(1.5f)
+            hlPaint.color = Themes.withAlpha(ink, 150)
+            forRects(p, r, dx, active.rects, pad) { c.drawRoundRect(markRect, dp(2f), dp(2f), hlPaint) }
+            hlPaint.style = Paint.Style.FILL
+        }
+        if (sel != null) {
+            drawRects(c, p, r, dx, sel.rects, 0xFF7FB0F0.toInt(), pad)
+            // the two handles: drag either one to pick more or less
+            hlPaint.blendMode = null
+            hlPaint.color = 0xFF3C7FD9.toInt()
+            val n = sel.rects.size
+            val rad = dp(6f)
+            val x0 = vx(p, r, sel.rects[0], dx); val y0 = vy(p, r, sel.rects[3])
+            val x1 = vx(p, r, sel.rects[n - 2], dx); val y1 = vy(p, r, sel.rects[n - 1])
+            c.drawRect(x0 - dp(1f), vy(p, r, sel.rects[1]), x0 + dp(1f), y0, hlPaint)
+            c.drawCircle(x0, y0 + rad, rad, hlPaint)
+            c.drawRect(x1 - dp(1f), vy(p, r, sel.rects[n - 3]), x1 + dp(1f), y1, hlPaint)
+            c.drawCircle(x1, y1 + rad, rad, hlPaint)
+        }
+        if (marked) {
+            // a ribbon hanging from the top edge, near the outer corner
+            val w = dp(13f)
+            val h = dp(24f)
+            val x1 = r.right * zoom - sx + dx - dp(18f)
+            val x0 = x1 - w
+            val y0 = r.top * zoom - sy
+            markPath.reset()
+            markPath.moveTo(x0, y0)
+            markPath.lineTo(x1, y0)
+            markPath.lineTo(x1, y0 + h)
+            markPath.lineTo((x0 + x1) / 2f, y0 + h - dp(5f))
+            markPath.lineTo(x0, y0 + h)
+            markPath.close()
+            hlPaint.blendMode = null
+            hlPaint.color = if (dark) 0xFF8FA693.toInt() else 0xFF6B7F6E.toInt()
+            c.drawPath(markPath, hlPaint)
+        }
+        c.restore()
+    }
+
+    private inline fun forRects(p: Int, r: RectF, dx: Float, rects: FloatArray, pad: Float, draw: () -> Unit) {
+        var i = 0
+        while (i + 3 < rects.size) {
+            markRect.set(
+                vx(p, r, rects[i], dx) - pad, vy(p, r, rects[i + 1]) - pad,
+                vx(p, r, rects[i + 2], dx) + pad, vy(p, r, rects[i + 3]) + pad,
+            )
+            draw()
+            i += 4
+        }
+    }
+
+    /** Marker-pen fill: multiplied onto light paper so the ink stays crisp; a soft tint on dark paper. */
+    private fun drawRects(c: Canvas, p: Int, r: RectF, dx: Float, rects: FloatArray, color: Int, pad: Float) {
+        hlPaint.style = Paint.Style.FILL
+        if (dark) {
+            hlPaint.blendMode = null
+            hlPaint.color = Themes.withAlpha(color, 92)
+        } else {
+            hlPaint.blendMode = BlendMode.MULTIPLY
+            hlPaint.color = blend(color, Color.WHITE, 0.15f)
+        }
+        // one path, so where two lines' boxes touch the colour isn't laid on twice
+        hlPath.reset()
+        forRects(p, r, dx, rects, pad) { hlPath.addRect(markRect, Path.Direction.CW) }
+        c.drawPath(hlPath, hlPaint)
+        hlPaint.blendMode = null
+    }
+
+    // =====================================================================
     // Zoom
     // =====================================================================
 
@@ -1082,18 +1414,32 @@ class ReaderView(context: Context) : View(context) {
         }
 
         override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (selection != null || activeHl != null) {
+                // a tap anywhere puts the picked text (or the open highlight) away
+                clearSelection(); swallowTap = true; return true
+            }
             if (menuOpen || !laidOut) return false
+            highlightAt(e.x, e.y)?.let { h ->
+                if (!canPick()) return@let
+                activeHl = h
+                invalidate()
+                screenBounds(h.page, h.rects)?.let { listener?.onHighlightTap(h, it) }
+                swallowTap = true
+                return true
+            }
             val z = zone(e.x)
             if (z != 0) { tapTurn(z); return true }
             return false
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            if (swallowTap) { swallowTap = false; return true }
             if (menuOpen || zone(e.x) == 0 || !laidOut) listener?.onMenuTap()
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (swallowTap) { swallowTap = false; return true }
             if (menuOpen || !laidOut) return true
             val z = zone(e.x)
             if (z != 0) tapTurn(z) else toggleZoom(e.x, e.y)
@@ -1102,6 +1448,8 @@ class ReaderView(context: Context) : View(context) {
 
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
             if (scaling || e2.pointerCount > 1 || !laidOut || zoomAnim != null) return false
+            if (selecting) return true
+            if (selection != null || activeHl != null) clearSelection()
             if (!scrollMode && zoom <= 1.001f) {
                 // Folio mode: dragging towards the other page of this spread slides across to it
                 if (folioActive(cur) && curl == null && !turnDragging && curlAnim == null && turnAnim == null) {
@@ -1149,7 +1497,7 @@ class ReaderView(context: Context) : View(context) {
         }
 
         override fun onFling(e1: MotionEvent?, e2: MotionEvent, vx: Float, vy: Float): Boolean {
-            if (scaling || !laidOut) return false
+            if (scaling || !laidOut || selecting) return false
             if (peekDragging) { endPeekDrag(vx); return true }
             if (curlDragging) { endCurlDrag(vx); return true }
             if (turnDragging) { endSlideDrag(vx); return true }
@@ -1161,7 +1509,11 @@ class ReaderView(context: Context) : View(context) {
             postInvalidateOnAnimation()
             return true
         }
-    }).apply { setIsLongpressEnabled(false) }
+
+        override fun onLongPress(e: MotionEvent) {
+            startPick(e.x, e.y)
+        }
+    }).apply { setIsLongpressEnabled(true) }
 
     private var lastFx = 0f
     private var lastFy = 0f
@@ -1170,6 +1522,7 @@ class ReaderView(context: Context) : View(context) {
         override fun onScaleBegin(d: ScaleGestureDetector): Boolean {
             if (!laidOut) return false
             scaling = true
+            if (selection != null || activeHl != null || selecting) clearSelection()
             if (turnX != 0f || turnDragging || curl != null || peekDragging || peekAnim != null) cancelTurns()
             zoomAnim?.cancel(); zoomAnim = null
             scroller.forceFinished(true)
@@ -1196,8 +1549,25 @@ class ReaderView(context: Context) : View(context) {
     }).apply { isQuickScaleEnabled = false }
 
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        // dragging a selection handle: the page itself stays put
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN && selection != null && !selecting) {
+            val which = handleAt(ev.x, ev.y)
+            if (which != 0) { startHandleDrag(which); return true }
+        }
+        if (handleDrag) {
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_MOVE -> extendPick(ev.x, ev.y)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    handleDrag = false; selecting = false
+                    if (!selBusy) finishPick()
+                }
+            }
+            return true
+        }
+        if (selecting && ev.actionMasked == MotionEvent.ACTION_MOVE && ev.pointerCount == 1) extendPick(ev.x, ev.y)
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             touching = true
+            swallowTap = false
             patchGen++
             downX = ev.x
             downY = ev.y
@@ -1207,6 +1577,7 @@ class ReaderView(context: Context) : View(context) {
         gestures.onTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             touching = false
+            if (selecting) { selecting = false; if (!selBusy) finishPick() }
             if (peekDragging) endPeekDrag(0f)
             if (curlDragging) endCurlDrag(0f)
             if (turnDragging) endSlideDrag(0f)
@@ -1328,6 +1699,8 @@ class ReaderView(context: Context) : View(context) {
                 c.restore()
             }
         }
+        // the underside of a curling page shows no marks
+        if (paint === pagePaint) drawMarks(c, p, r, dx)
     }
 
     private fun drawFooter(c: Canvas) {
