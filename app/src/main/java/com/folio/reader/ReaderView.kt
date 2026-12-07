@@ -214,6 +214,10 @@ class ReaderView(context: Context) : View(context) {
     // ---------------- bookmarks, highlights, text selection ----------------
     private var highlights: Map<Int, List<Highlight>> = emptyMap()
     private var bookmarks: Set<Int> = emptySet()
+    /** Places search found, as boxes per page, and the one being looked at. */
+    private var found: Map<Int, List<FloatArray>> = emptyMap()
+    private var foundPage = -1
+    private var foundCurrent: FloatArray? = null
     /** The text being picked (drawn with handles), or null. */
     private var selection: TextSel? = null
     /** The saved highlight whose actions are open (drawn outlined), or null. */
@@ -229,6 +233,9 @@ class ReaderView(context: Context) : View(context) {
     private var selPending: PointF? = null
     private var selGen = 0
     private var swallowTap = false
+    /** A tap in the middle opens the menu after a short wait (a second tap in time zooms instead). */
+    private var menuSoonFired = false
+    private val menuSoon = Runnable { menuSoonFired = true; listener?.onMenuTap() }
     private val hlPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val markPath = Path()
     private val hlPath = Path().apply { fillType = Path.FillType.WINDING }
@@ -303,6 +310,16 @@ class ReaderView(context: Context) : View(context) {
         }
     }
 
+    /**
+     * The page being read, for a bookmark: in a two-page spread, its first page (after turning back
+     * the reader lands on the spread's last page, which is not the one you mean); in Folio mode, the
+     * page in focus; in scroll mode, the page at the top.
+     */
+    fun focusPage(): Int {
+        if (!laidOut || scrollMode) return position().first
+        return if (folioActive(cur)) currentRange().first else spreads[cur][0]
+    }
+
     /** Last page that is on screen: the right page of a spread, or the bottom of the screen in scroll mode. */
     fun lastVisiblePage(): Int {
         if (!laidOut) return position().first
@@ -325,6 +342,25 @@ class ReaderView(context: Context) : View(context) {
         curlAnim?.end()
         scroller.forceFinished(true)
         applyPosition(page, 0f)
+    }
+
+    /** Go to [page] with the spot [y] (0..1 down the whole page) in view, about a third of the way down. */
+    fun goTo(page: Int, y: Float) {
+        if (!laidOut || !scrollMode || page !in 0 until count) { goTo(page); return }
+        turnAnim?.end()
+        curlAnim?.end()
+        scroller.forceFinished(true)
+        boxOf(page, box)
+        val f = ((y - box[1]) / (box[3] - box[1]).coerceAtLeast(1e-3f)).coerceIn(0f, 1f)
+        applyPosition(page, (f - height / 3f / heights[page].coerceAtLeast(1f)).coerceAtLeast(0f))
+    }
+
+    /** Mark what search found: boxes per page, with [current] (on [page]) stronger. Empty clears. */
+    fun setFound(boxes: Map<Int, List<FloatArray>>, page: Int, current: FloatArray?) {
+        found = boxes
+        foundPage = page
+        foundCurrent = current
+        invalidate()
     }
 
     fun next() = step(1)
@@ -644,7 +680,21 @@ class ReaderView(context: Context) : View(context) {
         curlAnim?.end()
         peekAnim?.end()
         if (curlDragging || peekDragging) return
-        if (zoom > 1f) { zoom = 1f; sx = 0f; sy = 0f; patches.clear() }
+        if (zoom > 1f) {
+            val next = cur + d
+            if (!folioActive(cur) && spreadExists(next)) {
+                // Zoomed in: turn straight away and keep the zoom and the column you're reading,
+                // starting at the top of the next page (the bottom, going back).
+                cur = next
+                peekT = if (d > 0) 0f else 1f
+                sy = if (d > 0) 0f else maxY()
+                patches.clear()
+                clamp()
+                afterMove()
+                return
+            }
+            zoom = 1f; sx = 0f; sy = 0f; patches.clear()
+        }
         // Folio mode: first slide across to the other page of this spread, then turn the page.
         if (folioActive(cur)) {
             if (d > 0 && peekT < 0.5f) { animatePeek(1f); return }
@@ -1254,6 +1304,18 @@ class ReaderView(context: Context) : View(context) {
         listener?.onSelection(sel, screenBounds(sel.page, sel.rects))
     }
 
+    /**
+     * Where the start handle stands (normalized page x): the leading edge of the first box. That
+     * is its left edge in English, but its right edge in Arabic, where a line starts on the right.
+     */
+    private fun startEdge(sel: TextSel): Float = if (sel.startRtl) sel.rects[2] else sel.rects[0]
+
+    /** Where the end handle stands: the trailing edge of the last box (its left edge in Arabic). */
+    private fun endEdge(sel: TextSel): Float {
+        val n = sel.rects.size
+        return if (sel.stopRtl) sel.rects[n - 4] else sel.rects[n - 2]
+    }
+
     /** -1 = the start handle, 1 = the end handle, 0 = neither. */
     private fun handleAt(x: Float, y: Float): Int {
         val sel = selection ?: return 0
@@ -1261,9 +1323,9 @@ class ReaderView(context: Context) : View(context) {
         val n = sel.rects.size
         if (n < 4) return 0
         val reach = dp(30f)
-        val ex = vx(sel.page, r, sel.rects[n - 2], 0f); val ey = vy(sel.page, r, sel.rects[n - 1])
+        val ex = vx(sel.page, r, endEdge(sel), 0f); val ey = vy(sel.page, r, sel.rects[n - 1])
         if (hypot(x - ex, y - ey - dp(8f)) < reach) return 1
-        val sx0 = vx(sel.page, r, sel.rects[0], 0f); val sy0 = vy(sel.page, r, sel.rects[3])
+        val sx0 = vx(sel.page, r, startEdge(sel), 0f); val sy0 = vy(sel.page, r, sel.rects[3])
         if (hypot(x - sx0, y - sy0 - dp(8f)) < reach) return -1
         return 0
     }
@@ -1273,9 +1335,10 @@ class ReaderView(context: Context) : View(context) {
         val sel = selection ?: return
         val n = sel.rects.size
         val fixed = if (which > 0) sel.start else sel.stop
-        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects)
-        if (which > 0) selAnchorPt.set(sel.rects[0] * pw[sel.page] + 0.5f, (sel.rects[1] + sel.rects[3]) / 2f * ph[sel.page])
-        else selAnchorPt.set(sel.rects[n - 2] * pw[sel.page] - 0.5f, (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * ph[sel.page])
+        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects, sel.startRtl, sel.stopRtl)
+        // the anchor point sits just inside the fixed end, on the side the text starts / ends
+        if (which > 0) selAnchorPt.set(startEdge(sel) * pw[sel.page] + (if (sel.startRtl) -0.5f else 0.5f), (sel.rects[1] + sel.rects[3]) / 2f * ph[sel.page])
+        else selAnchorPt.set(endEdge(sel) * pw[sel.page] + (if (sel.stopRtl) 0.5f else -0.5f), (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * ph[sel.page])
         selGen++
         selBusy = false
         selPending = null
@@ -1290,11 +1353,27 @@ class ReaderView(context: Context) : View(context) {
         val sel = selection?.takeIf { it.page == p }
         val active = activeHl?.takeIf { it.page == p }
         val marked = p in bookmarks
-        if (hl == null && sel == null && !marked) return
+        val hits = found[p]
+        if (hl == null && sel == null && !marked && hits == null) return
         c.save()
         c.clipRect(r.left * zoom - sx + dx, r.top * zoom - sy, r.right * zoom - sx + dx, r.bottom * zoom - sy)
         val pad = dp(1f)
         hl?.forEach { h -> drawRects(c, p, r, dx, h.rects, Notes.COLORS[h.color.coerceIn(0, Notes.COLORS.size - 1)], pad) }
+        if (hits != null) {
+            // places search found: amber marker, the one being looked at outlined as well
+            val cur = foundCurrent?.takeIf { foundPage == p }
+            for (rects in hits) if (rects !== cur) drawRects(c, p, r, dx, rects, FOUND_COLOR, pad)
+            if (cur != null) {
+                drawRects(c, p, r, dx, cur, FOUND_COLOR, pad)
+                drawRects(c, p, r, dx, cur, FOUND_COLOR, pad)
+                hlPaint.blendMode = null
+                hlPaint.style = Paint.Style.STROKE
+                hlPaint.strokeWidth = dp(2f)
+                hlPaint.color = if (dark) 0xFFFFC94D.toInt() else 0xFFD98200.toInt()
+                forRects(p, r, dx, cur, pad + dp(1f)) { c.drawRoundRect(markRect, dp(3f), dp(3f), hlPaint) }
+                hlPaint.style = Paint.Style.FILL
+            }
+        }
         if (active != null) {
             hlPaint.blendMode = null
             hlPaint.style = Paint.Style.STROKE
@@ -1305,13 +1384,14 @@ class ReaderView(context: Context) : View(context) {
         }
         if (sel != null) {
             drawRects(c, p, r, dx, sel.rects, 0xFF7FB0F0.toInt(), pad)
-            // the two handles: drag either one to pick more or less
+            // the two handles: drag either one to pick more or less. They stand at the start of
+            // the first line and the end of the last, which in Arabic are the right and left ends.
             hlPaint.blendMode = null
             hlPaint.color = 0xFF3C7FD9.toInt()
             val n = sel.rects.size
             val rad = dp(6f)
-            val x0 = vx(p, r, sel.rects[0], dx); val y0 = vy(p, r, sel.rects[3])
-            val x1 = vx(p, r, sel.rects[n - 2], dx); val y1 = vy(p, r, sel.rects[n - 1])
+            val x0 = vx(p, r, startEdge(sel), dx); val y0 = vy(p, r, sel.rects[3])
+            val x1 = vx(p, r, endEdge(sel), dx); val y1 = vy(p, r, sel.rects[n - 1])
             c.drawRect(x0 - dp(1f), vy(p, r, sel.rects[1]), x0 + dp(1f), y0, hlPaint)
             c.drawCircle(x0, y0 + rad, rad, hlPaint)
             c.drawRect(x1 - dp(1f), vy(p, r, sel.rects[n - 3]), x1 + dp(1f), y1, hlPaint)
@@ -1418,7 +1498,11 @@ class ReaderView(context: Context) : View(context) {
                 // a tap anywhere puts the picked text (or the open highlight) away
                 clearSelection(); swallowTap = true; return true
             }
-            if (menuOpen || !laidOut) return false
+            if (menuOpen && laidOut) {
+                // the menu is open: a tap anywhere closes it, at once
+                listener?.onMenuTap(); swallowTap = true; return true
+            }
+            if (!laidOut) return false
             highlightAt(e.x, e.y)?.let { h ->
                 if (!canPick()) return@let
                 activeHl = h
@@ -1429,17 +1513,27 @@ class ReaderView(context: Context) : View(context) {
             }
             val z = zone(e.x)
             if (z != 0) { tapTurn(z); return true }
+            // The middle: open the menu without waiting out the whole double-tap time (about 0.3 s).
+            // Most double taps land well inside this shorter wait.
+            removeCallbacks(menuSoon)
+            menuSoonFired = false
+            postDelayed(menuSoon, 160)
             return false
         }
 
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             if (swallowTap) { swallowTap = false; return true }
+            if (menuSoonFired) { menuSoonFired = false; return true }
+            removeCallbacks(menuSoon)
             if (menuOpen || zone(e.x) == 0 || !laidOut) listener?.onMenuTap()
             return true
         }
 
         override fun onDoubleTap(e: MotionEvent): Boolean {
             if (swallowTap) { swallowTap = false; return true }
+            removeCallbacks(menuSoon)
+            // a slow double tap: the menu had already opened, so put it away again and zoom
+            if (menuSoonFired) { menuSoonFired = false; listener?.onMenuTap() }
             if (menuOpen || !laidOut) return true
             val z = zone(e.x)
             if (z != 0) tapTurn(z) else toggleZoom(e.x, e.y)
@@ -1600,6 +1694,7 @@ class ReaderView(context: Context) : View(context) {
     override fun onDetachedFromWindow() {
         super.onDetachedFromWindow()
         turnAnim?.cancel(); zoomAnim?.cancel(); curlAnim?.cancel(); peekAnim?.cancel()
+        removeCallbacks(menuSoon)
     }
 
     // =====================================================================

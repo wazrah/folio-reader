@@ -16,7 +16,7 @@
 
     <!-- library -->
     <string name="library">Library</string>
-    <string name="search_books">Search your books…</string>
+    <string name="search_books">Search titles and authors…</string>
     <string name="tab_all">All</string>
     <string name="tab_reading">Reading</string>
     <string name="tab_finished">Finished</string>
@@ -63,7 +63,19 @@
     <string name="remove">Remove</string>
     <string name="removed">Removed</string>
     <string name="removed_body">“%1$s” is no longer in your library.</string>
+    <!-- shown when the book being removed has highlights or bookmarks; %1$s = "12 highlights and 3 bookmarks" -->
+    <string name="remove_notes_warning">Your %1$s in this book will be deleted too.</string>
+    <string name="notes_and">%1$s and %2$s</string>
+    <plurals name="n_highlights">
+        <item quantity="one">%d highlight</item>
+        <item quantity="other">%d highlights</item>
+    </plurals>
+    <plurals name="n_bookmarks">
+        <item quantity="one">%d bookmark</item>
+        <item quantity="other">%d bookmarks</item>
+    </plurals>
     <string name="couldnt_add">Couldn\'t add that file</string>
+    <string name="couldnt_add_some">Some files couldn\'t be added</string>
     <plurals name="books_added">
         <item quantity="one">%d book was added to your library.</item>
         <item quantity="other">%d books were added to your library.</item>
@@ -129,6 +141,7 @@
     <string name="texture">Paper texture</string>
     <string name="volume_keys">Volume keys turn pages</string>
     <string name="keep_screen_on">Keep screen on</string>
+    <string name="keep_screen_on_sub">While you read. After %1$d minutes without a touch, it can sleep.</string>
 
     <!-- page colours -->
     <string name="pc_white">White</string>
@@ -226,4 +239,34 @@
     <string name="hl_green">Green</string>
     <string name="hl_blue">Blue</string>
     <string name="hl_pink">Pink</string>
+    <!-- search inside a book -->
+    <string name="search_in_book">Search in this book</string>
+    <string name="search_hint">Words to find</string>
+    <string name="clear_search">Clear</string>
+    <string name="search_tip">Capitals, accents and Arabic vowel marks don\'t matter.</string>
+    <string name="searching_pct">Searching… %1$d%%</string>
+    <plurals name="n_results">
+        <item quantity="one">%d result</item>
+        <item quantity="other">%d results</item>
+    </plurals>
+    <string name="search_nothing">Nothing found. Check the spelling, or try fewer words.</string>
+    <string name="search_no_text">This book\'s pages are pictures (scanned), so there\'s no text to search.</string>
+    <string name="search_first_n">Showing the first %1$d results</string>
+    <string name="search_n_of">%1$d of %2$d</string>
+    <string name="search_n_of_more">%1$d of %2$d so far</string>
+    <string name="search_prev">Previous match</string>
+    <string name="search_next">Next match</string>
+    <string name="close_search">Close search</string>
+    <string name="search_results">Search results</string>
+
+    <!-- a book's details -->
+    <string name="edit_details">Edit title and author</string>
+    <string name="edit_details_sub">Rename the book, or say who wrote it</string>
+    <string name="book_title">Title</string>
+    <string name="book_author">Author</string>
+    <string name="title_needed">A book needs a title</string>
+    <string name="details_saved">Saved</string>
+    <string name="save">Save</string>
+    <string name="chapter_broken">This chapter can\'t be read</string>
+    <string name="chapter_broken_body">This part of the book\'s file is missing or damaged. Turn the page to go on to the next chapter.</string>
 </resources>

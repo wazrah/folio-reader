@@ -20,9 +20,19 @@ import kotlin.math.roundToInt
 
 /**
  * Text picked on one page: character range [start, stop] as PDFium counts them, the text itself,
- * and the boxes it covers as l,t,r,b quadruples normalized to the whole page (0..1).
+ * and the boxes it covers as l,t,r,b quadruples normalized to the whole page (0..1), in reading
+ * order. [startRtl] / [stopRtl]: the text at that end runs right to left (Arabic), so the end
+ * sits on the right edge of its box instead of the left (or the left instead of the right).
  */
-class TextSel(val page: Int, val start: Int, val stop: Int, val text: String, val rects: FloatArray)
+class TextSel(
+    val page: Int,
+    val start: Int,
+    val stop: Int,
+    val text: String,
+    val rects: FloatArray,
+    val startRtl: Boolean = false,
+    val stopRtl: Boolean = false,
+)
 
 /** Thrown when the PDF needs a password (wrong = a password was given but rejected). */
 class PasswordException(val wrong: Boolean) : Exception("password required")
@@ -43,10 +53,45 @@ class PdfDoc private constructor(
     @Volatile
     private var closing = false
 
+    /** Some of the book's text, when [open] was asked for it (to tell an Arabic book); null otherwise. */
+    var textSample: String? = null
+        private set
+
     companion object {
         private const val TAG = "PdfDoc"
 
-        fun open(file: File, password: String?, cb: (Result<PdfDoc>) -> Unit) {
+        /**
+         * Any thread. Draws the first page of [file] at 360 px wide into [out] (JPEG), for the
+         * library, without opening a reader. False when it can't: a locked PDF gets its cover
+         * the first time it is opened with its password.
+         */
+        fun drawCover(file: File, out: File): Boolean {
+            val tmp = File(out.path + ".tmp")
+            return try {
+                ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                    PdfRenderer(pfd).use { r ->
+                        if (r.pageCount == 0) return false
+                        r.openPage(0).use { pg ->
+                            val w = 360
+                            val h = (w.toLong() * max(1, pg.height) / max(1, pg.width)).toInt().coerceIn(1, 4 * w)
+                            val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                            bmp.eraseColor(Color.WHITE)
+                            pg.render(bmp, null, Matrix().apply { setScale(w / max(1, pg.width).toFloat(), h / max(1, pg.height).toFloat()) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            java.io.FileOutputStream(tmp).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) }
+                            bmp.recycle()
+                        }
+                    }
+                }
+                tmp.renameTo(out) || run { tmp.delete(); false }
+            } catch (e: Throwable) {
+                // a password, or a file PDFium can't read
+                tmp.delete()
+                false
+            }
+        }
+
+        /** [sampleText]: also read some of the book's text into [textSample]. */
+        fun open(file: File, password: String?, sampleText: Boolean = false, cb: (Result<PdfDoc>) -> Unit) {
             val ex = Executors.newSingleThreadExecutor { r -> Thread(r, "pdf-render") }
             val main = Handler(Looper.getMainLooper())
             ex.execute {
@@ -68,6 +113,7 @@ class PdfDoc private constructor(
                         }
                     }
                     val d = PdfDoc(ex, pfd, r, w, h)
+                    if (sampleText) d.textSample = d.sampleText()
                     main.post { cb(Result.success(d)) }
                 } catch (e: SecurityException) {
                     Log.i(TAG, "password needed: $e")
@@ -254,6 +300,68 @@ class PdfDoc private constructor(
     fun selectBetween(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): TextSel? =
         select(page, SelectionBoundary(Point(x0.roundToInt(), y0.roundToInt())), SelectionBoundary(Point(x1.roundToInt(), y1.roundToInt())))
 
+    /**
+     * Render thread only. Text from a few pages spread through the book (the opening pages
+     * alone are often a cover, or a copyright page in another language), or null if the engine
+     * can't read text.
+     */
+    private fun sampleText(): String? {
+        val n = pageCount
+        if (n == 0) return ""
+        val pages = (listOf(0, 1, 2) + listOf(10, 25, 40, 55, 70, 85).map { it * n / 100 }).filter { it in 0 until n }.distinct()
+        val sb = StringBuilder()
+        return try {
+            for (i in pages) {
+                if (closing || sb.length > 12000) break
+                renderer.openPage(i).use { pg -> pg.textContents.forEach { sb.append(it.text ?: "").append(' ') } }
+            }
+            sb.toString()
+        } catch (e: Throwable) {
+            Log.w(TAG, "text sample failed", e)
+            if (sb.isEmpty()) null else sb.toString()
+        }
+    }
+
+    /**
+     * Render thread only. The places [key] (folded with [Find]) appears on [page], at most [max];
+     * or null when the page has no text at all (a scan). [typed]: the words as typed, for the
+     * engine's own search, whose boxes are used when it finds the same matches; otherwise
+     * (Arabic with vowel marks, say) the boxes come from selecting the characters matched.
+     */
+    fun find(page: Int, key: String, typed: String, max: Int): List<Hit>? {
+        if (closing || page !in 0 until pageCount) return emptyList()
+        return try {
+            renderer.openPage(page).use { pg ->
+                val text = pg.textContents.joinToString("") { it.text ?: "" }
+                if (text.isBlank()) return null
+                val spots = Find.spots(Find.fold(text), text, key, max)
+                if (spots.isEmpty()) return emptyList()
+                val engine = try { pg.searchText(typed) } catch (e: Throwable) { emptyList() }
+                val w = pw[page]
+                val h = ph[page]
+                spots.mapIndexed { i, s ->
+                    val boxes = if (engine.size == spots.size) engine[i].bounds else try {
+                        pg.selectContent(SelectionBoundary(s.start), SelectionBoundary(s.end))
+                            ?.selectedTextContents?.flatMap { it.bounds ?: emptyList() }
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    val rects = ArrayList<Float>()
+                    for (r in boxes ?: emptyList()) {
+                        if (r.width() <= 0f || r.height() <= 0f) continue
+                        rects += (r.left / w).coerceIn(0f, 1f); rects += (r.top / h).coerceIn(0f, 1f)
+                        rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
+                    }
+                    val p = Find.passage(text, s)
+                    Hit(page, i, spots.size, s.start / text.length.toFloat(), p[0], p[1], p[2], rects.toFloatArray())
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "find failed p=$page", e)
+            emptyList()
+        }
+    }
+
     /** Whether [page] has any text at all (scanned pages don't). */
     fun hasText(page: Int): Boolean {
         if (closing || page !in 0 until pageCount) return false
@@ -287,7 +395,11 @@ class PdfDoc private constructor(
             rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
         }
         if (text.isEmpty() || rects.isEmpty()) return null
-        return TextSel(page, s.start?.index ?: -1, s.stop?.index ?: -1, text, rects.toFloatArray())
+        // Which way the text runs at each end, so the handles sit on the right ends of Arabic lines.
+        // The engine reports it; the letters themselves are the fallback.
+        val startRtl = s.start?.isRtl == true || TextDir.first(text) == true
+        val stopRtl = s.stop?.isRtl == true || TextDir.last(text) == true
+        return TextSel(page, s.start?.index ?: -1, s.stop?.index ?: -1, text, rects.toFloatArray(), startRtl, stopRtl)
     }
 
     fun close() {

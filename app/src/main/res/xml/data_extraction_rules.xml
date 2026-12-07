@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    What Android may back up or carry to a new phone. Everything is listed by hand, so nothing
+    else (caches, the web view's files) goes along.
+
+    Remembered passwords ("secrets") are never included: they are encrypted with a key that lives
+    in this phone's Keystore and can't leave it, so a copy could not be opened anywhere else.
+-->
+<data-extraction-rules>
+    <!--
+        Backup to the Google account. Only when the phone has a screen lock, so the backup is
+        end-to-end encrypted with it.
+
+        The books themselves are left out: this backup is limited to 25 MB per app, and one large
+        PDF would stop everything else being saved. The library list, reading places, settings,
+        bookmarks and highlights fit easily. After a restore, add the same files again and they
+        pick up where they were: a book is known by a fingerprint of its file.
+    -->
+    <cloud-backup disableIfNoEncryptionCapabilities="true">
+        <include domain="sharedpref" path="library.xml" />
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="file" path="notes" />
+    </cloud-backup>
+
+    <!-- Moving to a new phone (by cable or Wi-Fi): bring the books and their covers too. -->
+    <device-transfer>
+        <include domain="sharedpref" path="library.xml" />
+        <include domain="sharedpref" path="settings.xml" />
+        <include domain="file" path="notes" />
+        <include domain="file" path="books" />
+        <include domain="file" path="thumbs" />
+    </device-transfer>
+</data-extraction-rules>
