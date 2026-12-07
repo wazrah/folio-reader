@@ -92,7 +92,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
-        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON,
+        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -258,6 +258,14 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 path.reset(); path.moveTo(5f, 16f); path.lineTo(5f, 5.5f)
                 path.quadTo(5f, 4.5f, 6f, 4.5f); path.lineTo(15f, 4.5f)
                 canvas.drawPath(path, p)
+            }
+            Kind.TRANSLATE -> {
+                // a script glyph and a Latin "A": the usual sign for translation
+                line(canvas, 3.5f, 6f, 12.5f, 6f); line(canvas, 8f, 3.5f, 8f, 6f)
+                path.reset(); path.moveTo(11f, 6f); path.quadTo(9.5f, 11.5f, 4f, 14.5f); canvas.drawPath(path, p)
+                path.reset(); path.moveTo(6.5f, 9f); path.quadTo(8.5f, 12f, 11.5f, 13.5f); canvas.drawPath(path, p)
+                poly(canvas, 12.5f, 20.5f, 16.5f, 10.5f, 20.5f, 20.5f)
+                line(canvas, 14f, 17f, 19f, 17f)
             }
             Kind.LIST -> {
                 line(canvas, 9f, 7f, 20f, 7f); line(canvas, 9f, 12f, 20f, 12f); line(canvas, 9f, 17f, 20f, 17f)

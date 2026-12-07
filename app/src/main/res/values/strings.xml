@@ -232,6 +232,10 @@
     <string name="quote">“%1$s”</string>
     <string name="copy">Copy</string>
     <string name="remove_highlight">Remove highlight</string>
+    <string name="translate">Translate</string>
+    <string name="translate_missing_title">Google Translate isn’t installed</string>
+    <string name="translate_missing_body">Folio shows translations in Google Translate’s popup, right over the page. Get the free app, and download Arabic in it to translate offline.</string>
+    <string name="translate_get">Get it</string>
     <string name="highlight_removed">Highlight removed</string>
     <string name="no_text_title">No text to mark here</string>
     <string name="no_text_body">This page looks like a scanned image, so its words can\'t be selected.</string>

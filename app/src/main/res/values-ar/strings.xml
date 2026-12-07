@@ -250,6 +250,10 @@
     <string name="quote">«%1$s»</string>
     <string name="copy">نسخ</string>
     <string name="remove_highlight">إزالة التظليل</string>
+    <string name="translate">ترجمة</string>
+    <string name="translate_missing_title">ترجمة Google غير مثبّت</string>
+    <string name="translate_missing_body">يعرض Folio الترجمة في نافذة ترجمة Google فوق الصفحة مباشرة. ثبّت التطبيق المجاني، ونزّل اللغة العربية فيه للترجمة دون اتصال.</string>
+    <string name="translate_get">تثبيت</string>
     <string name="highlight_removed">أُزيل التظليل</string>
     <string name="no_text_title">لا يوجد نص لتحديده هنا</string>
     <string name="no_text_body">تبدو هذه الصفحة صورة ممسوحة ضوئيًا، لذا لا يمكن تحديد كلماتها.</string>
