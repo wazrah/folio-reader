@@ -1,0 +1,113 @@
+# Changelog
+
+What each version of Folio brought. The newest version is at the top.
+Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
+and the APK to install where one is attached.
+
+## 1.7.2 (2026-12-07)
+
+### New
+- **Translate.** Pick text in a PDF (or tap a saved highlight) and press **Translate**. Google
+  Translate's popup opens over the page; close it and you are back in the same spot.
+  Folio still has no internet permission: the text goes to the Google Translate app on your phone.
+- If Google Translate isn't installed, Folio offers to open its Play Store page.
+
+### Better
+- Text from PDFs is cleaned up before translating: Arabic letter forms are normalised, soft
+  hyphens are dropped and words split across lines are joined.
+
+## 1.7.1 (2026-12-02)
+
+### Better
+- **Search opens at the top of the screen,** so the keyboard no longer covers it. Results fill the
+  space between the search box and the keyboard. Tap below the panel, or press Back, to close it.
+- **New app icon:** the open book now has depth, with a hardback cover, page edges and a soft
+  shadow. Themed (monochrome) icons keep the flat book.
+
+## 1.7.0 (2026-12-02)
+
+### New
+- **Search inside a book,** for PDFs and EPUBs. Tap the magnifier in the top bar; results appear as
+  you type, each with its page or chapter and the words around it. Tap one to jump there.
+- Matches are marked in amber on the page, and a small bar steps to the previous or next match.
+- Search ignores case, accents and Arabic vowel marks, and treats similar Arabic letters alike
+  (hamza forms, alef maqsura and yaa, taa marbuta and haa, tatweel).
+- **Rename a book and set its author** from the library. Library search matches authors too.
+- EPUBs get the **Custom paper colour** with its Warmth and Dim sliders.
+- **Open several shared files at once,** and "Open with" accepts more PDF and EPUB file types.
+
+### Fixed and better
+- The screen can sleep after 10 minutes without a touch, even with "Keep screen on".
+- Tapping Folio's icon brings back the open book instead of the library.
+- Turning the page while zoomed in keeps the zoom.
+- A newly added PDF shows its cover in the library straight away.
+- The menu opens faster after a tap in the middle of the page, and a tap closes it.
+- In a two-page spread, a bookmark goes on the spread's first page.
+- A missing or damaged EPUB chapter shows a short message instead of a blank page.
+- "Remember password" says when the phone's secure storage refuses it.
+- Back gesture support is ready for Android 16.
+
+## 1.6.1 (2026-12-02)
+
+### New
+- **Backup.** Your library list, reading places, settings, bookmarks and highlights are kept in
+  your Google account backup (book files are left out because of its size limit; add the same
+  file again and its place and notes come back). Moving to a new phone brings the books too.
+  Saved passwords are never backed up.
+- **Automatic right-to-left** for Arabic books, judged once per book. Turning the switch by hand
+  always wins.
+- Removing a book now warns how many highlights and bookmarks go with it.
+
+### Fixed
+- Sliders filled from the wrong end in Arabic.
+- Text selection handles sat on the wrong side for Arabic text.
+
+## 1.6.0 (2026-12-02)
+
+### New
+- **Highlights in PDFs.** Press and hold a word, slide or drag the handles to pick more, then
+  highlight it in yellow, green, blue or pink, or copy it. Tap a highlight to recolour, copy or
+  remove it.
+- **Bookmarks.** The ribbon button bookmarks the page you are reading.
+- **Bookmarks and highlights list** to jump to any of them or delete them.
+- Notes are saved per book and survive margin trimming and layout changes.
+
+## 1.5.2 (2026-12-02)
+
+### New
+- **Settings page:** app colours (Light, Dark, System), language, and "forget all passwords".
+- **Arabic interface,** right to left.
+- **Folio mode** (formerly "Mix"): one big page with the facing page peeking in.
+- **White margins: Keep, Trim or Tight.** Tight also removes running headers, page numbers and
+  footers.
+
+### Better
+- The "Aa" settings sheet slides up from the bottom and can be swiped away.
+
+## 1.4.1 (2026-12-02)
+
+### New
+- **EPUB support:** text size, font, spacing and margins, pages or scroll, two columns when
+  unfolded, links with "back to where I was", and the same page curl as PDFs.
+- **Calm redesign:** a new library with search, sort, a "Continue reading" card and
+  All / Reading / Finished tabs, floating reader bars, a dark mode, and Ivory, Mist and Sand
+  paper colours.
+
+### Fixed
+- Your place is kept across folding and unfolding, and progress uses the last page on screen.
+- Right-to-left books mirror the page slider and arrow keys.
+- Larger touch targets and better contrast in dark mode.
+- Many smaller fixes from a code review.
+
+## 1.2 (2026-12-01)
+
+The first version in this repository: a Kindle-style PDF reader for foldable phones.
+- Paper colour themes, book pages or continuous scroll.
+- Two pages side by side when unfolded, and a page curl that follows your finger.
+- Password-protected PDFs, with passwords saved securely.
+- Remembers where you stopped, trims white margins and reads right-to-left books.
+
+## Earlier test builds
+
+Versions 1.0, 1.1, 1.3, 1.4, 1.5 and 1.5.1 were test builds made between the versions above.
+Their changes are included in the next version listed here.
