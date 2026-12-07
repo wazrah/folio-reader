@@ -1,11 +1,14 @@
 package com.folio.reader
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.InputType
@@ -29,6 +32,7 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.FileOutputStream
 import java.text.DateFormat
+import java.text.Normalizer
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -38,6 +42,11 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     companion object {
         const val EXTRA_ID = "book_id"
         private val NO_TRIM = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
+        private const val GOOGLE_TRANSLATE = "com.google.android.apps.translate"
+        /** What the highlight card hands back besides a colour index. */
+        private const val PICK_COPY = -1
+        private const val PICK_REMOVE = -2
+        private const val PICK_TRANSLATE = -3
     }
 
     private lateinit var settings: Settings
@@ -765,16 +774,20 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onSelection(sel: TextSel?, anchor: RectF?) {
         if (sel == null || anchor == null) { hideMarkCard(); return }
         showMarkCard(anchor, null) { color ->
-            if (color < 0) { copy(sel.text); reader.clearSelection(); return@showMarkCard }
-            saveHighlight(sel, color)
+            when {
+                color == PICK_COPY -> { copy(sel.text); reader.clearSelection() }
+                color == PICK_TRANSLATE -> { reader.clearSelection(); translate(sel.text) }
+                color >= 0 -> saveHighlight(sel, color)
+            }
         }
     }
 
     override fun onHighlightTap(h: Highlight, anchor: RectF) {
         showMarkCard(anchor, h) { color ->
             when {
-                color == -1 -> copy(h.text)
-                color == -2 -> {
+                color == PICK_COPY -> copy(h.text)
+                color == PICK_TRANSLATE -> translate(h.text)
+                color == PICK_REMOVE -> {
                     notes.highlights.removeAll { it.id == h.id }
                     notesChanged()
                     notice(getString(R.string.highlight_removed))
@@ -818,8 +831,55 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     /**
-     * Small floating card next to the picked text: four highlighter colours, Copy, and for a
-     * saved highlight also Remove. [onPick] gets the colour index, -1 for Copy, -2 for Remove.
+     * Shows [text] in Google Translate's popup, which floats over the page; closing it brings the
+     * reader back where it was. Google picks the languages (Arabic to English, anything else to
+     * the phone's language) and works offline once its offline language pack is downloaded.
+     * Folio itself sends nothing over the network.
+     */
+    private fun translate(text: String) {
+        // PDFs often store Arabic as presentation forms and break words at line ends; undo both
+        // so the translator sees ordinary words.
+        val t = Normalizer.normalize(text, Normalizer.Form.NFKC)
+            .replace("\u00AD", "")
+            .replace(Regex("(\\p{L})-[ \\t]*\\r?\\n\\s*(\\p{L})"), "$1$2")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (t.isEmpty()) return
+        val i = Intent(Intent.ACTION_PROCESS_TEXT)
+            .setType("text/plain")
+            .setPackage(GOOGLE_TRANSLATE)
+            .putExtra(Intent.EXTRA_PROCESS_TEXT, t)
+            .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+        try {
+            startActivity(i)
+        } catch (_: ActivityNotFoundException) {
+            offerGoogleTranslate()
+        } catch (_: SecurityException) {
+            offerGoogleTranslate()
+        }
+    }
+
+    private fun offerGoogleTranslate() {
+        CalmDialog(this, c)
+            .badge(LineIcon.Kind.TRANSLATE)
+            .title(getString(R.string.translate_missing_title))
+            .message(getString(R.string.translate_missing_body))
+            .actions(getString(R.string.cancel), primary = getString(R.string.translate_get), primaryIcon = null) {
+                val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE_TRANSLATE"))
+                try {
+                    startActivity(market)
+                } catch (_: ActivityNotFoundException) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$GOOGLE_TRANSLATE")))
+                    } catch (_: ActivityNotFoundException) {}
+                }
+            }
+            .show()
+    }
+
+    /**
+     * Small floating card next to the picked text: four highlighter colours, Copy, Translate, and
+     * for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
      */
     private fun showMarkCard(anchor: RectF, existing: Highlight?, onPick: (Int) -> Unit) {
         hideMarkCard()
@@ -851,12 +911,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         card.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(dp(1), dp(24)).apply {
             marginStart = dp(4); marginEnd = dp(4)
         })
-        card.addView(circleButton(c, LineIcon.Kind.COPY, sizeDp = 44, raised = false) { hideMarkCard(); onPick(-1) }.apply {
+        card.addView(circleButton(c, LineIcon.Kind.COPY, sizeDp = 44, raised = false) { hideMarkCard(); onPick(PICK_COPY) }.apply {
             background = null
             contentDescription = getString(R.string.copy)
         })
+        card.addView(circleButton(c, LineIcon.Kind.TRANSLATE, sizeDp = 44, raised = false) { hideMarkCard(); onPick(PICK_TRANSLATE) }.apply {
+            background = null
+            contentDescription = getString(R.string.translate)
+        })
         if (existing != null) {
-            card.addView(circleButton(c, LineIcon.Kind.TRASH, sizeDp = 44, raised = false) { hideMarkCard(); onPick(-2) }.apply {
+            card.addView(circleButton(c, LineIcon.Kind.TRASH, sizeDp = 44, raised = false) { hideMarkCard(); onPick(PICK_REMOVE) }.apply {
                 background = null
                 contentDescription = getString(R.string.remove_highlight)
             })
