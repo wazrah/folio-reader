@@ -43,12 +43,11 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         const val EXTRA_ID = "book_id"
         private val NO_TRIM = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
         private const val GOOGLE_TRANSLATE = "com.google.android.apps.translate"
-        private const val CLAUDE_APP = "com.anthropic.claude"
         /** What the highlight card hands back besides a colour index. */
         private const val PICK_COPY = -1
         private const val PICK_REMOVE = -2
         private const val PICK_TRANSLATE = -3
-        private const val PICK_CLAUDE = -4
+        private const val PICK_ASK = -4
         /** Up to this many words is "a word or phrase" (define it); more is a passage (explain it). */
         private const val PHRASE_WORDS = 6
     }
@@ -781,7 +780,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             when {
                 color == PICK_COPY -> { copy(sel.text); reader.clearSelection() }
                 color == PICK_TRANSLATE -> { reader.clearSelection(); translate(sel.text) }
-                color == PICK_CLAUDE -> { reader.clearSelection(); askClaude(sel.text) }
+                color == PICK_ASK -> { reader.clearSelection(); askAi(sel.text) }
                 color >= 0 -> saveHighlight(sel, color)
             }
         }
@@ -792,7 +791,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             when {
                 color == PICK_COPY -> copy(h.text)
                 color == PICK_TRANSLATE -> translate(h.text)
-                color == PICK_CLAUDE -> askClaude(h.text)
+                color == PICK_ASK -> askAi(h.text)
                 color == PICK_REMOVE -> {
                     notes.highlights.removeAll { it.id == h.id }
                     notesChanged()
@@ -875,39 +874,32 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         .trim()
 
     /**
-     * Hands [text] to the Claude app with a ready question: define a word or short phrase, or
-     * explain a longer passage, in the book's context. Claude answers there, on the reader's own
-     * Claude account, so there is no API key and no API cost, and Folio itself still never goes
-     * online. Back brings the reader to the page.
+     * Hands [text] to the AI app chosen in Settings (Claude, ChatGPT or Gemini) with a ready
+     * question: define a word or short phrase, or explain a longer passage, in the book's context.
+     * Each tap opens a new chat there. The app answers on the reader's own account, so there is no
+     * API key and no API cost, and Folio itself still never goes online. Back returns to the page.
      */
-    private fun askClaude(text: String) {
+    private fun askAi(text: String) {
         val t = cleanPicked(text)
         if (t.isEmpty()) return
         val author = book.author?.trim().orEmpty()
-        val source = if (author.isEmpty()) book.title else getString(R.string.claude_book_by, book.title, author)
+        val source = if (author.isEmpty()) book.title else getString(R.string.ai_book_by, book.title, author)
         val words = t.split(' ').count { it.isNotEmpty() }
         val prompt = if (words <= PHRASE_WORDS) {
-            getString(R.string.claude_prompt_define, t, source)
+            getString(R.string.ai_prompt_define, t, source)
         } else {
-            getString(R.string.claude_prompt_explain, source, t)
+            getString(R.string.ai_prompt_explain, source, t)
         }
-        val i = Intent(Intent.ACTION_SEND)
-            .setType("text/plain")
-            .setPackage(CLAUDE_APP)
-            .putExtra(Intent.EXTRA_TEXT, prompt)
-        try {
-            startActivity(i)
-        } catch (_: ActivityNotFoundException) {
-            offerClaude()
-        } catch (_: SecurityException) {
-            offerClaude()
+        val app = AiApp.of(settings.aiApp)
+        when (app.send(this, prompt)) {
+            AiApp.Sent.SHARED -> {}
+            AiApp.Sent.COPIED -> notice(getString(R.string.ai_copied, app.label))
+            AiApp.Sent.MISSING -> offerApp(
+                app.pkg, LineIcon.Kind.SPARKLE,
+                getString(R.string.ai_missing_title, app.label), getString(R.string.ai_missing_body, app.label),
+            )
         }
     }
-
-    private fun offerClaude() = offerApp(
-        CLAUDE_APP, LineIcon.Kind.SPARKLE,
-        getString(R.string.claude_missing_title), getString(R.string.claude_missing_body),
-    )
 
     /** "This app isn't installed" with a button to its Play Store page. */
     private fun offerApp(pkg: String, badge: LineIcon.Kind, title: String, body: String) {
@@ -930,7 +922,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     /**
      * Small floating card next to the picked text: four highlighter colours, Copy, Translate, Ask
-     * Claude, and for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
+     * (the AI app chosen in Settings), and for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
      */
     private fun showMarkCard(anchor: RectF, existing: Highlight?, onPick: (Int) -> Unit) {
         hideMarkCard()
@@ -966,16 +958,19 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         card.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(dp(1), dp(24)).apply {
             marginStart = dp(4); marginEnd = dp(4)
         })
-        fun action(kind: LineIcon.Kind, pick: Int, label: Int) {
+        fun action(kind: LineIcon.Kind, pick: Int, label: String) {
             val b = circleButton(c, kind, sizeDp = 44, raised = false) { hideMarkCard(); onPick(pick) }.apply {
                 background = null
-                contentDescription = getString(label)
+                contentDescription = label
+                tooltipText = label
             }
             card.addView(b, LinearLayout.LayoutParams(slot, slot))
         }
+        fun action(kind: LineIcon.Kind, pick: Int, label: Int) = action(kind, pick, getString(label))
+        fun askAction(app: AiApp) = action(LineIcon.Kind.SPARKLE, PICK_ASK, getString(R.string.ask_ai, app.label))
         action(LineIcon.Kind.COPY, PICK_COPY, R.string.copy)
         action(LineIcon.Kind.TRANSLATE, PICK_TRANSLATE, R.string.translate)
-        action(LineIcon.Kind.SPARKLE, PICK_CLAUDE, R.string.ask_claude)
+        askAction(AiApp.of(settings.aiApp))
         if (existing != null) action(LineIcon.Kind.TRASH, PICK_REMOVE, R.string.remove_highlight)
         // place it above the text, or below when there is no room (always fully on screen)
         card.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))

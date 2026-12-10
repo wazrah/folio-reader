@@ -202,7 +202,10 @@
     <string name="lang_system_sub">Follow the phone\'s language</string>
     <string name="lang_en" translatable="false">English</string>
     <string name="lang_ar" translatable="false">العربية</string>
-    <string name="s_privacy">03.  Privacy</string>
+    <string name="s_ai">03.  Ask AI</string>
+    <string name="ai_note">The star button on picked text sends a question to this app and opens a new chat there. It answers with your own account in that app: no API key, and Folio itself stays offline.</string>
+    <string name="ai_not_installed">Not installed</string>
+    <string name="s_privacy">04.  Privacy</string>
     <string name="forget_all_pw">Forget all saved passwords</string>
     <plurals name="saved_count">
         <item quantity="one">Saved for %d book</item>
@@ -213,7 +216,7 @@
     <string name="forget_all_body">Locked books will ask for their password again the next time you open them.</string>
     <string name="forget">Forget</string>
     <string name="passwords_forgotten">Passwords forgotten</string>
-    <string name="s_about">04.  About</string>
+    <string name="s_about">05.  About</string>
     <string name="version">Version %1$s</string>
     <string name="about_body">Folio keeps everything on this phone — no account, no ads, no internet access.</string>
     <!-- bookmarks and highlights -->
@@ -236,12 +239,13 @@
     <string name="translate_missing_title">Google Translate isn’t installed</string>
     <string name="translate_missing_body">Folio shows translations in Google Translate’s popup, right over the page. Get the free app, and download Arabic in it to translate offline.</string>
     <string name="translate_get">Get it</string>
-    <string name="ask_claude">Ask Claude</string>
-    <string name="claude_book_by">%1$s by %2$s</string>
-    <string name="claude_prompt_define">What does “%1$s” mean in the book “%2$s”? Give a short definition first, then explain it in plain words with an example.</string>
-    <string name="claude_prompt_explain">Explain this passage from the book “%1$s” in plain words, and define any hard words in it:\n\n“%2$s”</string>
-    <string name="claude_missing_title">The Claude app isn’t installed</string>
-    <string name="claude_missing_body">Folio hands the words to the Claude app, which answers with your own Claude account. There’s no API key to set up, and Folio itself stays offline.</string>
+    <string name="ask_ai">Ask %1$s</string>
+    <string name="ai_book_by">%1$s by %2$s</string>
+    <string name="ai_prompt_define">What does “%1$s” mean in the book “%2$s”? Give a short definition first, then explain it in plain words with an example.</string>
+    <string name="ai_prompt_explain">Explain this passage from the book “%1$s” in plain words, and define any hard words in it:\n\n“%2$s”</string>
+    <string name="ai_missing_title">%1$s isn’t installed</string>
+    <string name="ai_missing_body">Folio hands the words to the %1$s app, which answers with your own account there. There’s no API key to set up, and Folio itself stays offline. You can pick another AI app in Settings.</string>
+    <string name="ai_copied">Question copied. Paste it into %1$s.</string>
     <string name="highlight_removed">Highlight removed</string>
     <string name="no_text_title">No text to mark here</string>
     <string name="no_text_body">This page looks like a scanned image, so its words can\'t be selected.</string>
