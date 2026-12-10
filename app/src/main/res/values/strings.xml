@@ -236,6 +236,12 @@
     <string name="translate_missing_title">Google Translate isn’t installed</string>
     <string name="translate_missing_body">Folio shows translations in Google Translate’s popup, right over the page. Get the free app, and download Arabic in it to translate offline.</string>
     <string name="translate_get">Get it</string>
+    <string name="ask_claude">Ask Claude</string>
+    <string name="claude_book_by">%1$s by %2$s</string>
+    <string name="claude_prompt_define">What does “%1$s” mean in the book “%2$s”? Give a short definition first, then explain it in plain words with an example.</string>
+    <string name="claude_prompt_explain">Explain this passage from the book “%1$s” in plain words, and define any hard words in it:\n\n“%2$s”</string>
+    <string name="claude_missing_title">The Claude app isn’t installed</string>
+    <string name="claude_missing_body">Folio hands the words to the Claude app, which answers with your own Claude account. There’s no API key to set up, and Folio itself stays offline.</string>
     <string name="highlight_removed">Highlight removed</string>
     <string name="no_text_title">No text to mark here</string>
     <string name="no_text_body">This page looks like a scanned image, so its words can\'t be selected.</string>

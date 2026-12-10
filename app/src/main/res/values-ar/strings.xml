@@ -254,6 +254,12 @@
     <string name="translate_missing_title">ترجمة Google غير مثبّت</string>
     <string name="translate_missing_body">يعرض Folio الترجمة في نافذة ترجمة Google فوق الصفحة مباشرة. ثبّت التطبيق المجاني، ونزّل اللغة العربية فيه للترجمة دون اتصال.</string>
     <string name="translate_get">تثبيت</string>
+    <string name="ask_claude">اسأل Claude</string>
+    <string name="claude_book_by">%1$s لـ %2$s</string>
+    <string name="claude_prompt_define">ما معنى «%1$s» في كتاب «%2$s»؟ اكتب تعريفًا قصيرًا أولًا، ثم اشرحه بكلمات بسيطة مع مثال.</string>
+    <string name="claude_prompt_explain">اشرح هذا المقطع من كتاب «%1$s» بكلمات بسيطة، وعرّف الكلمات الصعبة فيه:\n\n«%2$s»</string>
+    <string name="claude_missing_title">تطبيق Claude غير مثبّت</string>
+    <string name="claude_missing_body">يرسل Folio الكلمات إلى تطبيق Claude، فيجيب باستخدام حسابك في Claude. لا حاجة إلى مفتاح API، ويبقى Folio نفسه دون اتصال بالإنترنت.</string>
     <string name="highlight_removed">أُزيل التظليل</string>
     <string name="no_text_title">لا يوجد نص لتحديده هنا</string>
     <string name="no_text_body">تبدو هذه الصفحة صورة ممسوحة ضوئيًا، لذا لا يمكن تحديد كلماتها.</string>

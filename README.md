@@ -76,6 +76,10 @@ phone.
   mark more. In Arabic the handles sit where the lines start and end, on the right and the left.
   Pick yellow, green, blue or pink, or just copy the text. Tap a highlight later to change its
   colour, copy it or remove it.
+- **Translate** shows the picked text in Google Translate's popup, right over the page.
+- **Ask Claude** hands a word to the Claude app to define, or a longer passage to explain, with
+  the book's title for context. Claude answers with your own Claude account: no API key, no API
+  cost, and Folio itself still never goes online.
 - **Bookmark pages:** tap the ribbon in the top bar. Bookmarked pages show a small ribbon in the
   corner. With two pages side by side, the bookmark goes on the first of the two.
 - **Find them again:** the list button in the top bar shows every bookmark and highlight in the

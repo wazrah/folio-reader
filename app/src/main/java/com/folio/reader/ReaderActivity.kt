@@ -43,10 +43,14 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         const val EXTRA_ID = "book_id"
         private val NO_TRIM = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
         private const val GOOGLE_TRANSLATE = "com.google.android.apps.translate"
+        private const val CLAUDE_APP = "com.anthropic.claude"
         /** What the highlight card hands back besides a colour index. */
         private const val PICK_COPY = -1
         private const val PICK_REMOVE = -2
         private const val PICK_TRANSLATE = -3
+        private const val PICK_CLAUDE = -4
+        /** Up to this many words is "a word or phrase" (define it); more is a passage (explain it). */
+        private const val PHRASE_WORDS = 6
     }
 
     private lateinit var settings: Settings
@@ -777,6 +781,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             when {
                 color == PICK_COPY -> { copy(sel.text); reader.clearSelection() }
                 color == PICK_TRANSLATE -> { reader.clearSelection(); translate(sel.text) }
+                color == PICK_CLAUDE -> { reader.clearSelection(); askClaude(sel.text) }
                 color >= 0 -> saveHighlight(sel, color)
             }
         }
@@ -787,6 +792,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             when {
                 color == PICK_COPY -> copy(h.text)
                 color == PICK_TRANSLATE -> translate(h.text)
+                color == PICK_CLAUDE -> askClaude(h.text)
                 color == PICK_REMOVE -> {
                     notes.highlights.removeAll { it.id == h.id }
                     notesChanged()
@@ -837,13 +843,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
      * Folio itself sends nothing over the network.
      */
     private fun translate(text: String) {
-        // PDFs often store Arabic as presentation forms and break words at line ends; undo both
-        // so the translator sees ordinary words.
-        val t = Normalizer.normalize(text, Normalizer.Form.NFKC)
-            .replace("\u00AD", "")
-            .replace(Regex("(\\p{L})-[ \\t]*\\r?\\n\\s*(\\p{L})"), "$1$2")
-            .replace(Regex("\\s+"), " ")
-            .trim()
+        val t = cleanPicked(text)
         if (t.isEmpty()) return
         val i = Intent(Intent.ACTION_PROCESS_TEXT)
             .setType("text/plain")
@@ -859,18 +859,69 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
     }
 
-    private fun offerGoogleTranslate() {
+    private fun offerGoogleTranslate() = offerApp(
+        GOOGLE_TRANSLATE, LineIcon.Kind.TRANSLATE,
+        getString(R.string.translate_missing_title), getString(R.string.translate_missing_body),
+    )
+
+    /**
+     * PDFs often store Arabic as presentation forms and break words at line ends; undo both so
+     * other apps see ordinary words.
+     */
+    private fun cleanPicked(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC)
+        .replace("\u00AD", "")
+        .replace(Regex("(\\p{L})-[ \\t]*\\r?\\n\\s*(\\p{L})"), "$1$2")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+    /**
+     * Hands [text] to the Claude app with a ready question: define a word or short phrase, or
+     * explain a longer passage, in the book's context. Claude answers there, on the reader's own
+     * Claude account, so there is no API key and no API cost, and Folio itself still never goes
+     * online. Back brings the reader to the page.
+     */
+    private fun askClaude(text: String) {
+        val t = cleanPicked(text)
+        if (t.isEmpty()) return
+        val author = book.author?.trim().orEmpty()
+        val source = if (author.isEmpty()) book.title else getString(R.string.claude_book_by, book.title, author)
+        val words = t.split(' ').count { it.isNotEmpty() }
+        val prompt = if (words <= PHRASE_WORDS) {
+            getString(R.string.claude_prompt_define, t, source)
+        } else {
+            getString(R.string.claude_prompt_explain, source, t)
+        }
+        val i = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .setPackage(CLAUDE_APP)
+            .putExtra(Intent.EXTRA_TEXT, prompt)
+        try {
+            startActivity(i)
+        } catch (_: ActivityNotFoundException) {
+            offerClaude()
+        } catch (_: SecurityException) {
+            offerClaude()
+        }
+    }
+
+    private fun offerClaude() = offerApp(
+        CLAUDE_APP, LineIcon.Kind.SPARKLE,
+        getString(R.string.claude_missing_title), getString(R.string.claude_missing_body),
+    )
+
+    /** "This app isn't installed" with a button to its Play Store page. */
+    private fun offerApp(pkg: String, badge: LineIcon.Kind, title: String, body: String) {
         CalmDialog(this, c)
-            .badge(LineIcon.Kind.TRANSLATE)
-            .title(getString(R.string.translate_missing_title))
-            .message(getString(R.string.translate_missing_body))
+            .badge(badge)
+            .title(title)
+            .message(body)
             .actions(getString(R.string.cancel), primary = getString(R.string.translate_get), primaryIcon = null) {
-                val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$GOOGLE_TRANSLATE"))
+                val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
                 try {
                     startActivity(market)
                 } catch (_: ActivityNotFoundException) {
                     try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$GOOGLE_TRANSLATE")))
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
                     } catch (_: ActivityNotFoundException) {}
                 }
             }
@@ -878,8 +929,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     /**
-     * Small floating card next to the picked text: four highlighter colours, Copy, Translate, and
-     * for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
+     * Small floating card next to the picked text: four highlighter colours, Copy, Translate, Ask
+     * Claude, and for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
      */
     private fun showMarkCard(anchor: RectF, existing: Highlight?, onPick: (Int) -> Unit) {
         hideMarkCard()
@@ -891,6 +942,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             setPaddingRelative(dp(8), dp(4), dp(8), dp(4))
             isClickable = true
         }
+        // 44dp buttons, a little smaller when the cover screen can't fit them all on one line
+        val slots = Notes.COLORS.size + 3 + (if (existing != null) 1 else 0)
+        val room = root.width - insetL - insetR - dp(16) - dp(16) - dp(9)
+        val slot = (if (room > 0) room / slots else dp(44)).coerceIn(dp(36), dp(44))
         Notes.COLORS.forEachIndexed { i, col ->
             val chosen = existing?.color == i
             val dot = FrameLayout(this).apply {
@@ -906,25 +961,22 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 contentDescription = getString(Notes.COLOR_NAMES[i])
                 setOnClickListener { hideMarkCard(); onPick(i) }
             }
-            card.addView(dot, LinearLayout.LayoutParams(dp(44), dp(44)))
+            card.addView(dot, LinearLayout.LayoutParams(slot, slot))
         }
         card.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(dp(1), dp(24)).apply {
             marginStart = dp(4); marginEnd = dp(4)
         })
-        card.addView(circleButton(c, LineIcon.Kind.COPY, sizeDp = 44, raised = false) { hideMarkCard(); onPick(PICK_COPY) }.apply {
-            background = null
-            contentDescription = getString(R.string.copy)
-        })
-        card.addView(circleButton(c, LineIcon.Kind.TRANSLATE, sizeDp = 44, raised = false) { hideMarkCard(); onPick(PICK_TRANSLATE) }.apply {
-            background = null
-            contentDescription = getString(R.string.translate)
-        })
-        if (existing != null) {
-            card.addView(circleButton(c, LineIcon.Kind.TRASH, sizeDp = 44, raised = false) { hideMarkCard(); onPick(PICK_REMOVE) }.apply {
+        fun action(kind: LineIcon.Kind, pick: Int, label: Int) {
+            val b = circleButton(c, kind, sizeDp = 44, raised = false) { hideMarkCard(); onPick(pick) }.apply {
                 background = null
-                contentDescription = getString(R.string.remove_highlight)
-            })
+                contentDescription = getString(label)
+            }
+            card.addView(b, LinearLayout.LayoutParams(slot, slot))
         }
+        action(LineIcon.Kind.COPY, PICK_COPY, R.string.copy)
+        action(LineIcon.Kind.TRANSLATE, PICK_TRANSLATE, R.string.translate)
+        action(LineIcon.Kind.SPARKLE, PICK_CLAUDE, R.string.ask_claude)
+        if (existing != null) action(LineIcon.Kind.TRASH, PICK_REMOVE, R.string.remove_highlight)
         // place it above the text, or below when there is no room (always fully on screen)
         card.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
         val w = card.measuredWidth

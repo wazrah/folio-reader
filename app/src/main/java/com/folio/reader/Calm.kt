@@ -92,7 +92,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
-        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE,
+        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -267,6 +267,11 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 poly(canvas, 12.5f, 20.5f, 16.5f, 10.5f, 20.5f, 20.5f)
                 line(canvas, 14f, 17f, 19f, 17f)
             }
+            Kind.SPARKLE -> {
+                // a big four-point star and a small one: "ask, explain"
+                star(canvas, 10f, 13.5f, 7f)
+                star(canvas, 18f, 6f, 3.8f)
+            }
             Kind.LIST -> {
                 line(canvas, 9f, 7f, 20f, 7f); line(canvas, 9f, 12f, 20f, 12f); line(canvas, 9f, 17f, 20f, 17f)
                 p.style = Paint.Style.FILL
@@ -278,6 +283,17 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
 
     private fun line(c: Canvas, x1: Float, y1: Float, x2: Float, y2: Float) = c.drawLine(x1, y1, x2, y2, p)
     private fun rr(c: Canvas, l: Float, t: Float, rt: Float, b: Float) { r.set(l, t, rt, b); c.drawRoundRect(r, 1.8f, 1.8f, p) }
+    /** Four-point star with curved sides, centred on (x, y), reaching [r] out along each axis. */
+    private fun star(c: Canvas, x: Float, y: Float, r: Float) {
+        val k = r * 0.18f
+        path.reset(); path.moveTo(x, y - r)
+        path.quadTo(x + k, y - k, x + r, y)
+        path.quadTo(x + k, y + k, x, y + r)
+        path.quadTo(x - k, y + k, x - r, y)
+        path.quadTo(x - k, y - k, x, y - r)
+        path.close()
+        c.drawPath(path, p)
+    }
     private fun poly(c: Canvas, vararg xy: Float) {
         path.reset(); path.moveTo(xy[0], xy[1])
         var i = 2
