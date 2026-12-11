@@ -4,6 +4,42 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.7.5 (2026-12-11)
+
+### New
+- **Quick preview.** Open a PDF or EPUB from another app with "Open with" (WhatsApp, Files, Gmail…)
+  and Folio shows it in a small sheet over that app instead of opening the whole app: the file
+  name, its type, pages and size, and the first page (or the book's cover).
+- **Open** takes it on to the full reader, where it lands in your library. **×**, Back, tapping
+  outside, or pulling the sheet down closes it and you stay in the other app.
+- The **⋯** menu can **Add to library**, **Share** it, or **Open in another app**.
+- A locked PDF says it has a password; opening it asks for the password as before.
+- **On by default,** with a **Quick preview** switch in Settings under **Opening files**. Sharing a
+  file to Folio still adds it to the library directly.
+
+## 1.7.4 (2026-12-10)
+
+### New
+- **Magnifier.** While you pick text (or drag a blue handle), a loupe floats just above your finger
+  and shows the words under it, enlarged.
+- **Choose your AI.** Settings has a new **Ask AI** section: Claude, ChatGPT or Gemini. The star
+  button on picked text says "Ask Claude", "Ask ChatGPT" or "Ask Gemini" to match.
+- **A new chat every time.** Asking opens a fresh chat in the chosen app instead of dropping the
+  question into the chat you had open there.
+- If an app takes no shared text, Folio copies the question and opens the app so you can paste it.
+
+## 1.7.3 (2026-12-10)
+
+### New
+- **Ask Claude.** Pick text in a PDF (or tap a saved highlight) and press the star button. A word
+  or short phrase gets a definition and a plain explanation, a longer passage gets explained with
+  its hard words defined. The book's title (and author, if set) goes along for context.
+- Claude answers in the Claude app with your own account: no API key, no API cost, and Folio still
+  has no internet permission.
+
+### Better
+- The highlight card's buttons shrink a little on the narrow cover screen so they fit on one line.
+
 ## 1.7.2 (2026-12-07)
 
 ### New
