@@ -23,6 +23,7 @@ import android.util.LruCache
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
+import android.widget.Magnifier
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -233,6 +234,8 @@ class ReaderView(context: Context) : View(context) {
     private var selPending: PointF? = null
     private var selGen = 0
     private var swallowTap = false
+    /** The loupe over the finger while picking text, so the words under it can be read. */
+    private var loupe: Magnifier? = null
     /** A tap in the middle opens the menu after a short wait (a second tap in time zooms instead). */
     private var menuSoonFired = false
     private val menuSoon = Runnable { menuSoonFired = true; listener?.onMenuTap() }
@@ -380,10 +383,30 @@ class ReaderView(context: Context) : View(context) {
         selGen++
         selecting = false; handleDrag = false
         selection = null; activeHl = null; selAnchor = null; selPending = null
+        hideLoupe()
         if (had) {
             invalidate()
             if (notify) listener?.onSelection(null, null)
         }
+    }
+
+    /**
+     * Shows (or moves) the loupe over the point the finger is picking, centred a little above
+     * the fingertip so the enlarged words are the ones being picked, not the finger.
+     */
+    private fun showLoupe(x: Float, y: Float) {
+        val m = loupe ?: Magnifier.Builder(this)
+            .setSize(dp(150f).toInt(), dp(56f).toInt())
+            .setInitialZoom(1.6f)
+            .setCornerRadius(dp(28f))
+            .setElevation(dp(6f))
+            .setDefaultSourceToMagnifierOffset(0, -dp(52f).toInt())
+            .build().also { loupe = it }
+        m.show(x.coerceIn(0f, width.toFloat()), y.coerceIn(0f, height.toFloat()))
+    }
+
+    private fun hideLoupe() {
+        loupe?.dismiss()
     }
 
     /** Where the picked text (or the open highlight) is on screen, for placing its actions. */
@@ -1231,6 +1254,7 @@ class ReaderView(context: Context) : View(context) {
         val (p, r) = pageAt(x, y) ?: return
         clearSelection(notify = false)
         listener?.onSelection(null, null)
+        showLoupe(x, y)
         val pt = toPage(p, r, x, y)
         val px = pt.x.coerceIn(0f, 1f) * pw[p]
         val py = pt.y.coerceIn(0f, 1f) * ph[p]
@@ -1248,6 +1272,7 @@ class ReaderView(context: Context) : View(context) {
                 if (gen != selGen || doc !== d) return@post
                 if (w == null) {
                     selecting = false
+                    hideLoupe()
                     if (scanned) listener?.onNoText()
                     return@post
                 }
@@ -1299,6 +1324,7 @@ class ReaderView(context: Context) : View(context) {
     /** The finger is up: offer the actions for the picked text. */
     private fun finishPick() {
         selecting = false
+        hideLoupe()
         if (selPending != null || selBusy) return
         val sel = selection ?: return
         listener?.onSelection(sel, screenBounds(sel.page, sel.rects))
@@ -1650,15 +1676,16 @@ class ReaderView(context: Context) : View(context) {
         }
         if (handleDrag) {
             when (ev.actionMasked) {
-                MotionEvent.ACTION_MOVE -> extendPick(ev.x, ev.y)
+                MotionEvent.ACTION_MOVE -> { showLoupe(ev.x, ev.y); extendPick(ev.x, ev.y) }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     handleDrag = false; selecting = false
+                    hideLoupe()
                     if (!selBusy) finishPick()
                 }
             }
             return true
         }
-        if (selecting && ev.actionMasked == MotionEvent.ACTION_MOVE && ev.pointerCount == 1) extendPick(ev.x, ev.y)
+        if (selecting && ev.actionMasked == MotionEvent.ACTION_MOVE && ev.pointerCount == 1) { showLoupe(ev.x, ev.y); extendPick(ev.x, ev.y) }
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             touching = true
             swallowTap = false
@@ -1671,7 +1698,7 @@ class ReaderView(context: Context) : View(context) {
         gestures.onTouchEvent(ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             touching = false
-            if (selecting) { selecting = false; if (!selBusy) finishPick() }
+            if (selecting) { selecting = false; hideLoupe(); if (!selBusy) finishPick() }
             if (peekDragging) endPeekDrag(0f)
             if (curlDragging) endCurlDrag(0f)
             if (turnDragging) endSlideDrag(0f)
@@ -1695,6 +1722,7 @@ class ReaderView(context: Context) : View(context) {
         super.onDetachedFromWindow()
         turnAnim?.cancel(); zoomAnim?.cancel(); curlAnim?.cancel(); peekAnim?.cancel()
         removeCallbacks(menuSoon)
+        hideLoupe()
     }
 
     // =====================================================================

@@ -191,6 +191,11 @@ class Settings(c: Context) {
         get() = p.getInt("epubPages", 0)
         set(v) = p.edit().putInt("epubPages", v).apply()
 
+    /** Which app "Ask" hands picked text to: an [AiApp] ordinal (0 Claude, 1 ChatGPT, 2 Gemini). */
+    var aiApp: Int
+        get() = p.getInt("aiApp", 0)
+        set(v) = p.edit().putInt("aiApp", v).apply()
+
     /** App colours: 0 = light, 1 = dark, 2 = follow the system. */
     var appTheme: Int
         get() = p.getInt("appTheme", 2)

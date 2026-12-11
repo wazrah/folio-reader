@@ -76,6 +76,12 @@ phone.
   mark more. In Arabic the handles sit where the lines start and end, on the right and the left.
   Pick yellow, green, blue or pink, or just copy the text. Tap a highlight later to change its
   colour, copy it or remove it.
+- **Translate** shows the picked text in Google Translate's popup, right over the page.
+- **A magnifier** floats above your finger while you pick text, so you can see the words under it.
+- **Ask AI** sends a word to Claude, ChatGPT or Gemini (choose in Settings) to define, or a longer
+  passage to explain, with the book's title for context. Each tap opens a new chat in that app,
+  which answers with your own account there: no API key, no API cost, and Folio itself still
+  never goes online.
 - **Bookmark pages:** tap the ribbon in the top bar. Bookmarked pages show a small ribbon in the
   corner. With two pages side by side, the bookmark goes on the first of the two.
 - **Find them again:** the list button in the top bar shows every bookmark and highlight in the

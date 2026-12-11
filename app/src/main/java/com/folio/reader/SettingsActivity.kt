@@ -17,7 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
-/** App settings: colours (light / dark / system), language, saved passwords, about. */
+/** App settings: colours (light / dark / system), language, the Ask AI app, saved passwords, about. */
 class SettingsActivity : Activity() {
 
     private lateinit var c: CalmColors
@@ -79,7 +79,19 @@ class SettingsActivity : Activity() {
         langRow(card, getString(R.string.lang_en), null, current == "en") { setLanguage("en") }
         langRow(card, getString(R.string.lang_ar), null, current == "ar") { setLanguage("ar") }
 
-        // 03. Privacy
+        // 03. Ask AI: which app the highlight card's Ask button opens
+        section(getString(R.string.s_ai))
+        val ai = card()
+        for (app in AiApp.entries) {
+            val sub = if (app.installed(this)) null else getString(R.string.ai_not_installed)
+            langRow(ai, app.label, sub, settings.aiApp == app.ordinal) {
+                settings.aiApp = app.ordinal
+                build()
+            }
+        }
+        content.addView(note(getString(R.string.ai_note)))
+
+        // 04. Privacy
         section(getString(R.string.s_privacy))
         val saved = Library.all(this).count { Secrets.has(this, it.id) }
         val privacy = card()
@@ -89,7 +101,7 @@ class SettingsActivity : Activity() {
             enabled = saved > 0,
         ) { confirmForgetAll() }
 
-        // 04. About
+        // 05. About
         section(getString(R.string.s_about))
         val about = card()
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }

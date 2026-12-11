@@ -216,7 +216,10 @@
     <string name="s_language">02.  اللغة</string>
     <string name="lang_system">لغة النظام</string>
     <string name="lang_system_sub">اتّباع لغة الهاتف</string>
-    <string name="s_privacy">03.  الخصوصية</string>
+    <string name="s_ai">03.  اسأل الذكاء الاصطناعي</string>
+    <string name="ai_note">يرسل زر النجمة على النص المحدد سؤالًا إلى هذا التطبيق ويفتح فيه محادثة جديدة. يجيب التطبيق باستخدام حسابك فيه: لا حاجة إلى مفتاح API، ويبقى Folio نفسه دون اتصال بالإنترنت.</string>
+    <string name="ai_not_installed">غير مثبّت</string>
+    <string name="s_privacy">04.  الخصوصية</string>
     <string name="forget_all_pw">حذف جميع كلمات المرور المحفوظة</string>
     <plurals name="saved_count">
         <item quantity="zero">لا توجد كتب محفوظة</item>
@@ -231,7 +234,7 @@
     <string name="forget_all_body">ستطلب الكتب المقفلة كلمة مرورها مجددًا عند فتحها في المرة القادمة.</string>
     <string name="forget">حذف</string>
     <string name="passwords_forgotten">حُذفت كلمات المرور</string>
-    <string name="s_about">04.  حول التطبيق</string>
+    <string name="s_about">05.  حول التطبيق</string>
     <string name="version">الإصدار %1$s</string>
     <string name="about_body">يحتفظ Folio بكل شيء على هذا الهاتف، بلا حساب ولا إعلانات ولا اتصال بالإنترنت.</string>
     <!-- bookmarks and highlights -->
@@ -254,6 +257,13 @@
     <string name="translate_missing_title">ترجمة Google غير مثبّت</string>
     <string name="translate_missing_body">يعرض Folio الترجمة في نافذة ترجمة Google فوق الصفحة مباشرة. ثبّت التطبيق المجاني، ونزّل اللغة العربية فيه للترجمة دون اتصال.</string>
     <string name="translate_get">تثبيت</string>
+    <string name="ask_ai">اسأل %1$s</string>
+    <string name="ai_book_by">%1$s لـ %2$s</string>
+    <string name="ai_prompt_define">ما معنى «%1$s» في كتاب «%2$s»؟ اكتب تعريفًا قصيرًا أولًا، ثم اشرحه بكلمات بسيطة مع مثال.</string>
+    <string name="ai_prompt_explain">اشرح هذا المقطع من كتاب «%1$s» بكلمات بسيطة، وعرّف الكلمات الصعبة فيه:\n\n«%2$s»</string>
+    <string name="ai_missing_title">تطبيق %1$s غير مثبّت</string>
+    <string name="ai_missing_body">يرسل Folio الكلمات إلى تطبيق %1$s، فيجيب باستخدام حسابك فيه. لا حاجة إلى مفتاح API، ويبقى Folio نفسه دون اتصال بالإنترنت. يمكنك اختيار تطبيق آخر من الإعدادات.</string>
+    <string name="ai_copied">نُسخ السؤال. الصقه في %1$s.</string>
     <string name="highlight_removed">أُزيل التظليل</string>
     <string name="no_text_title">لا يوجد نص لتحديده هنا</string>
     <string name="no_text_body">تبدو هذه الصفحة صورة ممسوحة ضوئيًا، لذا لا يمكن تحديد كلماتها.</string>
