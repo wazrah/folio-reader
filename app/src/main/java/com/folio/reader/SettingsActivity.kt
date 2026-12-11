@@ -17,7 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
-/** App settings: colours (light / dark / system), language, the Ask AI app, saved passwords, about. */
+/** App settings: colours (light / dark / system), language, the Ask AI app, quick preview, saved passwords, about. */
 class SettingsActivity : Activity() {
 
     private lateinit var c: CalmColors
@@ -91,7 +91,13 @@ class SettingsActivity : Activity() {
         }
         content.addView(note(getString(R.string.ai_note)))
 
-        // 04. Privacy
+        // 04. Opening files: the quick preview for "Open with"
+        section(getString(R.string.s_opening))
+        val opening = card()
+        toggleRow(opening, getString(R.string.quick_preview), getString(R.string.quick_preview_sub), settings.quickPreview) { settings.quickPreview = it }
+        content.addView(note(getString(R.string.opening_note)))
+
+        // 05. Privacy
         section(getString(R.string.s_privacy))
         val saved = Library.all(this).count { Secrets.has(this, it.id) }
         val privacy = card()
@@ -101,7 +107,7 @@ class SettingsActivity : Activity() {
             enabled = saved > 0,
         ) { confirmForgetAll() }
 
-        // 05. About
+        // 06. About
         section(getString(R.string.s_about))
         val about = card()
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
@@ -212,6 +218,24 @@ class SettingsActivity : Activity() {
                 addView(icon(LineIcon.Kind.CHECK, c.onAccent, 16), FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
             }, LinearLayout.LayoutParams(dp(28), dp(28)))
         }
+        group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
+    private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit) {
+        divider(group)
+        val toggle = CalmToggle(this, c).apply { setInitial(value); this.onChange = onChange }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(56)
+            setPaddingRelative(0, dp(12), 0, dp(12))
+            setOnClickListener { toggle.performClick() }
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(0, 0, dp(12), 0) }
+        texts.addView(calmText(label, 16f, c.text))
+        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
+        row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(toggle)
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 

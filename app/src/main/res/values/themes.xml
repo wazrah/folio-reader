@@ -11,4 +11,13 @@
     <style name="Theme.Folio.Reader">
         <item name="android:windowBackground">@color/paper</item>
     </style>
+
+    <!-- the quick preview sheet: drawn over the app that opened the file -->
+    <style name="Theme.Folio.Preview">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
 </resources>
