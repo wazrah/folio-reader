@@ -136,9 +136,14 @@ Android 16.
 
 ## Install
 
-Build the APK (below), copy it to the phone and open it. If Samsung blocks the install, turn off
+Download the APK from the latest [release](https://github.com/wazrah/folio-reader/releases/latest),
+or build it yourself (below), then copy it to the phone and open it. If Samsung blocks the install, turn off
 **Auto Blocker** for the install (Settings → Security and privacy) and allow your file manager to
 *install unknown apps*.
+
+## What's new
+
+See [CHANGELOG.md](CHANGELOG.md) for what each version brought.
 
 ## Build
 
