@@ -96,6 +96,14 @@
             </intent-filter>
         </activity>
 
+        <!-- the quick preview sheet for a file opened with "Open with" (Settings can turn it off) -->
+        <activity
+            android:name=".PreviewActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Folio.Preview" />
+
         <activity
             android:name=".SettingsActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"

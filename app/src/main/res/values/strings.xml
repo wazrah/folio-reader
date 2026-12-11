@@ -205,7 +205,7 @@
     <string name="s_ai">03.  Ask AI</string>
     <string name="ai_note">The star button on picked text sends a question to this app and opens a new chat there. It answers with your own account in that app: no API key, and Folio itself stays offline.</string>
     <string name="ai_not_installed">Not installed</string>
-    <string name="s_privacy">04.  Privacy</string>
+    <string name="s_privacy">05.  Privacy</string>
     <string name="forget_all_pw">Forget all saved passwords</string>
     <plurals name="saved_count">
         <item quantity="one">Saved for %d book</item>
@@ -216,7 +216,7 @@
     <string name="forget_all_body">Locked books will ask for their password again the next time you open them.</string>
     <string name="forget">Forget</string>
     <string name="passwords_forgotten">Passwords forgotten</string>
-    <string name="s_about">05.  About</string>
+    <string name="s_about">06.  About</string>
     <string name="version">Version %1$s</string>
     <string name="about_body">Folio keeps everything on this phone — no account, no ads, no internet access.</string>
     <!-- bookmarks and highlights -->
@@ -283,4 +283,20 @@
     <string name="save">Save</string>
     <string name="chapter_broken">This chapter can\'t be read</string>
     <string name="chapter_broken_body">This part of the book\'s file is missing or damaged. Turn the page to go on to the next chapter.</string>
+    <!-- quick preview ("Open with" from another app) -->
+    <string name="pdf_label" translatable="false">PDF</string>
+    <string name="preview_open">Open</string>
+    <string name="preview_more">More options</string>
+    <string name="preview_close">Close</string>
+    <string name="preview_add">Add to library</string>
+    <string name="preview_add_sub">Keep it in Folio without opening it now</string>
+    <string name="preview_added">Added to your library</string>
+    <string name="preview_share">Share</string>
+    <string name="preview_open_other">Open in another app</string>
+    <string name="preview_locked">Locked</string>
+    <string name="preview_locked_body">This PDF has a password. Open it to type the password.</string>
+    <string name="s_opening">04.  Opening files</string>
+    <string name="quick_preview">Quick preview</string>
+    <string name="quick_preview_sub">PDFs and EPUBs opened from other apps show a small preview first</string>
+    <string name="opening_note">With it off, “Open with” goes straight to the book in Folio.</string>
 </resources>

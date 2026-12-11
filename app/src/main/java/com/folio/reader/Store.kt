@@ -196,6 +196,11 @@ class Settings(c: Context) {
         get() = p.getInt("aiApp", 0)
         set(v) = p.edit().putInt("aiApp", v).apply()
 
+    /** "Open with" from another app shows a quick preview sheet first (on by default). */
+    var quickPreview: Boolean
+        get() = p.getBoolean("quickPreview", true)
+        set(v) = p.edit().putBoolean("quickPreview", v).apply()
+
     /** App colours: 0 = light, 1 = dark, 2 = follow the system. */
     var appTheme: Int
         get() = p.getInt("appTheme", 2)

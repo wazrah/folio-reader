@@ -92,7 +92,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
-        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE,
+        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE, SHARE, EXTERNAL,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -266,6 +266,16 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 path.reset(); path.moveTo(6.5f, 9f); path.quadTo(8.5f, 12f, 11.5f, 13.5f); canvas.drawPath(path, p)
                 poly(canvas, 12.5f, 20.5f, 16.5f, 10.5f, 20.5f, 20.5f)
                 line(canvas, 14f, 17f, 19f, 17f)
+            }
+            Kind.SHARE -> {
+                canvas.drawCircle(17.5f, 6f, 2.4f, p); canvas.drawCircle(6.5f, 12f, 2.4f, p); canvas.drawCircle(17.5f, 18f, 2.4f, p)
+                line(canvas, 8.6f, 10.8f, 15.4f, 7.2f); line(canvas, 8.6f, 13.2f, 15.4f, 16.8f)
+            }
+            Kind.EXTERNAL -> {
+                // a box with an arrow leaving it: "open somewhere else"
+                path.reset(); path.moveTo(18.5f, 13.5f); path.lineTo(18.5f, 19.5f); path.lineTo(4.5f, 19.5f); path.lineTo(4.5f, 5.5f); path.lineTo(10.5f, 5.5f)
+                canvas.drawPath(path, p)
+                line(canvas, 11f, 13f, 19.5f, 4.5f); poly(canvas, 14f, 4.5f, 19.5f, 4.5f, 19.5f, 10f)
             }
             Kind.SPARKLE -> {
                 // a big four-point star and a small one: "ask, explain"

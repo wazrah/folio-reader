@@ -219,7 +219,7 @@
     <string name="s_ai">03.  اسأل الذكاء الاصطناعي</string>
     <string name="ai_note">يرسل زر النجمة على النص المحدد سؤالًا إلى هذا التطبيق ويفتح فيه محادثة جديدة. يجيب التطبيق باستخدام حسابك فيه: لا حاجة إلى مفتاح API، ويبقى Folio نفسه دون اتصال بالإنترنت.</string>
     <string name="ai_not_installed">غير مثبّت</string>
-    <string name="s_privacy">04.  الخصوصية</string>
+    <string name="s_privacy">05.  الخصوصية</string>
     <string name="forget_all_pw">حذف جميع كلمات المرور المحفوظة</string>
     <plurals name="saved_count">
         <item quantity="zero">لا توجد كتب محفوظة</item>
@@ -234,7 +234,7 @@
     <string name="forget_all_body">ستطلب الكتب المقفلة كلمة مرورها مجددًا عند فتحها في المرة القادمة.</string>
     <string name="forget">حذف</string>
     <string name="passwords_forgotten">حُذفت كلمات المرور</string>
-    <string name="s_about">05.  حول التطبيق</string>
+    <string name="s_about">06.  حول التطبيق</string>
     <string name="version">الإصدار %1$s</string>
     <string name="about_body">يحتفظ Folio بكل شيء على هذا الهاتف، بلا حساب ولا إعلانات ولا اتصال بالإنترنت.</string>
     <!-- bookmarks and highlights -->
@@ -305,4 +305,19 @@
     <string name="save">حفظ</string>
     <string name="chapter_broken">تعذّرت قراءة هذا الفصل</string>
     <string name="chapter_broken_body">هذا الجزء من ملف الكتاب مفقود أو تالف. اقلب الصفحة لتنتقل إلى الفصل التالي.</string>
+    <!-- quick preview ("Open with" from another app) -->
+    <string name="preview_open">فتح</string>
+    <string name="preview_more">خيارات أخرى</string>
+    <string name="preview_close">إغلاق</string>
+    <string name="preview_add">إضافة إلى المكتبة</string>
+    <string name="preview_add_sub">احتفظ به في Folio دون فتحه الآن</string>
+    <string name="preview_added">أُضيف إلى مكتبتك</string>
+    <string name="preview_share">مشاركة</string>
+    <string name="preview_open_other">فتح في تطبيق آخر</string>
+    <string name="preview_locked">مقفل</string>
+    <string name="preview_locked_body">ملف PDF هذا محمي بكلمة مرور. افتحه لكتابة كلمة المرور.</string>
+    <string name="s_opening">04.  فتح الملفات</string>
+    <string name="quick_preview">معاينة سريعة</string>
+    <string name="quick_preview_sub">تظهر ملفات PDF وEPUB المفتوحة من التطبيقات الأخرى في معاينة صغيرة أولًا</string>
+    <string name="opening_note">عند إيقافها، ينقلك «فتح باستخدام» إلى الكتاب في Folio مباشرة.</string>
 </resources>

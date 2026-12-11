@@ -10,7 +10,6 @@ import android.graphics.Color
 import android.graphics.Outline
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.text.Editable
 import android.text.InputType
 import android.text.TextUtils
@@ -31,9 +30,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
-import java.io.FileOutputStream
 import java.io.IOException
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -563,7 +560,7 @@ class LibraryActivity : Activity() {
             var error: String? = null
             for (u in uris) {
                 try {
-                    added += importOne(u)
+                    added += Importer.importOne(this, u)
                 } catch (e: UserError) {
                     error = getString(e.res)
                 } catch (e: Exception) {
@@ -583,97 +580,6 @@ class LibraryActivity : Activity() {
                 }
             }
         }
-    }
-
-    private fun looksLikeBook(head: String) = head.startsWith("PK") || head.contains("%PDF")
-
-    /** Copies the PDF / EPUB into private storage (so it can always be reopened) and returns its id. */
-    private fun importOne(uri: Uri): String {
-        val name = displayName(uri)?.replace(Regex("\\.(pdf|epub)$", RegexOption.IGNORE_CASE), "")?.takeIf { it.isNotBlank() } ?: "Untitled"
-        val dir = Library.booksDir(this)
-        val tmp = File(dir, "import-${System.nanoTime()}.tmp")
-        val md = MessageDigest.getInstance("SHA-256")
-        val head = ByteArray(1024)
-        var headLen = 0
-        try {
-            val input = contentResolver.openInputStream(uri) ?: throw UserError(R.string.err_read_file)
-            input.use { inp ->
-                FileOutputStream(tmp).use { out ->
-                    val buf = ByteArray(256 * 1024)
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n < 0) break
-                        if (headLen < head.size) {
-                            val k = min(n, head.size - headLen)
-                            System.arraycopy(buf, 0, head, headLen, k)
-                            headLen += k
-                            // a file sent as just "data" that is plainly not a book: stop before copying it all
-                            if (headLen == head.size && !looksLikeBook(String(head, 0, headLen, Charsets.ISO_8859_1))) throw UserError(R.string.err_not_supported)
-                        }
-                        md.update(buf, 0, n)
-                        out.write(buf, 0, n)
-                    }
-                }
-            }
-            val headStr = String(head, 0, headLen, Charsets.ISO_8859_1)
-            val format = when {
-                headStr.startsWith("PK") && EpubBook.looksLikeEpub(tmp) -> "epub"
-                headStr.contains("%PDF") -> "pdf"
-                else -> throw UserError(R.string.err_not_supported)
-            }
-            val id = md.digest().take(8).joinToString("") { "%02x".format(it) }
-            val dest = Library.file(this, id, format)
-            if (dest.exists()) tmp.delete() else if (!tmp.renameTo(dest)) throw UserError(R.string.err_save_file)
-            fun saveCover(e: EpubBook) {
-                e.coverBitmap(360)?.let { bmp ->
-                    try { FileOutputStream(Library.thumb(this, id)).use { bmp.compress(Bitmap.CompressFormat.JPEG, 88, it) } } catch (_: Exception) {}
-                }
-            }
-            if (Library.get(this, id) == null) {
-                var title = name
-                var author: String? = null
-                var rtl = false
-                if (format == "epub") {
-                    try {
-                        EpubBook.open(dest).use { e ->
-                            if (e.title.isNotBlank()) title = e.title
-                            author = e.author
-                            rtl = try { e.readsRtl() } catch (_: Exception) { false }
-                            saveCover(e)
-                        }
-                    } catch (e: EpubException) {
-                        dest.delete()
-                        throw e
-                    }
-                }
-                // a PDF's direction is judged from its text the first time it is opened
-                Library.save(this, Book(id = id, title = title, addedAt = System.currentTimeMillis(), format = format, author = author, rtl = rtl, rtlChecked = format == "epub"))
-                // the cover shows in the library straight away (a locked PDF's comes when it is opened)
-                if (format == "pdf") PdfDoc.drawCover(dest, Library.thumb(this, id))
-            } else if (!Library.thumb(this, id).exists()) {
-                // Added again after a restore: the backup kept its place, highlights and settings,
-                // but not the book or its cover, so draw the cover again.
-                if (format == "epub") {
-                    try { EpubBook.open(dest).use { saveCover(it) } } catch (_: Exception) {}
-                } else {
-                    PdfDoc.drawCover(dest, Library.thumb(this, id))
-                }
-            }
-            return id
-        } finally {
-            if (tmp.exists()) tmp.delete()
-        }
-    }
-
-    private fun displayName(uri: Uri): String? {
-        if (uri.scheme == "file") return uri.lastPathSegment
-        return try {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cur ->
-                if (cur.moveToFirst()) cur.getString(0) else null
-            }
-        } catch (e: Exception) {
-            null
-        } ?: uri.lastPathSegment
     }
 
     private fun showBusy() {

@@ -1,0 +1,499 @@
+package com.folio.reader
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.content.ClipData
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.res.ColorStateList
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.drawable.GradientDrawable
+import android.graphics.pdf.PdfRenderer
+import android.net.Uri
+import android.os.Bundle
+import android.os.ParcelFileDescriptor
+import android.provider.OpenableColumns
+import android.text.TextUtils
+import android.text.format.Formatter
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowInsets
+import android.view.animation.DecelerateInterpolator
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import android.window.OnBackInvokedDispatcher
+import java.io.File
+import java.io.FileOutputStream
+import java.util.concurrent.Executors
+import kotlin.math.max
+import kotlin.math.min
+
+/**
+ * Quick preview: a PDF or EPUB opened from another app with "Open with" first shows up in a small
+ * sheet over that app, with its name, type, pages and size and its first page (or cover). Close
+ * goes back to the other app; Open goes on to the full reader. Settings > Opening files turns it off.
+ */
+class PreviewActivity : Activity() {
+
+    companion object {
+        fun intentFor(ctx: Context, src: Intent): Intent =
+            Intent(Intent.ACTION_VIEW).setClass(ctx, PreviewActivity::class.java)
+                .setDataAndType(src.data, src.type)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+
+    /** What the background load found. */
+    private class Loaded(
+        val name: String,
+        val format: String?,          // "pdf", "epub", or null when it isn't a book
+        val pages: Int = 0,
+        val size: Long = -1,
+        val image: Bitmap? = null,
+        val locked: Boolean = false,
+        val author: String? = null,
+        val error: String? = null,
+    )
+
+    private val io = Executors.newSingleThreadExecutor()
+    private lateinit var c: CalmColors
+    private lateinit var uri: Uri
+
+    private lateinit var root: FrameLayout
+    private lateinit var scrim: View
+    private lateinit var sheet: LinearLayout
+    private lateinit var titleView: TextView
+    private lateinit var metaView: TextView
+    private lateinit var pageHost: FrameLayout
+    private lateinit var openButton: View
+
+    private var loaded: Loaded? = null
+    private var cacheFile: File? = null
+    private var closing = false
+    private var topInset = 0
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        uri = intent.data ?: run { finish(); return }
+        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+        CalmType.init(this)
+        val night = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        c = CalmColors(night)
+        window.setDecorFitsSystemWindows(false)
+        window.isNavigationBarContrastEnforced = false
+        buildUi()
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { close() }
+        load()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        io.shutdownNow()
+        cacheFile?.delete()
+    }
+
+    // =====================================================================
+    // Layout
+    // =====================================================================
+
+    private fun buildUi() {
+        root = FrameLayout(this)
+        scrim = View(this).apply {
+            setBackgroundColor(Color.argb(92, 0, 0, 0))
+            alpha = 0f
+            setOnClickListener { close() }
+        }
+        root.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
+        val frame = MaxWidthFrame(this, dp(640))
+        sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            isClickable = true // taps on the sheet don't fall through to the scrim
+            val r = dpf(28f)
+            background = GradientDrawable().apply {
+                setColor(c.card)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+            soften(c, 10f)
+            setPaddingRelative(dp(22), dp(12), dp(22), dp(24))
+        }
+        frame.addView(sheet, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        root.addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
+
+        // drag handle
+        val handle = FrameLayout(this).apply {
+            addView(View(context).apply { background = roundRect(c.line, dpf(2f)) }, FrameLayout.LayoutParams(dp(40), dp(4), Gravity.CENTER))
+        }
+        sheet.addView(handle, LinearLayout.LayoutParams(MATCH_PARENT, dp(16)).apply { bottomMargin = dp(10) })
+
+        // name, details, "..." and close
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        titleView = calmText(uri.lastPathSegment?.substringAfterLast('/') ?: "", 19f, c.text, CalmType.semibold).apply {
+            maxLines = 1
+            ellipsize = TextUtils.TruncateAt.MIDDLE // keeps the ".pdf" end of a long name
+        }
+        metaView = calmText(" ", 13.5f, c.text2).apply { setPaddingRelative(0, dp(5), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        texts.addView(titleView)
+        texts.addView(metaView)
+        header.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        header.addView(circleButton(c, LineIcon.Kind.MORE, sizeDp = 44, raised = false) { showMenu() }.apply {
+            contentDescription = getString(R.string.preview_more)
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(12) })
+        header.addView(circleButton(c, LineIcon.Kind.CLOSE, sizeDp = 44, raised = false) { close() }.apply {
+            contentDescription = getString(R.string.preview_close)
+        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(10) })
+        sheet.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        // the first page (or the cover), with a spinner until it is drawn
+        pageHost = FrameLayout(this).apply {
+            background = roundRect(c.mist, dpf(16f))
+            clipToOutline = false
+        }
+        pageHost.addView(ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(c.accent) },
+            FrameLayout.LayoutParams(dp(36), dp(36), Gravity.CENTER))
+        sheet.addView(pageHost, LinearLayout.LayoutParams(MATCH_PARENT, pageBoxHeight()).apply { topMargin = dp(20) })
+
+        // Open: on to the full reader
+        val openRow = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        openButton = primaryButton(c, getString(R.string.preview_open), null) { openFully() }.apply { minimumWidth = dp(180) }
+        openRow.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        sheet.addView(openRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
+
+        dragToDismiss(handle)
+        dragToDismiss(texts)
+
+        setContentView(root)
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+            sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, dp(24) + b.bottom)
+            (frame.layoutParams as FrameLayout.LayoutParams).topMargin = b.top + dp(12)
+            topInset = b.top
+            insets
+        }
+
+        // slide up over the other app
+        sheet.translationY = resources.displayMetrics.heightPixels.toFloat()
+        sheet.post {
+            sheet.translationY = sheet.height.toFloat()
+            sheet.animate().translationY(0f).setDuration(280).setInterpolator(DecelerateInterpolator(2f)).start()
+            scrim.animate().alpha(1f).setDuration(220).start()
+        }
+    }
+
+    /** Height of the page area: most of a tall phone screen, less when it is held sideways. */
+    private fun pageBoxHeight(): Int {
+        val h = resources.displayMetrics.heightPixels
+        val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        return (h * if (landscape) 0.42f else 0.56f).toInt()
+    }
+
+    /** Pull the sheet down by its handle or title to close it. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun dragToDismiss(v: View) {
+        var downY = 0f
+        var dy = 0f
+        v.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downY = e.rawY; dy = 0f; sheet.animate().cancel(); true }
+                MotionEvent.ACTION_MOVE -> {
+                    dy = max(0f, e.rawY - downY)
+                    sheet.translationY = dy
+                    scrim.alpha = 1f - min(1f, dy / max(1, sheet.height))
+                    true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dy > sheet.height * 0.22f) close()
+                    else {
+                        sheet.animate().translationY(0f).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
+                        scrim.animate().alpha(1f).setDuration(180).start()
+                    }
+                    true
+                }
+                else -> false
+            }
+        }
+    }
+
+    private fun close() {
+        if (closing) return
+        closing = true
+        scrim.animate().alpha(0f).setDuration(180).start()
+        sheet.animate().translationY((sheet.height + dp(40)).toFloat()).setDuration(200)
+            .setInterpolator(DecelerateInterpolator())
+            .withEndAction { finish() }
+            .start()
+    }
+
+    // =====================================================================
+    // Loading
+    // =====================================================================
+
+    private fun load() {
+        val pageWidth = min(resources.displayMetrics.widthPixels, dp(640)) - dp(44)
+        io.execute {
+            val result = try {
+                read(pageWidth)
+            } catch (e: UserError) {
+                Loaded(name = name(), format = null, error = getString(e.res))
+            } catch (e: Throwable) {
+                Loaded(name = name(), format = null, error = getString(R.string.err_read_file))
+            }
+            runOnUiThread { if (!isDestroyed) show(result) }
+        }
+    }
+
+    private fun name(): String = Importer.displayName(this, uri) ?: uri.lastPathSegment ?: "?"
+
+    private fun size(): Long {
+        if (uri.scheme == "file") return uri.path?.let { File(it).length() } ?: -1
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cur ->
+                if (cur.moveToFirst() && !cur.isNull(0)) cur.getLong(0) else -1L
+            } ?: -1L
+        } catch (e: Exception) {
+            -1L
+        }
+    }
+
+    /** Background thread. Works out what the file is and draws its first page or cover. */
+    private fun read(pageWidth: Int): Loaded {
+        val name = name()
+        var size = size()
+        val head = ByteArray(1024)
+        var n = 0
+        (contentResolver.openInputStream(uri) ?: throw UserError(R.string.err_read_file)).use { inp ->
+            while (n < head.size) {
+                val k = inp.read(head, n, head.size - n)
+                if (k < 0) break
+                n += k
+            }
+        }
+        val headStr = String(head, 0, n, Charsets.ISO_8859_1)
+        if (!Importer.looksLikeBook(headStr)) throw UserError(R.string.err_not_supported)
+
+        if (headStr.contains("%PDF")) {
+            // straight from the other app when it hands over a seekable file; otherwise a private copy
+            val direct = try { contentResolver.openFileDescriptor(uri, "r") } catch (e: Exception) { null }
+            if (direct != null) {
+                if (size <= 0) size = direct.statSize
+                try {
+                    return renderPdf(direct, name, size, pageWidth)
+                } catch (e: SecurityException) {
+                    return Loaded(name, "pdf", size = size, locked = true)
+                } catch (e: Exception) {
+                    // not seekable (a pipe), or the like: fall back to a copy
+                }
+            }
+            val copy = copyToCache()
+            if (size <= 0) size = copy.length()
+            return try {
+                renderPdf(ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY), name, size, pageWidth)
+            } catch (e: SecurityException) {
+                Loaded(name, "pdf", size = size, locked = true)
+            }
+        }
+
+        // a zip: an EPUB, or not a book at all
+        val copy = copyToCache()
+        if (size <= 0) size = copy.length()
+        if (!EpubBook.looksLikeEpub(copy)) throw UserError(R.string.err_not_supported)
+        EpubBook.open(copy).use { e ->
+            val cover = e.coverBitmap(pageWidth)
+            return Loaded(
+                name = e.title.takeIf { it.isNotBlank() } ?: name,
+                format = "epub",
+                size = size,
+                image = cover,
+                author = e.author?.takeIf { it.isNotBlank() },
+            )
+        }
+    }
+
+    /** Renders page 1 of the PDF at [width] px and closes it again. */
+    private fun renderPdf(pfd: ParcelFileDescriptor, name: String, size: Long, width: Int): Loaded {
+        pfd.use {
+            PdfRenderer(pfd).use { r ->
+                val pages = r.pageCount
+                if (pages == 0) return Loaded(name, "pdf", pages = 0, size = size)
+                val bmp = r.openPage(0).use { pg ->
+                    val pw = max(1, pg.width)
+                    val ph = max(1, pg.height)
+                    val w = width.coerceIn(200, 1440)
+                    val h = (w.toLong() * ph / pw).toInt().coerceIn(1, 3 * w)
+                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+                        b.eraseColor(Color.WHITE)
+                        pg.render(b, null, Matrix().apply { setScale(w / pw.toFloat(), h / ph.toFloat()) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    }
+                }
+                return Loaded(name, "pdf", pages = pages, size = size, image = bmp)
+            }
+        }
+    }
+
+    private fun copyToCache(): File {
+        cacheFile?.let { if (it.exists()) return it }
+        val dir = File(cacheDir, "preview").apply { mkdirs() }
+        val f = File(dir, "preview-${System.nanoTime()}")
+        cacheFile = f
+        (contentResolver.openInputStream(uri) ?: throw UserError(R.string.err_read_file)).use { inp ->
+            FileOutputStream(f).use { out -> inp.copyTo(out, 256 * 1024) }
+        }
+        return f
+    }
+
+    // =====================================================================
+    // Showing it
+    // =====================================================================
+
+    private fun show(l: Loaded) {
+        loaded = l
+        titleView.text = l.name
+        val parts = ArrayList<String>()
+        when (l.format) {
+            "pdf" -> {
+                parts += getString(R.string.pdf_label)
+                if (l.locked) parts += getString(R.string.preview_locked)
+                else if (l.pages > 0) parts += resources.getQuantityString(R.plurals.pages_count, l.pages, l.pages)
+            }
+            "epub" -> {
+                parts += getString(R.string.epub_label)
+                l.author?.let { parts += it }
+            }
+        }
+        if (l.size > 0) parts += Formatter.formatShortFileSize(this, l.size)
+        metaView.text = parts.joinToString(" · ").ifEmpty { " " }
+
+        pageHost.removeAllViews()
+        val img = l.image
+        if (img != null) {
+            pageHost.background = null
+            val iv = ImageView(this).apply {
+                setImageBitmap(img)
+                adjustViewBounds = true
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                maxHeight = pageBoxHeight()
+                background = roundRect(Color.WHITE, dpf(6f))
+                clipToOutline = true
+                soften(c, 3f)
+            }
+            pageHost.addView(iv, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        } else {
+            // locked, no cover, or not readable: a badge and a line of text
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPaddingRelative(dp(28), 0, dp(28), 0)
+            }
+            val kind = when {
+                l.locked -> LineIcon.Kind.LOCK
+                l.error != null -> LineIcon.Kind.INFO
+                else -> LineIcon.Kind.BOOK
+            }
+            col.addView(iconBadge(c, kind, 64), LinearLayout.LayoutParams(dp(64), dp(64)))
+            val msg = when {
+                l.locked -> getString(R.string.preview_locked_body)
+                l.error != null -> l.error
+                else -> l.name
+            }
+            col.addView(calmText(msg, 14.5f, c.text2).apply { gravity = Gravity.CENTER_HORIZONTAL; setPaddingRelative(0, dp(14), 0, 0) })
+            pageHost.addView(col, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+        }
+        if (l.format == null) {
+            openButton.alpha = 0.5f
+            openButton.isEnabled = false
+            openButton.isClickable = false
+        }
+    }
+
+    // =====================================================================
+    // Actions
+    // =====================================================================
+
+    /** The full reader: the library adds the book (or finds it) and opens it where it was left. */
+    private fun openFully() {
+        if (closing || (loaded != null && loaded?.format == null)) return
+        closing = true
+        try {
+            startActivity(OpenActivity.toLibrary(this, intent))
+        } catch (_: Exception) {
+        }
+        finish()
+    }
+
+    private fun mime(): String = when (loaded?.format) {
+        "epub" -> "application/epub+zip"
+        "pdf" -> "application/pdf"
+        else -> intent.type ?: "application/pdf"
+    }
+
+    private fun showMenu() {
+        if (closing) return
+        val book = loaded?.format != null
+        val shareable = uri.scheme == "content"
+        val d = CalmDialog(this, c, sheet = true)
+        if (book) d.row(LineIcon.Kind.PLUS, getString(R.string.preview_add), getString(R.string.preview_add_sub)) { addToLibrary() }
+        if (shareable) {
+            d.row(LineIcon.Kind.SHARE, getString(R.string.preview_share)) { share() }
+            d.row(LineIcon.Kind.EXTERNAL, getString(R.string.preview_open_other)) { openElsewhere() }
+        }
+        if (!book && !shareable) return
+        d.show()
+    }
+
+    /** Keeps the book in the library without leaving the other app. */
+    private fun addToLibrary() {
+        io.execute {
+            val error = try {
+                Importer.importOne(this, uri); null
+            } catch (e: UserError) {
+                getString(e.res)
+            } catch (e: Exception) {
+                getString(R.string.err_read_file)
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (error == null) Notice.show(root, c, getString(R.string.preview_added), null, top = true, offsetPx = topInset)
+                else Notice.show(root, c, getString(R.string.couldnt_add), error, ok = false, top = true, offsetPx = topInset)
+            }
+        }
+    }
+
+    private fun share() {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(mime())
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        send.clipData = ClipData.newRawUri(null, uri)
+        try {
+            startActivity(Intent.createChooser(send, null))
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun openElsewhere() {
+        val view = Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, mime())
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(view, null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, OpenActivity::class.java)))
+        try {
+            startActivity(chooser)
+            finish()
+        } catch (_: Exception) {
+        }
+    }
+}
