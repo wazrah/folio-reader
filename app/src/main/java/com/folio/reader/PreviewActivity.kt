@@ -40,7 +40,8 @@ import kotlin.math.min
 
 /**
  * Quick preview: a PDF or EPUB opened from another app with "Open with" first shows up in a small
- * sheet over that app, with its name, type, pages and size and its first page (or cover). Close
+ * sheet over that app, with its name, type, pages and size, and its pages to scroll through and
+ * zoom (an EPUB shows its cover). Close
  * goes back to the other app; Open goes on to the full reader. Settings > Opening files turns it off.
  */
 class PreviewActivity : Activity() {
@@ -59,6 +60,7 @@ class PreviewActivity : Activity() {
         val pages: Int = 0,
         val size: Long = -1,
         val image: Bitmap? = null,
+        val pdf: PreviewPdf? = null,
         val locked: Boolean = false,
         val author: String? = null,
         val error: String? = null,
@@ -77,6 +79,7 @@ class PreviewActivity : Activity() {
     private lateinit var openButton: View
 
     private var loaded: Loaded? = null
+    private var pdf: PreviewPdf? = null
     private var cacheFile: File? = null
     private var closing = false
     private var topInset = 0
@@ -98,8 +101,11 @@ class PreviewActivity : Activity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        io.shutdownNow()
-        cacheFile?.delete()
+        pdf?.close()
+        io.shutdown()
+        // the copy (if any) goes once the renderer has let go of it
+        val copy = cacheFile
+        if (copy != null) Thread { try { io.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS) } catch (_: Exception) {}; copy.delete() }.start()
     }
 
     // =====================================================================
@@ -252,7 +258,9 @@ class PreviewActivity : Activity() {
             } catch (e: Throwable) {
                 Loaded(name = name(), format = null, error = getString(R.string.err_read_file))
             }
-            runOnUiThread { if (!isDestroyed) show(result) }
+            runOnUiThread {
+                if (isDestroyed) result.pdf?.close() else show(result)
+            }
         }
     }
 
@@ -291,7 +299,7 @@ class PreviewActivity : Activity() {
             if (direct != null) {
                 if (size <= 0) size = direct.statSize
                 try {
-                    return renderPdf(direct, name, size, pageWidth)
+                    return openPdf(direct, name, size)
                 } catch (e: SecurityException) {
                     return Loaded(name, "pdf", size = size, locked = true)
                 } catch (e: Exception) {
@@ -301,7 +309,7 @@ class PreviewActivity : Activity() {
             val copy = copyToCache()
             if (size <= 0) size = copy.length()
             return try {
-                renderPdf(ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY), name, size, pageWidth)
+                openPdf(ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY), name, size)
             } catch (e: SecurityException) {
                 Loaded(name, "pdf", size = size, locked = true)
             }
@@ -323,25 +331,11 @@ class PreviewActivity : Activity() {
         }
     }
 
-    /** Renders page 1 of the PDF at [width] px and closes it again. */
-    private fun renderPdf(pfd: ParcelFileDescriptor, name: String, size: Long, width: Int): Loaded {
-        pfd.use {
-            PdfRenderer(pfd).use { r ->
-                val pages = r.pageCount
-                if (pages == 0) return Loaded(name, "pdf", pages = 0, size = size)
-                val bmp = r.openPage(0).use { pg ->
-                    val pw = max(1, pg.width)
-                    val ph = max(1, pg.height)
-                    val w = width.coerceIn(200, 1440)
-                    val h = (w.toLong() * ph / pw).toInt().coerceIn(1, 3 * w)
-                    Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
-                        b.eraseColor(Color.WHITE)
-                        pg.render(b, null, Matrix().apply { setScale(w / pw.toFloat(), h / ph.toFloat()) }, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-                    }
-                }
-                return Loaded(name, "pdf", pages = pages, size = size, image = bmp)
-            }
-        }
+    /** Opens the PDF for the scrolling pages; it stays open until the preview closes. */
+    private fun openPdf(pfd: ParcelFileDescriptor, name: String, size: Long): Loaded {
+        val pdf = PreviewPdf.open(io, pfd)
+        if (isDestroyed) { pdf.close(); return Loaded(name, "pdf", size = size) }
+        return Loaded(name, "pdf", pages = pdf.pageCount, size = size, pdf = pdf.takeIf { it.pageCount > 0 })
     }
 
     private fun copyToCache(): File {
@@ -379,7 +373,12 @@ class PreviewActivity : Activity() {
 
         pageHost.removeAllViews()
         val img = l.image
-        if (img != null) {
+        if (l.pdf != null) {
+            // every page, scrolling, with pinch and double-tap zoom
+            pdf = l.pdf
+            pageHost.clipToOutline = true
+            pageHost.addView(PreviewPagesView(this, l.pdf, c), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        } else if (img != null) {
             pageHost.background = null
             val iv = ImageView(this).apply {
                 setImageBitmap(img)

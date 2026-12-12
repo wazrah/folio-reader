@@ -4,6 +4,14 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.7.6 (2026-12-11)
+
+### New
+- **Scroll and zoom in the quick preview.** A PDF with more than one page now scrolls through all of
+  its pages right in the preview sheet, with a small "3 / 12" label showing where you are.
+- **Pinch** with two fingers to zoom in and out, or **double-tap** to zoom in on a spot and double-tap
+  again to go back. When zoomed in, drag to move around the page; the text sharpens once you stop.
+
 ## 1.7.5 (2026-12-11)
 
 ### New
