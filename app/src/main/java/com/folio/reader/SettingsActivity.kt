@@ -17,7 +17,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 
-/** App settings: colours (light / dark / system), language, the Ask AI app, quick preview, saved passwords, about. */
+/** App settings: colours (light / dark / system), language, the Ask AI app, quick preview, default reading layout, saved passwords, about. */
 class SettingsActivity : Activity() {
 
     private lateinit var c: CalmColors
@@ -97,7 +97,35 @@ class SettingsActivity : Activity() {
         toggleRow(opening, getString(R.string.quick_preview), getString(R.string.quick_preview_sub), settings.quickPreview) { settings.quickPreview = it }
         content.addView(note(getString(R.string.opening_note)))
 
-        // 05. Privacy
+        // 05. Reading layout: the default for books that don't keep their own
+        section(getString(R.string.s_reading_layout))
+        subhead(getString(R.string.layout_pdf))
+        content.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollMode) 1 else 0) {
+            settings.scrollMode = it == 1
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        content.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pages.coerceIn(0, 3)) {
+            settings.pages = it
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        subhead(getString(R.string.layout_epub))
+        content.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.epubScroll) 1 else 0) {
+            settings.epubScroll = it == 1
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        content.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), settings.epubPages.coerceIn(0, 2)) {
+            settings.epubPages = it
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        content.addView(note(getString(R.string.layout_default_note)))
+        val own = Library.all(this).filter { it.ownLayout }
+        if (own.isNotEmpty()) {
+            val g = card()
+            (g.layoutParams as LinearLayout.LayoutParams).topMargin = dp(16)
+            actionRow(
+                g, LineIcon.Kind.BOOK, getString(R.string.layout_reset_all),
+                resources.getQuantityString(R.plurals.layout_own_count, own.size, own.size),
+                enabled = true,
+            ) { confirmResetLayouts(own) }
+        }
+
+        // 06. Privacy
         section(getString(R.string.s_privacy))
         val saved = Library.all(this).count { Secrets.has(this, it.id) }
         val privacy = card()
@@ -107,7 +135,7 @@ class SettingsActivity : Activity() {
             enabled = saved > 0,
         ) { confirmForgetAll() }
 
-        // 06. About
+        // 07. About
         section(getString(R.string.s_about))
         val about = card()
         val version = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
@@ -156,6 +184,26 @@ class SettingsActivity : Activity() {
         lm.applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
     }
 
+    /** Every book that keeps its own layout goes back to following the default. */
+    private fun confirmResetLayouts(books: List<Book>) {
+        CalmDialog(this, c)
+            .badge(LineIcon.Kind.BOOK)
+            .title(getString(R.string.layout_reset_title))
+            .message(getString(R.string.layout_reset_body))
+            .actions(getString(R.string.cancel), primary = getString(R.string.layout_reset), primaryIcon = null) {
+                for (b in books) {
+                    // read again: the stored copy is the one to change
+                    val fresh = Library.get(this, b.id) ?: continue
+                    fresh.scrollOverride = null
+                    fresh.pagesOverride = null
+                    Library.save(this, fresh)
+                }
+                build()
+                root.post { Notice.show(root, c, getString(R.string.layouts_reset), null, offsetPx = bottomInset) }
+            }
+            .show()
+    }
+
     private fun confirmForgetAll() {
         CalmDialog(this, c)
             .badge(LineIcon.Kind.KEY)
@@ -179,6 +227,11 @@ class SettingsActivity : Activity() {
         content.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
             topMargin = dp(30); bottomMargin = dp(14)
         })
+    }
+
+    private fun subhead(text: String) {
+        content.addView(calmText(text, 13.5f, c.text, CalmType.medium).apply { setPaddingRelative(dp(4), 0, 0, 0) },
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (content.getChildAt(content.childCount - 1) is Segmented) 20 else 0); bottomMargin = dp(10) })
     }
 
     private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPaddingRelative(dp(4), dp(10), dp(4), 0) }

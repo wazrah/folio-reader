@@ -219,7 +219,7 @@
     <string name="s_ai">03.  اسأل الذكاء الاصطناعي</string>
     <string name="ai_note">يرسل زر النجمة على النص المحدد سؤالًا إلى هذا التطبيق ويفتح فيه محادثة جديدة. يجيب التطبيق باستخدام حسابك فيه: لا حاجة إلى مفتاح API، ويبقى Folio نفسه دون اتصال بالإنترنت.</string>
     <string name="ai_not_installed">غير مثبّت</string>
-    <string name="s_privacy">05.  الخصوصية</string>
+    <string name="s_privacy">06.  الخصوصية</string>
     <string name="forget_all_pw">حذف جميع كلمات المرور المحفوظة</string>
     <plurals name="saved_count">
         <item quantity="zero">لا توجد كتب محفوظة</item>
@@ -234,7 +234,7 @@
     <string name="forget_all_body">ستطلب الكتب المقفلة كلمة مرورها مجددًا عند فتحها في المرة القادمة.</string>
     <string name="forget">حذف</string>
     <string name="passwords_forgotten">حُذفت كلمات المرور</string>
-    <string name="s_about">06.  حول التطبيق</string>
+    <string name="s_about">07.  حول التطبيق</string>
     <string name="version">الإصدار %1$s</string>
     <string name="about_body">يحتفظ Folio بكل شيء على هذا الهاتف، بلا حساب ولا إعلانات ولا اتصال بالإنترنت.</string>
     <!-- bookmarks and highlights -->
@@ -320,4 +320,28 @@
     <string name="quick_preview">معاينة سريعة</string>
     <string name="quick_preview_sub">تظهر ملفات PDF وEPUB المفتوحة من التطبيقات الأخرى في معاينة صغيرة أولًا</string>
     <string name="opening_note">عند إيقافها، ينقلك «فتح باستخدام» إلى الكتاب في Folio مباشرة.</string>
+    <!-- طريقة العرض لكل كتاب -->
+    <string name="s_reading_layout">05.  طريقة العرض</string>
+    <string name="layout_pdf">PDF</string>
+    <string name="layout_epub">EPUB</string>
+    <string name="layout_default_note">الطريقة الافتراضية لكل الكتب. الكتاب الذي تغيّر طريقة عرضه أثناء القراءة يحتفظ بطريقته الخاصة، فيمكن أن يكون كتاب بالتمرير المتواصل وآخر بصفحتين.</string>
+    <string name="layout_reset_all">إرجاع كل الكتب إلى الطريقة الافتراضية</string>
+    <plurals name="layout_own_count">
+        <item quantity="zero">لا توجد كتب بطريقة خاصة</item>
+        <item quantity="one">كتاب واحد له طريقة عرض خاصة</item>
+        <item quantity="two">كتابان لهما طريقة عرض خاصة</item>
+        <item quantity="few">%d كتب لها طريقة عرض خاصة</item>
+        <item quantity="many">%d كتابًا لها طريقة عرض خاصة</item>
+        <item quantity="other">%d كتاب لها طريقة عرض خاصة</item>
+    </plurals>
+    <string name="layout_reset_title">استخدام الطريقة الافتراضية لكل الكتب؟</string>
+    <string name="layout_reset_body">الكتب التي لها طريقة عرض خاصة ستفتح بالطريقة الافتراضية من الآن.</string>
+    <string name="layout_reset">استخدم الافتراضي</string>
+    <string name="layouts_reset">كل الكتب تستخدم الطريقة الافتراضية.</string>
+    <string name="layout_follows_default">هذا الكتاب يستخدم طريقة العرض الافتراضية من الإعدادات. غيّرها هنا لتحتفظ بطريقة خاصة لهذا الكتاب فقط.</string>
+    <string name="layout_own">محفوظة لهذا الكتاب</string>
+    <string name="layout_own_sub">يفتح هذا الكتاب بهذه الطريقة دائمًا. الكتب الأخرى تستخدم الطريقة الافتراضية.</string>
+    <string name="layout_use_default">استخدم الافتراضي</string>
+    <string name="layout_make_default">اجعلها افتراضية</string>
+    <string name="layout_now_default">أصبحت هذه طريقة العرض الافتراضية.</string>
 </resources>
