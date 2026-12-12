@@ -49,7 +49,17 @@ class Book(
     var endPage: Int = -1,
     /** The reader changed the title or author: the book's own are not put back when it opens. */
     var named: Boolean = false,
+    /**
+     * This book's own layout, set when the reader changes it while reading: continuous scroll on/off
+     * and pages side by side (the same values as [Settings.pages] / [Settings.epubPages]).
+     * null = follow the default layout in Settings. The two are always set and cleared together.
+     */
+    var scrollOverride: Boolean? = null,
+    var pagesOverride: Int? = null,
 ) {
+    /** The book keeps its own layout instead of the default one. */
+    val ownLayout get() = scrollOverride != null || pagesOverride != null
+
     val trim get() = trimLevel > 0
     val isEpub get() = format == "epub"
     val progress: Float get() = if (isEpub) progressValue else if (pageCount <= 0) 0f else (maxOf(page, endPage) + 1f) / pageCount
@@ -65,6 +75,8 @@ class Book(
         chapterTitle?.let { put("chapterTitle", it) }
         author?.let { put("author", it) }
         if (named) put("named", true)
+        scrollOverride?.let { put("scrollOverride", it) }
+        pagesOverride?.let { put("pagesOverride", it) }
     }.toString()
 
     companion object {
@@ -92,6 +104,8 @@ class Book(
                 author = o.optString("author").ifEmpty { null },
                 endPage = o.optInt("endPage", -1),
                 named = o.optBoolean("named"),
+                scrollOverride = if (o.has("scrollOverride")) o.optBoolean("scrollOverride") else null,
+                pagesOverride = if (o.has("pagesOverride")) o.optInt("pagesOverride") else null,
             )
         } catch (e: Exception) {
             null
@@ -190,6 +204,27 @@ class Settings(c: Context) {
     var epubPages: Int
         get() = p.getInt("epubPages", 0)
         set(v) = p.edit().putInt("epubPages", v).apply()
+
+    // ---- Layout per book ----
+    /** Continuous scroll for this book: its own choice, or the default for its format. */
+    fun scrollFor(b: Book): Boolean = b.scrollOverride ?: if (b.isEpub) epubScroll else scrollMode
+    /** Pages side by side (PDF) or columns (EPUB) for this book: its own choice, or the default. */
+    fun pagesFor(b: Book): Int = b.pagesOverride ?: if (b.isEpub) epubPages else pages
+
+    /** Keep [scroll] and [pages] as this book's own layout (the caller saves the book). */
+    fun pin(b: Book, scroll: Boolean = scrollFor(b), pages: Int = pagesFor(b)) {
+        b.scrollOverride = scroll
+        b.pagesOverride = pages
+    }
+
+    /** Make this book's layout the default for every book of its format, and let it follow it. */
+    fun makeDefault(b: Book) {
+        val s = scrollFor(b)
+        val n = pagesFor(b)
+        if (b.isEpub) { epubScroll = s; epubPages = n } else { scrollMode = s; pages = n }
+        b.scrollOverride = null
+        b.pagesOverride = null
+    }
 
     /** Which app "Ask" hands picked text to: an [AiApp] ordinal (0 Claude, 1 ChatGPT, 2 Gemini). */
     var aiApp: Int

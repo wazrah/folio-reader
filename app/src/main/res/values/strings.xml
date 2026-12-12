@@ -205,7 +205,7 @@
     <string name="s_ai">03.  Ask AI</string>
     <string name="ai_note">The star button on picked text sends a question to this app and opens a new chat there. It answers with your own account in that app: no API key, and Folio itself stays offline.</string>
     <string name="ai_not_installed">Not installed</string>
-    <string name="s_privacy">05.  Privacy</string>
+    <string name="s_privacy">06.  Privacy</string>
     <string name="forget_all_pw">Forget all saved passwords</string>
     <plurals name="saved_count">
         <item quantity="one">Saved for %d book</item>
@@ -216,7 +216,7 @@
     <string name="forget_all_body">Locked books will ask for their password again the next time you open them.</string>
     <string name="forget">Forget</string>
     <string name="passwords_forgotten">Passwords forgotten</string>
-    <string name="s_about">06.  About</string>
+    <string name="s_about">07.  About</string>
     <string name="version">Version %1$s</string>
     <string name="about_body">Folio keeps everything on this phone — no account, no ads, no internet access.</string>
     <!-- bookmarks and highlights -->
@@ -299,4 +299,24 @@
     <string name="quick_preview">Quick preview</string>
     <string name="quick_preview_sub">PDFs and EPUBs opened from other apps show a small preview first</string>
     <string name="opening_note">With it off, “Open with” goes straight to the book in Folio.</string>
+    <!-- Layout per book -->
+    <string name="s_reading_layout">05.  Reading layout</string>
+    <string name="layout_pdf">PDF</string>
+    <string name="layout_epub">EPUB</string>
+    <string name="layout_default_note">The default for every book. A book whose layout you change while reading keeps its own, so one book can scroll while another shows two pages.</string>
+    <string name="layout_reset_all">Put all books back on the default</string>
+    <plurals name="layout_own_count">
+        <item quantity="one">%d book has its own layout</item>
+        <item quantity="other">%d books have their own layout</item>
+    </plurals>
+    <string name="layout_reset_title">Use the default for all books?</string>
+    <string name="layout_reset_body">Books that keep their own layout will open with the default layout from now on.</string>
+    <string name="layout_reset">Use default</string>
+    <string name="layouts_reset">All books use the default layout.</string>
+    <string name="layout_follows_default">This book uses your default layout from Settings. Change it here to keep a layout just for this book.</string>
+    <string name="layout_own">Kept for this book</string>
+    <string name="layout_own_sub">This book opens this way every time. Other books use your default.</string>
+    <string name="layout_use_default">Use default</string>
+    <string name="layout_make_default">Make default</string>
+    <string name="layout_now_default">This is now your default layout.</string>
 </resources>

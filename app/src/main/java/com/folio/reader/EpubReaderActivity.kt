@@ -270,8 +270,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             font = settings.epubFont
             spacing = settings.epubSpacing
             margins = settings.epubMargins
-            scroll = settings.epubScroll
-            pagesSetting = settings.epubPages
+            scroll = settings.scrollFor(book)
+            pagesSetting = settings.pagesFor(book)
             rtl = book.rtl
             turnStyle = settings.turnStyle
             paper = look.paper
@@ -656,14 +656,18 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         col.addView(note(getString(R.string.text_note)))
 
         section(col, getString(R.string.e_s_layout))
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.epubScroll) 1 else 0) {
-            settings.epubScroll = it == 1; reconfigure()
+        // Layout and columns are kept for this book (the default lives in Settings).
+        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.scrollFor(book)) 1 else 0) {
+            settings.pin(book, scroll = it == 1); Library.save(this, book); reconfigure(); showLayoutStatus()
         })
         section(col, getString(R.string.e_s_columns))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), settings.epubPages.coerceIn(0, 2)) {
-            settings.epubPages = it; reconfigure()
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), settings.pagesFor(book).coerceIn(0, 2)) {
+            settings.pin(book, pages = it); Library.save(this, book); reconfigure(); showLayoutStatus()
         })
         col.addView(note(getString(R.string.columns_note)))
+        layoutStatusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(layoutStatusBox)
+        showLayoutStatus()
 
         section(col, getString(R.string.e_s_page_turn))
         col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
@@ -732,6 +736,35 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             contentDescription = getString(R.string.bigger_text)
         })
         return row
+    }
+
+    private var layoutStatusBox: LinearLayout? = null
+
+    /** "Kept for this book" with Use default / Make default, or a line saying it follows the default. */
+    private fun showLayoutStatus() {
+        val box = layoutStatusBox ?: return
+        box.removeAllViews()
+        box.addView(layoutStatus(c, book.ownLayout,
+            onUseDefault = {
+                book.scrollOverride = null
+                book.pagesOverride = null
+                Library.save(this, book)
+                reconfigure()
+                rebuildPanelKeepingScroll()
+            },
+            onMakeDefault = {
+                settings.makeDefault(book)
+                Library.save(this, book)
+                rebuildPanelKeepingScroll()
+                Notice.show(root, c, getString(R.string.layout_now_default), top = true, offsetPx = insetT + if (menuShown) dp(76) else 0)
+            },
+        ))
+    }
+
+    private fun rebuildPanelKeepingScroll() {
+        val y = panel?.scrollY ?: 0
+        rebuildPanel()
+        panel?.post { panel?.scrollTo(0, y) }
     }
 
     private fun section(col: LinearLayout, title: String) {

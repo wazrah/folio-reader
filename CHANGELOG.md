@@ -4,6 +4,18 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.7.7 (2026-12-12)
+
+### New
+- **Each book remembers its layout.** Switch a book to continuous scroll, or to two pages side by
+  side, in the **Aa** panel and that book opens the same way next time. Other books are not changed.
+- **A default layout in Settings.** The new **Reading layout** section sets how books open when they
+  don't keep their own: book pages or continuous scroll, and pages side by side (PDF) or columns (EPUB).
+- Under the layout choices in **Aa**, a book with its own layout says **Kept for this book**, with
+  **Use default** to go back to the Settings layout and **Make default** to use its layout for every book.
+- Settings can put **all books back on the default** at once.
+- Books you already have keep opening the way they do today until you change one.
+
 ## 1.7.6 (2026-12-11)
 
 ### New

@@ -552,8 +552,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         look = Themes.look(settings)
         reader.setLook(look, settings.grayscale, settings.texture)
         reader.turnStyle = settings.turnStyle
-        reader.setScrollMode(settings.scrollMode)
-        reader.setPagesSetting(settings.pages)
+        reader.setScrollMode(settings.scrollFor(book))
+        reader.setPagesSetting(settings.pagesFor(book))
         reader.setBookOptions(book.rtl, book.coverAlone)
         applyKeepScreen()
         applyWindowColors()
@@ -1128,18 +1128,26 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
         // 02. Layout
         section(col, getString(R.string.s_layout))
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollMode) 1 else 0) {
-            settings.scrollMode = it == 1
+        // Layout and pages side by side are kept for this book (the default lives in Settings).
+        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollFor(book)) 1 else 0) {
+            settings.pin(book, scroll = it == 1)
+            Library.save(this, book)
             reader.setScrollMode(it == 1)
+            showLayoutStatus()
         })
 
         // 03. Pages side by side
         section(col, getString(R.string.s_side_by_side))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pages.coerceIn(0, 3)) {
-            settings.pages = it
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pagesFor(book).coerceIn(0, 3)) {
+            settings.pin(book, pages = it)
+            Library.save(this, book)
             reader.setPagesSetting(it)
+            showLayoutStatus()
         })
         col.addView(note(getString(R.string.side_by_side_note)))
+        layoutStatusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(layoutStatusBox)
+        showLayoutStatus()
 
         // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
         section(col, getString(R.string.s_page_turn))
@@ -1194,6 +1202,30 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
         toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+    }
+
+    private var layoutStatusBox: LinearLayout? = null
+
+    /** "Kept for this book" with Use default / Make default, or a line saying it follows the default. */
+    private fun showLayoutStatus() {
+        val box = layoutStatusBox ?: return
+        box.removeAllViews()
+        box.addView(layoutStatus(c, book.ownLayout,
+            onUseDefault = {
+                book.scrollOverride = null
+                book.pagesOverride = null
+                Library.save(this, book)
+                reader.setScrollMode(settings.scrollFor(book))
+                reader.setPagesSetting(settings.pagesFor(book))
+                rebuildPanelKeepingScroll()
+            },
+            onMakeDefault = {
+                settings.makeDefault(book)
+                Library.save(this, book)
+                rebuildPanelKeepingScroll()
+                notice(getString(R.string.layout_now_default))
+            },
+        ))
     }
 
     private var swatchRow: HorizontalScrollView? = null
