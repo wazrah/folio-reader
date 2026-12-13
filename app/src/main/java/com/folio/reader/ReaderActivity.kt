@@ -1129,22 +1129,29 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         // 02. Layout
         section(col, getString(R.string.s_layout))
         // Layout and pages side by side are kept for this book (the default lives in Settings).
+        // Pages side by side only means something in Book pages, so it is hidden in continuous scroll.
+        val sideBySide = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
+        }
         col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollFor(book)) 1 else 0) {
             settings.pin(book, scroll = it == 1)
             Library.save(this, book)
             reader.setScrollMode(it == 1)
+            sideBySide.visibility = if (it == 1) View.GONE else View.VISIBLE
             showLayoutStatus()
         })
 
         // 03. Pages side by side
-        section(col, getString(R.string.s_side_by_side))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pagesFor(book).coerceIn(0, 3)) {
+        col.addView(sideBySide, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        section(sideBySide, getString(R.string.s_side_by_side))
+        sideBySide.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pagesFor(book).coerceIn(0, 3)) {
             settings.pin(book, pages = it)
             Library.save(this, book)
             reader.setPagesSetting(it)
             showLayoutStatus()
         })
-        col.addView(note(getString(R.string.side_by_side_note)))
+        sideBySide.addView(note(getString(R.string.side_by_side_note)))
         layoutStatusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(layoutStatusBox)
         showLayoutStatus()

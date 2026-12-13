@@ -4,6 +4,13 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.7.8 (2026-12-13)
+
+### Fixed
+- **Page options only show when they matter.** Auto / 1 / 2 / Folio (PDF) and the columns choice
+  (EPUB) now hide when continuous scroll is picked, since they do nothing there, and come back as
+  soon as you pick book pages. This applies in the **Aa** panel and in Settings > Reading layout.
+
 ## 1.7.7 (2026-12-12)
 
 ### New
