@@ -100,19 +100,24 @@ class SettingsActivity : Activity() {
         // 05. Reading layout: the default for books that don't keep their own
         section(getString(R.string.s_reading_layout))
         subhead(getString(R.string.layout_pdf))
+        // Pages side by side (Auto / 1 / 2 / Folio) only apply to book pages, so they hide in scroll mode.
+        val pdfPages = Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pages.coerceIn(0, 3)) {
+            settings.pages = it
+        }.apply { visibility = if (settings.scrollMode) View.GONE else View.VISIBLE }
         content.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollMode) 1 else 0) {
             settings.scrollMode = it == 1
+            pdfPages.visibility = if (it == 1) View.GONE else View.VISIBLE
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        content.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pages.coerceIn(0, 3)) {
-            settings.pages = it
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        content.addView(pdfPages, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         subhead(getString(R.string.layout_epub))
+        val epubPages = Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), settings.epubPages.coerceIn(0, 2)) {
+            settings.epubPages = it
+        }.apply { visibility = if (settings.epubScroll) View.GONE else View.VISIBLE }
         content.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.epubScroll) 1 else 0) {
             settings.epubScroll = it == 1
+            epubPages.visibility = if (it == 1) View.GONE else View.VISIBLE
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        content.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), settings.epubPages.coerceIn(0, 2)) {
-            settings.epubPages = it
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        content.addView(epubPages, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         content.addView(note(getString(R.string.layout_default_note)))
         val own = Library.all(this).filter { it.ownLayout }
         if (own.isNotEmpty()) {
