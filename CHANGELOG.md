@@ -4,6 +4,30 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.1 (2026-12-14)
+
+### New
+- **Tap the page number to jump.** One tap on the page number opens a small page selector: the
+  small "Page 42 of 318" at the bottom while you read (no need to open the menu first), or the page
+  label in the bottom card. The number pad comes up with the current page already picked, so you
+  just type the new page and press **Go**. **First page** and **Last page** jump straight there.
+  A number past the last page shows a short hint instead of silently jumping to the end. Swiping and
+  the slider work as before. PDF only (the EPUB reader shows the chapter there).
+
+## 1.8.0 (2026-12-14)
+
+### New
+- **Spanish and French.** Folio's whole interface is now in English, Arabic, Spanish and French.
+- **Follows your phone's language.** Folio uses the phone's language when it has it (English
+  otherwise), unless you pick another one in Settings > Language. Each language is listed in its own
+  name with its name in your current language underneath, and the same choice appears in the phone's
+  Settings > Apps > Folio > Language.
+
+### Changed
+- **No more "Kept for this book" note in Aa.** The note with **Use default** and **Make default**
+  under the layout choices is gone. Each book still quietly remembers its own layout, and Settings >
+  Reading layout still sets the default and can put all books back on it.
+
 ## 1.7.8 (2026-12-13)
 
 ### Fixed

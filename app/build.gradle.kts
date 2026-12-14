@@ -11,8 +11,8 @@ android {
         applicationId = "com.folio.reader"
         minSdk = 35
         targetSdk = 35
-        versionCode = 20
-        versionName = "1.7.8"
+        versionCode = 22
+        versionName = "1.8.1"
     }
 
     buildTypes {
@@ -20,6 +20,10 @@ android {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName("debug")
         }
+    }
+    androidResources {
+        // Builds the per-app language list (Settings > Apps > Folio > Language) from res/values-*.
+        generateLocaleConfig = true
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

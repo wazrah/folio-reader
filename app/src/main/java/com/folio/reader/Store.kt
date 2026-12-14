@@ -217,15 +217,6 @@ class Settings(c: Context) {
         b.pagesOverride = pages
     }
 
-    /** Make this book's layout the default for every book of its format, and let it follow it. */
-    fun makeDefault(b: Book) {
-        val s = scrollFor(b)
-        val n = pagesFor(b)
-        if (b.isEpub) { epubScroll = s; epubPages = n } else { scrollMode = s; pages = n }
-        b.scrollOverride = null
-        b.pagesOverride = null
-    }
-
     /** Which app "Ask" hands picked text to: an [AiApp] ordinal (0 Claude, 1 ChatGPT, 2 Gemini). */
     var aiApp: Int
         get() = p.getInt("aiApp", 0)

@@ -107,6 +107,10 @@
     <string name="page_number">Page number</string>
     <string name="pages_range">Pages %1$d – %2$d</string>
     <string name="go">Go</string>
+    <string name="of_pages">of %1$d</string>
+    <string name="first_page">First page</string>
+    <string name="last_page">Last page</string>
+    <string name="page_out_of_range">Type a number from 1 to %1$d</string>
     <string name="s_page_colour">01.  Page colour</string>
     <string name="warmth">Warmth</string>
     <string name="dim">Dim</string>
@@ -202,6 +206,8 @@
     <string name="lang_system_sub">Follow the phone\'s language</string>
     <string name="lang_en" translatable="false">English</string>
     <string name="lang_ar" translatable="false">العربية</string>
+    <string name="lang_es" translatable="false">Español</string>
+    <string name="lang_fr" translatable="false">Français</string>
     <string name="s_ai">03.  Ask AI</string>
     <string name="ai_note">The star button on picked text sends a question to this app and opens a new chat there. It answers with your own account in that app: no API key, and Folio itself stays offline.</string>
     <string name="ai_not_installed">Not installed</string>
@@ -313,10 +319,4 @@
     <string name="layout_reset_body">Books that keep their own layout will open with the default layout from now on.</string>
     <string name="layout_reset">Use default</string>
     <string name="layouts_reset">All books use the default layout.</string>
-    <string name="layout_follows_default">This book uses your default layout from Settings. Change it here to keep a layout just for this book.</string>
-    <string name="layout_own">Kept for this book</string>
-    <string name="layout_own_sub">This book opens this way every time. Other books use your default.</string>
-    <string name="layout_use_default">Use default</string>
-    <string name="layout_make_default">Make default</string>
-    <string name="layout_now_default">This is now your default layout.</string>
 </resources>

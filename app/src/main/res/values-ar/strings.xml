@@ -123,6 +123,10 @@
     <string name="page_number">رقم الصفحة</string>
     <string name="pages_range">الصفحات %1$d – %2$d</string>
     <string name="go">انتقال</string>
+    <string name="of_pages">من %1$d</string>
+    <string name="first_page">الصفحة الأولى</string>
+    <string name="last_page">الصفحة الأخيرة</string>
+    <string name="page_out_of_range">اكتب رقمًا من 1 إلى %1$d</string>
     <string name="s_page_colour">01.  لون الصفحة</string>
     <string name="warmth">الدفء</string>
     <string name="dim">التعتيم</string>
@@ -338,10 +342,4 @@
     <string name="layout_reset_body">الكتب التي لها طريقة عرض خاصة ستفتح بالطريقة الافتراضية من الآن.</string>
     <string name="layout_reset">استخدم الافتراضي</string>
     <string name="layouts_reset">كل الكتب تستخدم الطريقة الافتراضية.</string>
-    <string name="layout_follows_default">هذا الكتاب يستخدم طريقة العرض الافتراضية من الإعدادات. غيّرها هنا لتحتفظ بطريقة خاصة لهذا الكتاب فقط.</string>
-    <string name="layout_own">محفوظة لهذا الكتاب</string>
-    <string name="layout_own_sub">يفتح هذا الكتاب بهذه الطريقة دائمًا. الكتب الأخرى تستخدم الطريقة الافتراضية.</string>
-    <string name="layout_use_default">استخدم الافتراضي</string>
-    <string name="layout_make_default">اجعلها افتراضية</string>
-    <string name="layout_now_default">أصبحت هذه طريقة العرض الافتراضية.</string>
 </resources>

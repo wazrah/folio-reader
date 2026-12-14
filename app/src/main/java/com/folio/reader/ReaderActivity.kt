@@ -11,7 +11,10 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
+import android.text.Editable
+import android.text.InputFilter
 import android.text.InputType
+import android.text.TextWatcher
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
@@ -35,6 +38,7 @@ import java.text.DateFormat
 import java.text.Normalizer
 import java.util.Date
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 class ReaderActivity : Activity(), ReaderView.Listener {
@@ -401,6 +405,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         setMenu(!menuShown)
     }
 
+    override fun onPageLabelTap() {
+        goToDialog()
+    }
+
     // =====================================================================
     // Chrome: floating top card, bottom card and the "Aa" sheet
     // =====================================================================
@@ -459,9 +467,18 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             isClickable = true
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        pageLabel = calmText("", 15f, c.text, CalmType.medium)
+        // the page label is a button too: one tap opens the page selector
+        pageLabel = calmText("", 15f, c.text, CalmType.medium).apply {
+            maxLines = 1
+            setPaddingRelative(dp(10), dp(9), dp(10), dp(9))
+            pressable(c, dpf(100f))
+            setOnClickListener { goToDialog() }
+            contentDescription = getString(R.string.go_to_page)
+        }
         pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(10), 0, dp(10), 0) }
-        row.addView(pageLabel, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        val labelBox = FrameLayout(this)
+        labelBox.addView(pageLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = -dp(10) })
+        row.addView(labelBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(pctLabel)
         row.addView(circleButton(c, LineIcon.Kind.PAGE, sizeDp = 48, raised = false) { goToDialog() }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
@@ -719,21 +736,123 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
     }
 
+    /**
+     * The page selector: a small sheet with a number box (the current page already picked, so
+     * typing replaces it), First page / Last page, and Go. Opened by a tap on the page number,
+     * in the bottom card or in the small label at the bottom while reading.
+     */
     private fun goToDialog() {
-        val pill = InputPill(this, c, LineIcon.Kind.PAGE, getString(R.string.page_number), null)
-        pill.edit.inputType = InputType.TYPE_CLASS_NUMBER
-        pill.edit.imeOptions = EditorInfo.IME_ACTION_GO
-        val dlg = CalmDialog(this, c).badge(LineIcon.Kind.PAGE).title(getString(R.string.go_to_page)).message(getString(R.string.pages_range, 1, book.pageCount))
-        dlg.add(pill, 20)
-        val go = {
-            pill.edit.text.toString().toIntOrNull()?.let { reader.goTo((it - 1).coerceIn(0, max(0, book.pageCount - 1))) }
-            dlg.dismiss()
+        if (doc == null || book.pageCount <= 0 || !::reader.isInitialized) return
+        val total = book.pageCount
+        val dlg = CalmDialog(this, c, sheet = true)
+        val errColor = if (c.dark) 0xFFD99A80.toInt() else 0xFFA2583F.toInt()
+
+        // header: badge, "Go to page" + range, close
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        head.addView(iconBadge(c, LineIcon.Kind.PAGE, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(14), 0, dp(8), 0) }
+        col.addView(calmText(getString(R.string.go_to_page), 19f, c.text, CalmType.semibold).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
+        col.addView(calmText(getString(R.string.pages_range, 1, total), 13f, c.text2).apply { setPaddingRelative(0, dp(2), 0, 0) })
+        head.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        head.addView(FrameLayout(this).apply {
+            addView(icon(LineIcon.Kind.CLOSE, c.text2, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+            pressable(c, dpf(22f))
+            contentDescription = getString(R.string.cancel)
+            setOnClickListener { dlg.dismiss() }
+        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        dlg.add(head, 0)
+
+        // the number box: "42 | of 318"
+        val fieldBg = if (c.dark) c.bg else 0xFFFFFFFF.toInt()
+        val field = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            minimumHeight = dp(76)
+            background = roundRect(fieldBg, dpf(22f), c.accent, dp(2))
+            setPaddingRelative(dp(16), 0, dp(16), 0)
         }
-        dlg.actions(getString(R.string.cancel), primary = getString(R.string.go), autoDismiss = false) { go() }
-        pill.edit.setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_GO) { go(); true } else false }
-        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
+        val edit = android.widget.EditText(this).apply {
+            background = null
+            textSize = 36f
+            typeface = CalmType.semibold
+            setTextColor(c.text)
+            setHintTextColor(c.text3)
+            hint = (min(max(first, 0), total - 1) + 1).toString()
+            isSingleLine = true
+            gravity = Gravity.CENTER
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
+            filters = arrayOf(InputFilter.LengthFilter(total.toString().length + 1))
+            textDirection = View.TEXT_DIRECTION_LTR
+            highlightColor = Themes.withAlpha(c.accent, 70)
+            minEms = 2
+            setPadding(dp(4), dp(8), dp(4), dp(8))
+            setText((min(max(first, 0), total - 1) + 1).toString())
+            setSelectAllOnFocus(true)
+            contentDescription = getString(R.string.page_number)
+        }
+        field.addView(edit, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        field.addView(calmText(getString(R.string.of_pages, total), 17f, c.text2, CalmType.medium).apply {
+            setPaddingRelative(dp(6), dp(6), 0, 0)
+        })
+        dlg.add(field, 16)
+        val err = calmText(getString(R.string.page_out_of_range, total), 13f, errColor).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        dlg.add(err, 8)
+
+        val jump = { page: Int -> reader.goTo(page.coerceIn(0, max(0, total - 1))); dlg.dismiss() }
+
+        // First page / Last page
+        fun chip(label: String, kind: LineIcon.Kind, iconFirst: Boolean, onClick: () -> Unit) = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = roundRect(android.graphics.Color.TRANSPARENT, dpf(100f), c.outline, dp(1))
+            setPaddingRelative(dp(12), dp(10), dp(12), dp(10))
+            val ic = icon(kind, c.text, 16)
+            val tx = calmText(label, 14f, c.text, CalmType.medium).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+            val icLp = LinearLayout.LayoutParams(dp(16), dp(16))
+            if (iconFirst) { addView(ic, icLp.apply { marginEnd = dp(8) }); addView(tx) } else { addView(tx); addView(ic, icLp.apply { marginStart = dp(8) }) }
+            pressable(c, dpf(100f))
+            setOnClickListener { onClick() }
+        }
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        chips.addView(chip(getString(R.string.first_page), LineIcon.Kind.FIRST, true) { jump(0) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
+        chips.addView(chip(getString(R.string.last_page), LineIcon.Kind.LAST, false) { jump(total - 1) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
+        dlg.add(chips, 12)
+
+        // Go
+        fun typed(): Int? = edit.text.toString().trim().toIntOrNull()
+        val goBtn = primaryButton(c, getString(R.string.go)) { typed()?.takeIf { it in 1..total }?.let { jump(it - 1) } }
+        dlg.add(goBtn, 14)
+
+        fun refresh() {
+            val s = edit.text.toString().trim()
+            val n = typed()
+            val bad = s.isNotEmpty() && (n == null || n !in 1..total)
+            err.visibility = if (bad) View.VISIBLE else View.GONE
+            field.background = roundRect(fieldBg, dpf(22f), if (bad) errColor else c.accent, dp(2))
+            val ok = n != null && n in 1..total
+            goBtn.isEnabled = ok
+            goBtn.alpha = if (ok) 1f else 0.45f
+        }
+        edit.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
+            override fun afterTextChanged(s: Editable?) { refresh() }
+        })
+        edit.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_GO) { typed()?.takeIf { it in 1..total }?.let { jump(it - 1) }; true } else false
+        }
+        refresh()
+
+        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dlg.show()
-        pill.edit.requestFocus()
+        edit.requestFocus()
+        edit.selectAll()
     }
 
     // =====================================================================
@@ -1139,7 +1258,6 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             Library.save(this, book)
             reader.setScrollMode(it == 1)
             sideBySide.visibility = if (it == 1) View.GONE else View.VISIBLE
-            showLayoutStatus()
         })
 
         // 03. Pages side by side
@@ -1149,12 +1267,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             settings.pin(book, pages = it)
             Library.save(this, book)
             reader.setPagesSetting(it)
-            showLayoutStatus()
         })
         sideBySide.addView(note(getString(R.string.side_by_side_note)))
-        layoutStatusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(layoutStatusBox)
-        showLayoutStatus()
 
         // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
         section(col, getString(R.string.s_page_turn))
@@ -1209,30 +1323,6 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
         toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
-    }
-
-    private var layoutStatusBox: LinearLayout? = null
-
-    /** "Kept for this book" with Use default / Make default, or a line saying it follows the default. */
-    private fun showLayoutStatus() {
-        val box = layoutStatusBox ?: return
-        box.removeAllViews()
-        box.addView(layoutStatus(c, book.ownLayout,
-            onUseDefault = {
-                book.scrollOverride = null
-                book.pagesOverride = null
-                Library.save(this, book)
-                reader.setScrollMode(settings.scrollFor(book))
-                reader.setPagesSetting(settings.pagesFor(book))
-                rebuildPanelKeepingScroll()
-            },
-            onMakeDefault = {
-                settings.makeDefault(book)
-                Library.save(this, book)
-                rebuildPanelKeepingScroll()
-                notice(getString(R.string.layout_now_default))
-            },
-        ))
     }
 
     private var swatchRow: HorizontalScrollView? = null

@@ -69,6 +69,8 @@ class ReaderView(context: Context) : View(context) {
         fun onHighlightTap(h: Highlight, anchor: RectF) {}
         /** Press and hold found no text (a scanned page). */
         fun onNoText() {}
+        /** A single tap on the small page number at the bottom while the menu is hidden. */
+        fun onPageLabelTap() {}
     }
 
     var listener: Listener? = null
@@ -105,6 +107,8 @@ class ReaderView(context: Context) : View(context) {
     private val pagePaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val backPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
     private val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.SERIF }
+    /** Where a tap opens the page selector: the page label in the footer (empty while it isn't drawn). */
+    private val footerTouch = RectF()
     private val fillPaint = Paint()
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val spinePaint = Paint()
@@ -1529,6 +1533,10 @@ class ReaderView(context: Context) : View(context) {
                 listener?.onMenuTap(); swallowTap = true; return true
             }
             if (!laidOut) return false
+            if (footerTouch.contains(e.x, e.y)) {
+                // the small page number at the bottom: open the page selector, nothing else
+                listener?.onPageLabelTap(); swallowTap = true; return true
+            }
             highlightAt(e.x, e.y)?.let { h ->
                 if (!canPick()) return@let
                 activeHl = h
@@ -1763,7 +1771,7 @@ class ReaderView(context: Context) : View(context) {
             }
         }
         texturePaint?.let { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), it) }
-        if (!menuOpen) drawFooter(c) // the bottom card shows the same thing while the menu is open
+        if (!menuOpen) drawFooter(c) else footerTouch.setEmpty() // the bottom card shows the same thing while the menu is open
     }
 
     private fun drawSpread(c: Canvas, s: Int, dx: Float, paint: Paint, peek: Float = peekT) {
@@ -1842,7 +1850,15 @@ class ReaderView(context: Context) : View(context) {
         // Arabic (right-to-left) interface: the page label goes on the right, the percentage on the left
         val rtlUi = layoutDirection == View.LAYOUT_DIRECTION_RTL
         footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
-        c.drawText(left, if (rtlUi) width - insetR - pad else insetL + pad, y, footPaint)
+        val lx = if (rtlUi) width - insetR - pad else insetL + pad
+        c.drawText(left, lx, y, footPaint)
+        // a finger-sized area around the page label, so one tap on it opens the page selector
+        val lw = footPaint.measureText(left)
+        val tx0 = if (rtlUi) lx - lw else lx
+        val slack = dp(14f)
+        val cy = y - footPaint.textSize * 0.35f
+        val half = max(dp(24f), footPaint.textSize)
+        footerTouch.set(tx0 - slack, cy - half, tx0 + lw + slack, min(height.toFloat(), cy + half))
         footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT
         c.drawText(pct, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
     }
