@@ -86,13 +86,14 @@ object CalmType {
 
 class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     private companion object {
-        val MIRRORED = setOf(Kind.BACK, Kind.ARROW_RIGHT, Kind.LIST, Kind.SORT)
+        val MIRRORED = setOf(Kind.BACK, Kind.ARROW_RIGHT, Kind.LIST, Kind.SORT, Kind.FIRST, Kind.LAST)
     }
 
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
         BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE, SHARE, EXTERNAL,
+        FIRST, LAST,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -143,6 +144,8 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 canvas.drawPath(path, p)
             }
             Kind.DOWN -> poly(canvas, 6f, 9f, 12f, 15f, 18f, 9f)
+            Kind.FIRST -> { line(canvas, 6.5f, 6f, 6.5f, 18f); poly(canvas, 17f, 6f, 11f, 12f, 17f, 18f) }
+            Kind.LAST -> { line(canvas, 17.5f, 6f, 17.5f, 18f); poly(canvas, 7f, 6f, 13f, 12f, 7f, 18f) }
             Kind.CHECK -> poly(canvas, 5f, 12.5f, 10f, 17.5f, 19f, 7f)
             Kind.LOCK -> {
                 r.set(5f, 11f, 19f, 20.5f); canvas.drawRoundRect(r, 2.5f, 2.5f, p)

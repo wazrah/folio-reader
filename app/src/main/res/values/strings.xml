@@ -107,6 +107,10 @@
     <string name="page_number">Page number</string>
     <string name="pages_range">Pages %1$d – %2$d</string>
     <string name="go">Go</string>
+    <string name="of_pages">of %1$d</string>
+    <string name="first_page">First page</string>
+    <string name="last_page">Last page</string>
+    <string name="page_out_of_range">Type a number from 1 to %1$d</string>
     <string name="s_page_colour">01.  Page colour</string>
     <string name="warmth">Warmth</string>
     <string name="dim">Dim</string>
