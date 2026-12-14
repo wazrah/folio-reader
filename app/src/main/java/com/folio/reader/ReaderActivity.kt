@@ -58,6 +58,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private lateinit var settings: Settings
     private lateinit var book: Book
+    /** This book's reading settings: what Aa changes is kept for this book only. */
+    private lateinit var reading: BookSettings
     private lateinit var look: Look
     private lateinit var c: CalmColors
 
@@ -103,8 +105,9 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         settings = Settings(this)
         val id = intent.getStringExtra(EXTRA_ID)
         book = id?.let { Library.get(this, it) } ?: run { finish(); return }
+        reading = settings.forBook(this, book)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
-        look = Themes.look(settings)
+        look = Themes.look(reading)
         c = CalmColors(look.dark)
         notes = Notes.load(this, book.id)
 
@@ -566,9 +569,9 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     private fun applyAll() {
-        look = Themes.look(settings)
-        reader.setLook(look, settings.grayscale, settings.texture)
-        reader.turnStyle = settings.turnStyle
+        look = Themes.look(reading)
+        reader.setLook(look, reading.grayscale, reading.texture)
+        reader.turnStyle = reading.turnStyle
         reader.setScrollMode(settings.scrollFor(book))
         reader.setPagesSetting(settings.pagesFor(book))
         reader.setBookOptions(book.rtl, book.coverAlone)
@@ -577,8 +580,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     private fun applyLook() {
-        look = Themes.look(settings)
-        reader.setLook(look, settings.grayscale, settings.texture)
+        look = Themes.look(reading)
+        reader.setLook(look, reading.grayscale, reading.texture)
         applyWindowColors()
         if (look.dark != c.dark) {
             // the chrome follows the page: dark cards for Night, ivory otherwise
@@ -1226,7 +1229,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         section(col, getString(R.string.s_page_colour))
         val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var selectedSwatch: View? = null
-        for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == settings.theme) selectedSwatch = it })
+        for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == reading.theme) selectedSwatch = it })
         val swatchScroll = HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
@@ -1238,10 +1241,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         scrollToChosenSwatch()
         val custom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = if (settings.theme == "custom") View.VISIBLE else View.GONE
+            visibility = if (reading.theme == "custom") View.VISIBLE else View.GONE
         }
-        custom.addView(slider(getString(R.string.warmth), 100, settings.warmth) { settings.warmth = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
-        custom.addView(slider(getString(R.string.dim), 40, settings.dim) { settings.dim = it; reader.setLook(Themes.look(settings), settings.grayscale, settings.texture); look = Themes.look(settings); applyWindowColors() })
+        custom.addView(slider(getString(R.string.warmth), 100, reading.warmth) { reading.warmth = it; reader.setLook(Themes.look(reading), reading.grayscale, reading.texture); look = Themes.look(reading); applyWindowColors() })
+        custom.addView(slider(getString(R.string.dim), 40, reading.dim) { reading.dim = it; reader.setLook(Themes.look(reading), reading.grayscale, reading.texture); look = Themes.look(reading); applyWindowColors() })
         col.addView(custom)
         customBox = custom
 
@@ -1272,8 +1275,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
         // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
         section(col, getString(R.string.s_page_turn))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
-            settings.turnStyle = 2 - it
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
+            reading.turnStyle = 2 - it
             reader.turnStyle = 2 - it
         })
         col.addView(note(getString(R.string.curl_note)))
@@ -1319,8 +1322,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         // 06. Display
         section(col, getString(R.string.s_display))
         val g2 = toggleGroup(col)
-        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_pdf), settings.grayscale) { settings.grayscale = it; reader.setLook(look, it, settings.texture) }
-        toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
+        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_pdf), reading.grayscale) { reading.grayscale = it; reader.setLook(look, it, reading.texture) }
+        toggleRow(g2, getString(R.string.texture), null, reading.texture) { reading.texture = it; reader.setLook(look, reading.grayscale, it) }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
         toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
@@ -1353,15 +1356,15 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun swatch(p: Preset): View {
         val custom = p.id == "custom"
-        val paper = if (custom) Themes.customPaper(settings.warmth, settings.dim) else p.paper
-        val sel = settings.theme == p.id
+        val paper = if (custom) Themes.customPaper(reading.warmth, reading.dim) else p.paper
+        val sel = reading.theme == p.id
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
             pressable(c, dpf(16f))
             setOnClickListener {
-                settings.theme = p.id
+                reading.theme = p.id
                 applyLook()
             }
         }

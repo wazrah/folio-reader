@@ -305,18 +305,27 @@
     <string name="quick_preview_sub">Los PDF y EPUB que se abren desde otras apps muestran antes una pequeña vista previa</string>
     <string name="opening_note">Si está desactivada, “Abrir con” lleva directamente al libro en Folio.</string>
     <!-- Layout per book -->
-    <string name="s_reading_layout">05.  Diseño de lectura</string>
-    <string name="layout_pdf">PDF</string>
-    <string name="layout_epub">EPUB</string>
-    <string name="layout_default_note">El diseño predeterminado para todos los libros. Si cambias el diseño de un libro mientras lo lees, ese libro conserva el suyo, así que uno puede desplazarse mientras otro muestra dos páginas.</string>
-    <string name="layout_reset_all">Volver a poner todos los libros en el predeterminado</string>
+    <string name="s_reading_layout">05.  Ajustes de lectura predeterminados</string>
+    <string name="layout_pdf">Diseño de PDF</string>
+    <string name="layout_epub">Diseño de EPUB</string>
+    <string name="def_page_colour">Color de página</string>
+    <string name="def_page_turn">Paso de página</string>
+    <string name="def_display">Pantalla</string>
+    <string name="def_epub_text">Texto de EPUB</string>
+    <string name="layout_default_note">Todos los libros siguen estos ajustes hasta que cambias algo en Aa mientras lees. Ese cambio se queda solo en ese libro, así que uno puede verse en sepia y desplazarse mientras los demás mantienen los predeterminados. Las teclas de volumen y mantener la pantalla encendida son iguales para todos los libros.</string>
+    <string name="layout_reset_all">Volver a poner libros en los predeterminados</string>
     <plurals name="layout_own_count">
-        <item quantity="one">%d libro tiene su propio diseño</item>
-        <item quantity="many">%d libros tienen su propio diseño</item>
-        <item quantity="other">%d libros tienen su propio diseño</item>
+        <item quantity="one">%d libro tiene sus propios ajustes</item>
+        <item quantity="many">%d libros tienen sus propios ajustes</item>
+        <item quantity="other">%d libros tienen sus propios ajustes</item>
     </plurals>
-    <string name="layout_reset_title">¿Usar el predeterminado en todos los libros?</string>
-    <string name="layout_reset_body">Los libros que conservan su propio diseño se abrirán con el diseño predeterminado a partir de ahora.</string>
-    <string name="layout_reset">Usar predeterminado</string>
-    <string name="layouts_reset">Todos los libros usan el diseño predeterminado.</string>
+    <string name="own_pick_body">Elige un libro para volver a ponerlo en los predeterminados, o todos a la vez.</string>
+    <string name="own_reset_every">Todos los libros</string>
+    <string name="own_reset_one">«%1$s» vuelve a usar los predeterminados.</string>
+    <string name="book_use_defaults">Usar los ajustes predeterminados</string>
+    <string name="book_use_defaults_sub">Olvida el color de página, el diseño y el texto propios de este libro</string>
+    <string name="layout_reset_title">¿Usar los predeterminados en todos los libros?</string>
+    <string name="layout_reset_body">Los libros con sus propios ajustes se abrirán con los predeterminados a partir de ahora.</string>
+    <string name="layout_reset">Usar predeterminados</string>
+    <string name="layouts_reset">Todos los libros siguen los predeterminados.</string>
 </resources>

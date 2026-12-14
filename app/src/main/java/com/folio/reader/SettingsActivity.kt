@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.LocaleManager
 import android.app.UiModeManager
 import android.content.res.Configuration
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.os.LocaleList
 import android.text.TextUtils
@@ -14,8 +15,11 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.TextView
 import java.util.Locale
 
 /**
@@ -30,7 +34,7 @@ private val APP_LANGUAGES = listOf(
     "fr" to R.string.lang_fr,
 )
 
-/** App settings: colours (light / dark / system), language, the Ask AI app, quick preview, default reading layout, saved passwords, about. */
+/** App settings: colours (light / dark / system), language, the Ask AI app, quick preview, reading defaults (page colour, layout, page turn, display, EPUB text), saved passwords, about. */
 class SettingsActivity : Activity() {
 
     private lateinit var c: CalmColors
@@ -118,8 +122,14 @@ class SettingsActivity : Activity() {
         toggleRow(opening, getString(R.string.quick_preview), getString(R.string.quick_preview_sub), settings.quickPreview) { settings.quickPreview = it }
         content.addView(note(getString(R.string.opening_note)))
 
-        // 05. Reading layout: the default for books that don't keep their own
+        // 05. Reading defaults: every book follows these until something is changed in Aa while
+        // reading it; that change stays with that book only.
         section(getString(R.string.s_reading_layout))
+        subhead(getString(R.string.def_page_colour), first = true)
+        val paper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        content.addView(paper, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        buildPaper(paper)
+
         subhead(getString(R.string.layout_pdf))
         // Pages side by side (Auto / 1 / 2 / Folio) only apply to book pages, so they hide in scroll mode.
         val pdfPages = Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.folio_mode)), settings.pages.coerceIn(0, 3)) {
@@ -139,8 +149,32 @@ class SettingsActivity : Activity() {
             epubPages.visibility = if (it == 1) View.GONE else View.VISIBLE
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         content.addView(epubPages, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+
+        // index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0), as in the reader
+        subhead(getString(R.string.def_page_turn))
+        content.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
+            settings.turnStyle = 2 - it
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+
+        subhead(getString(R.string.def_display))
+        val display = card()
+        toggleRow(display, getString(R.string.eink), null, settings.grayscale) { settings.grayscale = it }
+        toggleRow(display, getString(R.string.texture), null, settings.texture) { settings.texture = it }
+
+        subhead(getString(R.string.def_epub_text))
+        content.addView(sizeStepper(), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        content.addView(Segmented(this, c, listOf(null to getString(R.string.publisher_font), null to getString(R.string.serif), null to getString(R.string.sans)), settings.epubFont.coerceIn(0, 2)) {
+            settings.epubFont = it
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        content.addView(Segmented(this, c, listOf(null to getString(R.string.sp_tight), null to getString(R.string.sp_normal), null to getString(R.string.sp_loose)), settings.epubSpacing.coerceIn(0, 2)) {
+            settings.epubSpacing = it
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        content.addView(Segmented(this, c, listOf(null to getString(R.string.m_narrow), null to getString(R.string.m_normal), null to getString(R.string.m_wide)), settings.epubMargins.coerceIn(0, 2)) {
+            settings.epubMargins = it
+        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+
         content.addView(note(getString(R.string.layout_default_note)))
-        val own = Library.all(this).filter { it.ownLayout }
+        val own = Library.all(this).filter { it.ownSettings }
         if (own.isNotEmpty()) {
             val g = card()
             (g.layoutParams as LinearLayout.LayoutParams).topMargin = dp(16)
@@ -148,7 +182,7 @@ class SettingsActivity : Activity() {
                 g, LineIcon.Kind.BOOK, getString(R.string.layout_reset_all),
                 resources.getQuantityString(R.plurals.layout_own_count, own.size, own.size),
                 enabled = true,
-            ) { confirmResetLayouts(own) }
+            ) { pickBooksToReset(own) }
         }
 
         // 06. Privacy
@@ -213,7 +247,29 @@ class SettingsActivity : Activity() {
         lm.applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)
     }
 
-    /** Every book that keeps its own layout goes back to following the default. */
+    /** The books that keep settings of their own: put one back on the defaults, or all of them. */
+    private fun pickBooksToReset(books: List<Book>) {
+        val d = CalmDialog(this, c, sheet = true)
+            .title(getString(R.string.layout_reset_all))
+            .message(getString(R.string.own_pick_body))
+        // the list scrolls when there are many books, as the EPUB contents do
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        for (b in books) {
+            langRow(list, b.title, b.author, selected = false) {
+                d.dismiss()
+                val fresh = Library.get(this, b.id) ?: return@langRow
+                fresh.useDefaults()
+                Library.save(this, fresh)
+                build()
+                root.post { Notice.show(root, c, getString(R.string.own_reset_one, b.title), null, offsetPx = bottomInset) }
+            }
+        }
+        d.add(CappedScrollView(this, 0.5f, 0).apply { isVerticalScrollBarEnabled = false; addView(list) }, 8)
+        if (books.size > 1) d.row(LineIcon.Kind.CHECK_CIRCLE, getString(R.string.own_reset_every), resources.getQuantityString(R.plurals.layout_own_count, books.size, books.size)) { confirmResetLayouts(books) }
+        d.show()
+    }
+
+    /** Every book that keeps settings of its own goes back to following the defaults. */
     private fun confirmResetLayouts(books: List<Book>) {
         CalmDialog(this, c)
             .badge(LineIcon.Kind.BOOK)
@@ -223,8 +279,7 @@ class SettingsActivity : Activity() {
                 for (b in books) {
                     // read again: the stored copy is the one to change
                     val fresh = Library.get(this, b.id) ?: continue
-                    fresh.scrollOverride = null
-                    fresh.pagesOverride = null
+                    fresh.useDefaults()
                     Library.save(this, fresh)
                 }
                 build()
@@ -258,9 +313,105 @@ class SettingsActivity : Activity() {
         })
     }
 
-    private fun subhead(text: String) {
+    private fun subhead(text: String, first: Boolean = false) {
         content.addView(calmText(text, 13.5f, c.text, CalmType.medium).apply { setPaddingRelative(dp(4), 0, 0, 0) },
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (content.getChildAt(content.childCount - 1) is Segmented) 20 else 0); bottomMargin = dp(10) })
+            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (first) 0 else 22); bottomMargin = dp(10) })
+    }
+
+    /** The default page colour: the swatches, and Warmth and Dim under them for Custom. */
+    private fun buildPaper(box: LinearLayout) {
+        box.removeAllViews()
+        val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        var chosen: View? = null
+        for (p in Themes.presets) {
+            val sel = settings.theme == p.id
+            val colour = if (p.id == "custom") Themes.customPaper(settings.warmth, settings.dim) else p.paper
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_HORIZONTAL
+                setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+                pressable(c, dpf(16f))
+                setOnClickListener {
+                    if (settings.theme == p.id) return@setOnClickListener
+                    val x = (box.getChildAt(0) as? HorizontalScrollView)?.scrollX ?: 0
+                    settings.theme = p.id
+                    buildPaper(box)
+                    (box.getChildAt(0) as? HorizontalScrollView)?.let { sv -> sv.post { sv.scrollTo(x, 0) } }
+                }
+            }
+            item.addView(FrameLayout(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.OVAL
+                    setColor(colour)
+                    setStroke(if (sel) dp(3) else dp(1), if (sel) c.accent else c.line)
+                }
+                if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), dp(4), dp(4), dp(6)) })
+            item.addView(calmText(getString(p.labelRes), 12.5f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
+            row.addView(item)
+            if (sel) chosen = item
+        }
+        val sv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(row) }
+        box.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        chosen?.let { ch -> sv.post { if (sv.scrollX == 0) sv.scrollTo((ch.left - dp(24)).coerceAtLeast(0), 0) } }
+        if (settings.theme == "custom") {
+            box.addView(slider(getString(R.string.warmth), 100, settings.warmth, { settings.warmth = it }) { buildPaper(box) })
+            box.addView(slider(getString(R.string.dim), 40, settings.dim, { settings.dim = it }) { buildPaper(box) })
+        }
+    }
+
+    private fun slider(label: String, maxValue: Int, value: Int, onChange: (Int) -> Unit, onDone: () -> Unit): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(dp(4), dp(10), 0, 0)
+        }
+        row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
+        val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
+        sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
+                valueText.text = getString(R.string.number, p)
+                if (fromUser) onChange(p)
+            }
+            override fun onStartTrackingTouch(s: SeekBar) {}
+            override fun onStopTrackingTouch(s: SeekBar) { onDone() }
+        })
+        row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
+        row.addView(valueText, LinearLayout.LayoutParams(dp(34), WRAP_CONTENT))
+        return row
+    }
+
+    /** The default EPUB text size: smaller A, the size, bigger A (the same steps as in the reader). */
+    private fun sizeStepper(): View {
+        val zooms = EpubReaderActivity.ZOOMS
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBackground(c, 22f)
+            soften(c, 2f)
+            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
+        }
+        val value = calmText(getString(R.string.percent, settings.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
+        fun change(d: Int) {
+            val i = zooms.indexOfFirst { it >= settings.epubZoom }.let { if (it < 0) zooms.size - 1 else it }
+            val n = zooms[(i + d).coerceIn(0, zooms.size - 1)]
+            if (n == settings.epubZoom) return
+            settings.epubZoom = n
+            value.text = getString(R.string.percent, n)
+        }
+        row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(-1) }.apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
+            (getChildAt(0) as? TextView)?.textSize = 13f
+            contentDescription = getString(R.string.smaller_text)
+        })
+        row.addView(value, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(1) }.apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
+            (getChildAt(0) as? TextView)?.textSize = 21f
+            contentDescription = getString(R.string.bigger_text)
+        })
+        return row
     }
 
     private fun note(text: String): View = calmText(text, 13f, c.text2).apply { setPaddingRelative(dp(4), dp(10), dp(4), 0) }
