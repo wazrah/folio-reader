@@ -117,7 +117,7 @@ phone.
 
 ### Settings
 - **App colours:** Light, Dark, or follow the phone.
-- **Language:** English or Arabic, with a fully right-to-left interface.
+- **Language:** follows the phone, or pick English, Arabic (fully right-to-left), Spanish or French.
 - **Privacy:** forget all saved passwords.
 
 <p align="center">
@@ -182,4 +182,4 @@ by Android's built-in `PdfRenderer`; EPUBs are paginated in a WebView with CSS c
 | `Themes.kt` | Paper colour presets |
 | `Calm.kt` | Design kit: colours, type, line icons, buttons, toggles, tabs, dialogs |
 | `Ui.kt` | Shared views, including the bottom sheet that slides in and swipes away |
-| `res/values*/strings.xml` | All text, in English and Arabic |
+| `res/values*/strings.xml` | All text, in English, Arabic, Spanish and French |

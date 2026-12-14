@@ -16,6 +16,19 @@ import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import java.util.Locale
+
+/**
+ * The interface languages Folio is translated into, as language tags with each one's own name.
+ * Adding one: a res/values-<tag>/strings.xml, a row here and its name in strings.xml. The list Android
+ * shows in the phone's per-app language settings is generated from the res/values-* folders.
+ */
+private val APP_LANGUAGES = listOf(
+    "en" to R.string.lang_en,
+    "ar" to R.string.lang_ar,
+    "es" to R.string.lang_es,
+    "fr" to R.string.lang_fr,
+)
 
 /** App settings: colours (light / dark / system), language, the Ask AI app, quick preview, default reading layout, saved passwords, about. */
 class SettingsActivity : Activity() {
@@ -73,11 +86,19 @@ class SettingsActivity : Activity() {
 
         // 02. Language
         section(getString(R.string.s_language))
-        val current = getSystemService(LocaleManager::class.java)?.applicationLocales?.takeIf { !it.isEmpty }?.get(0)?.language
+        // Empty = follow the phone (the default). Each language shows its own name, with the name in
+        // the current interface language underneath, as Android's own language pickers do.
+        val lm = getSystemService(LocaleManager::class.java)
+        val current = lm?.applicationLocales?.takeIf { !it.isEmpty }?.get(0)?.language
+        val ui = resources.configuration.locales[0]
         val card = card()
-        langRow(card, getString(R.string.lang_system), getString(R.string.lang_system_sub), current == null) { setLanguage(null) }
-        langRow(card, getString(R.string.lang_en), null, current == "en") { setLanguage("en") }
-        langRow(card, getString(R.string.lang_ar), null, current == "ar") { setLanguage("ar") }
+        val phone = lm?.systemLocales?.takeIf { !it.isEmpty }?.get(0)
+        val systemSub = getString(R.string.lang_system_sub) + (phone?.let { "  ·  " + it.getDisplayLanguage(it).replaceFirstChar { ch -> ch.titlecase(it) } } ?: "")
+        langRow(card, getString(R.string.lang_system), systemSub, current == null) { setLanguage(null) }
+        for ((tag, own) in APP_LANGUAGES) {
+            val local = Locale.forLanguageTag(tag).getDisplayLanguage(ui).replaceFirstChar { it.titlecase(ui) }
+            langRow(card, getString(own), local.takeIf { it != getString(own) }, current == tag) { setLanguage(tag) }
+        }
 
         // 03. Ask AI: which app the highlight card's Ask button opens
         section(getString(R.string.s_ai))
@@ -183,7 +204,10 @@ class SettingsActivity : Activity() {
         getSystemService(UiModeManager::class.java)?.setApplicationNightMode(mode)
     }
 
-    /** null = follow the phone. Android keeps the choice (also visible in the system's app settings). */
+    /**
+     * null = follow the phone. Android keeps the choice and recreates the screens in the new language;
+     * it is the same setting as Settings > Apps > Folio > Language on the phone.
+     */
     private fun setLanguage(tag: String?) {
         val lm = getSystemService(LocaleManager::class.java) ?: return
         lm.applicationLocales = if (tag == null) LocaleList.getEmptyLocaleList() else LocaleList.forLanguageTags(tag)

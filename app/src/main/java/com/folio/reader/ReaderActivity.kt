@@ -1139,7 +1139,6 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             Library.save(this, book)
             reader.setScrollMode(it == 1)
             sideBySide.visibility = if (it == 1) View.GONE else View.VISIBLE
-            showLayoutStatus()
         })
 
         // 03. Pages side by side
@@ -1149,12 +1148,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             settings.pin(book, pages = it)
             Library.save(this, book)
             reader.setPagesSetting(it)
-            showLayoutStatus()
         })
         sideBySide.addView(note(getString(R.string.side_by_side_note)))
-        layoutStatusBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        col.addView(layoutStatusBox)
-        showLayoutStatus()
 
         // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
         section(col, getString(R.string.s_page_turn))
@@ -1209,30 +1204,6 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reader.setLook(look, settings.grayscale, it) }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
         toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
-    }
-
-    private var layoutStatusBox: LinearLayout? = null
-
-    /** "Kept for this book" with Use default / Make default, or a line saying it follows the default. */
-    private fun showLayoutStatus() {
-        val box = layoutStatusBox ?: return
-        box.removeAllViews()
-        box.addView(layoutStatus(c, book.ownLayout,
-            onUseDefault = {
-                book.scrollOverride = null
-                book.pagesOverride = null
-                Library.save(this, book)
-                reader.setScrollMode(settings.scrollFor(book))
-                reader.setPagesSetting(settings.pagesFor(book))
-                rebuildPanelKeepingScroll()
-            },
-            onMakeDefault = {
-                settings.makeDefault(book)
-                Library.save(this, book)
-                rebuildPanelKeepingScroll()
-                notice(getString(R.string.layout_now_default))
-            },
-        ))
     }
 
     private var swatchRow: HorizontalScrollView? = null
