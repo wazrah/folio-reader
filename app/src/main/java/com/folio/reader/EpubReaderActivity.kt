@@ -661,7 +661,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
         section(col, getString(R.string.e_s_layout))
         // Layout and columns are kept for this book (the default lives in Settings).
-        // Columns only mean something in Pages, so they are hidden in Scroll.
+        // Columns and the page turn only mean something in Pages, so they are hidden in Scroll.
         val columns = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
@@ -677,8 +677,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         })
         columns.addView(note(getString(R.string.columns_note)))
 
-        section(col, getString(R.string.e_s_page_turn))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
+        // Pages don't turn in Scroll either, so the page turn hides with the columns.
+        section(columns, getString(R.string.e_s_page_turn))
+        columns.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
             reading.turnStyle = 2 - it
             epub.cfg.turnStyle = 2 - it
         })

@@ -138,6 +138,7 @@ class SettingsActivity : Activity() {
         content.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollMode) 1 else 0) {
             settings.scrollMode = it == 1
             pdfPages.visibility = if (it == 1) View.GONE else View.VISIBLE
+            showTurn()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         content.addView(pdfPages, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         subhead(getString(R.string.layout_epub))
@@ -147,14 +148,18 @@ class SettingsActivity : Activity() {
         content.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.epubScroll) 1 else 0) {
             settings.epubScroll = it == 1
             epubPages.visibility = if (it == 1) View.GONE else View.VISIBLE
+            showTurn()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         content.addView(epubPages, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
 
-        // index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0), as in the reader
-        subhead(getString(R.string.def_page_turn))
-        content.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
+        // index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0), as in the reader.
+        // Pages don't turn in continuous scroll: hidden when both PDF and EPUB default to scrolling.
+        turnHead = subhead(getString(R.string.def_page_turn))
+        turnChoice = Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
             settings.turnStyle = 2 - it
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        content.addView(turnChoice, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        showTurn()
 
         subhead(getString(R.string.def_display))
         val display = card()
@@ -313,9 +318,20 @@ class SettingsActivity : Activity() {
         })
     }
 
-    private fun subhead(text: String, first: Boolean = false) {
-        content.addView(calmText(text, 13.5f, c.text, CalmType.medium).apply { setPaddingRelative(dp(4), 0, 0, 0) },
-            LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (first) 0 else 22); bottomMargin = dp(10) })
+    private fun subhead(text: String, first: Boolean = false): View {
+        val v = calmText(text, 13.5f, c.text, CalmType.medium).apply { setPaddingRelative(dp(4), 0, 0, 0) }
+        content.addView(v, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(if (first) 0 else 22); bottomMargin = dp(10) })
+        return v
+    }
+
+    private var turnHead: View? = null
+    private var turnChoice: View? = null
+
+    /** The default page turn shows unless every default layout is continuous scroll. */
+    private fun showTurn() {
+        val v = if (settings.scrollMode && settings.epubScroll) View.GONE else View.VISIBLE
+        turnHead?.visibility = v
+        turnChoice?.visibility = v
     }
 
     /** The default page colour: the swatches, and Warmth and Dim under them for Custom. */

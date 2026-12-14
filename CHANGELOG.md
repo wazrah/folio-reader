@@ -4,6 +4,14 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.4 (2026-12-14)
+
+### Changed
+- **Page turn hides in continuous scroll.** Pages don't turn while you scroll, so in **Aa** the
+  Page turn choice (Curl / Slide / None) now hides together with the pages side by side (PDF) or
+  columns (EPUB) options when you pick continuous scroll, and comes back with book pages. In
+  Settings > Reading defaults it hides when both the PDF and the EPUB default are scroll.
+
 ## 1.8.3 (2026-12-14)
 
 ### Fixed

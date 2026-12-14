@@ -1252,7 +1252,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         // 02. Layout
         section(col, getString(R.string.s_layout))
         // Layout and pages side by side are kept for this book (the default lives in Settings).
-        // Pages side by side only means something in Book pages, so it is hidden in continuous scroll.
+        // Pages side by side and the page turn only mean something in Book pages, so they are hidden in continuous scroll.
         val sideBySide = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
@@ -1275,12 +1275,13 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         sideBySide.addView(note(getString(R.string.side_by_side_note)))
 
         // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
-        section(col, getString(R.string.s_page_turn))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
+        // Pages don't turn in continuous scroll, so this hides with the side-by-side choices.
+        section(sideBySide, getString(R.string.s_page_turn))
+        sideBySide.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
             reading.turnStyle = 2 - it
             reader.turnStyle = 2 - it
         })
-        col.addView(note(getString(R.string.curl_note)))
+        sideBySide.addView(note(getString(R.string.curl_note)))
 
         // 05. This book
         section(col, getString(R.string.s_this_book))
