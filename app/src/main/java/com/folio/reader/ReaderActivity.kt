@@ -321,7 +321,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         pill.edit.setOnEditorActionListener { _, action, _ ->
             if (action == EditorInfo.IME_ACTION_DONE) { submit(); true } else false
         }
-        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         dlg.show()
         pill.edit.requestFocus()
         pwDialog = dlg
@@ -740,14 +740,15 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     /**
-     * The page selector: a small sheet with a number box (the current page already picked, so
+     * The page selector: a small card at the top of the screen with a number box (the current page already picked, so
      * typing replaces it), First page / Last page, and Go. Opened by a tap on the page number,
      * in the bottom card or in the small label at the bottom while reading.
      */
     private fun goToDialog() {
         if (doc == null || book.pageCount <= 0 || !::reader.isInitialized) return
         val total = book.pageCount
-        val dlg = CalmDialog(this, c, sheet = true)
+        // pinned to the top: the number pad opens at the bottom and must never cover it
+        val dlg = CalmDialog(this, c, top = true)
         val errColor = if (c.dark) 0xFFD99A80.toInt() else 0xFFA2583F.toInt()
 
         // header: badge, "Go to page" + range, close

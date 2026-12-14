@@ -28,6 +28,7 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
+import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -751,7 +752,12 @@ object Notice {
 // Dialogs and bottom sheets in kit style
 // ---------------------------------------------------------------------------------------
 
-class CalmDialog(private val act: Activity, private val c: CalmColors, private val sheet: Boolean = false) {
+/**
+ * [sheet]: a bottom sheet. [top]: a card pinned to the top of the screen, for boxes you type in,
+ * so the keyboard can never cover it (some keyboards, split ones on foldables in particular,
+ * don't report their height to a dialog, and a bottom sheet then stays hidden behind them).
+ */
+class CalmDialog(private val act: Activity, private val c: CalmColors, private val sheet: Boolean = false, private val top: Boolean = false) {
     val dialog = Dialog(act)
     val body: LinearLayout = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
@@ -789,11 +795,13 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
                 gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = act.dp(18)
             })
         }
-        dialog.setContentView(frame, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or (if (sheet) Gravity.BOTTOM else Gravity.CENTER_VERTICAL)))
+        dialog.setContentView(frame, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL or (if (sheet) Gravity.BOTTOM else if (top) Gravity.TOP else Gravity.CENTER_VERTICAL)))
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             setLayout(MATCH_PARENT, WRAP_CONTENT)
-            setGravity(if (sheet) Gravity.BOTTOM else Gravity.CENTER)
+            setGravity(if (sheet) Gravity.BOTTOM else if (top) Gravity.TOP or Gravity.CENTER_HORIZONTAL else Gravity.CENTER)
+            // a top card stays where it is when the keyboard opens (nothing to pan or squeeze)
+            if (top) setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
             setDimAmount(0.32f)
             if (sheet) {
                 setDecorFitsSystemWindows(false)

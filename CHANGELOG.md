@@ -4,6 +4,13 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.3 (2026-12-14)
+
+### Fixed
+- **The keyboard no longer hides the page selector.** On some phones and foldables the number pad
+  covered the page selector completely. It now opens as a card at the top of the screen, so the
+  keyboard can't cover it.
+
 ## 1.8.2 (2026-12-14)
 
 ### New
