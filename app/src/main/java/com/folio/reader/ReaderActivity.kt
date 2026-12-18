@@ -429,8 +429,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
         }
-        val top = card.row
-        top.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
+        val buttons = card.row
+        buttons.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
             background = null
             contentDescription = getString(R.string.back_to_library)
         })
@@ -442,19 +442,19 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         col.addView(titleView)
         col.addView(subView)
         card.addTitle(col)
-        top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+        buttons.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
             background = null
             contentDescription = getString(R.string.search_in_book)
         })
         val bm = circleButton(c, LineIcon.Kind.BOOKMARK, sizeDp = 44, raised = false) { toggleBookmark() }.apply { background = null }
-        top.addView(bm)
+        buttons.addView(bm)
         bookmarkButton = bm
-        top.addView(circleButton(c, LineIcon.Kind.LIST, sizeDp = 44, raised = false) { showNotes() }.apply {
+        buttons.addView(circleButton(c, LineIcon.Kind.LIST, sizeDp = 44, raised = false) { showNotes() }.apply {
             background = null
             contentDescription = getString(R.string.notes_title)
         })
-        top.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
-        top.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
+        buttons.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
+        buttons.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.reading_settings)
         })
@@ -537,7 +537,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         hideMarkCard()
         if (::reader.isInitialized) reader.clearSelection(notify = false)
         // keep the current visibility after a rebuild (e.g. switching to Night)
-        top.visibility = if (menuShown) View.VISIBLE else View.GONE
+        card.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
         search.restyle(c)

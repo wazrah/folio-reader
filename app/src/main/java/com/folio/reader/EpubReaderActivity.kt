@@ -336,8 +336,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
         }
-        val top = card.row
-        top.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
+        val buttons = card.row
+        buttons.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
             background = null; contentDescription = getString(R.string.back_to_library)
         })
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(6), 0, dp(10), 0) }
@@ -345,13 +345,13 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         subView = calmText("", 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
         col.addView(subView)
         card.addTitle(col)
-        top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+        buttons.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
             background = null; contentDescription = getString(R.string.search_in_book)
         })
-        top.addView(circleButton(c, LineIcon.Kind.LIST, raised = false) { showContents() }.apply {
+        buttons.addView(circleButton(c, LineIcon.Kind.LIST, raised = false) { showContents() }.apply {
             background = null; contentDescription = getString(R.string.contents)
         })
-        top.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
+        buttons.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.reading_settings)
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
@@ -417,7 +417,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
         updateLabels()
         placeChrome()
-        top.visibility = if (menuShown) View.VISIBLE else View.GONE
+        card.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
         search.restyle(c)
