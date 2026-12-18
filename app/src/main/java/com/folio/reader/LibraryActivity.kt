@@ -450,6 +450,16 @@ class LibraryActivity : Activity() {
                 notice(getString(R.string.pw_forgotten), getString(R.string.pw_forgotten_body))
             }
         }
+        if (b.ownSettings) {
+            // page colour, layout, text and the rest that were changed in Aa for this book only
+            d.row(LineIcon.Kind.SETTINGS, getString(R.string.book_use_defaults), getString(R.string.book_use_defaults_sub)) {
+                val fresh = Library.get(this, b.id) ?: return@row
+                fresh.useDefaults()
+                Library.save(this, fresh)
+                notice(getString(R.string.own_reset_one, b.title))
+                refresh()
+            }
+        }
         d.row(LineIcon.Kind.TRASH, getString(R.string.remove_from_library), getString(R.string.remove_sub)) { confirmRemove(b) }
         d.show()
     }

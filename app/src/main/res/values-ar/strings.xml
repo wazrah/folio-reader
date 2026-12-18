@@ -325,21 +325,30 @@
     <string name="quick_preview_sub">تظهر ملفات PDF وEPUB المفتوحة من التطبيقات الأخرى في معاينة صغيرة أولًا</string>
     <string name="opening_note">عند إيقافها، ينقلك «فتح باستخدام» إلى الكتاب في Folio مباشرة.</string>
     <!-- طريقة العرض لكل كتاب -->
-    <string name="s_reading_layout">05.  طريقة العرض</string>
-    <string name="layout_pdf">PDF</string>
-    <string name="layout_epub">EPUB</string>
-    <string name="layout_default_note">الطريقة الافتراضية لكل الكتب. الكتاب الذي تغيّر طريقة عرضه أثناء القراءة يحتفظ بطريقته الخاصة، فيمكن أن يكون كتاب بالتمرير المتواصل وآخر بصفحتين.</string>
-    <string name="layout_reset_all">إرجاع كل الكتب إلى الطريقة الافتراضية</string>
+    <string name="s_reading_layout">05.  إعدادات القراءة الافتراضية</string>
+    <string name="layout_pdf">طريقة عرض PDF</string>
+    <string name="layout_epub">طريقة عرض EPUB</string>
+    <string name="def_page_colour">لون الصفحة</string>
+    <string name="def_page_turn">قلب الصفحة</string>
+    <string name="def_display">العرض</string>
+    <string name="def_epub_text">نص EPUB</string>
+    <string name="layout_default_note">كل الكتب تتبع هذه الإعدادات حتى تغيّر شيئًا من Aa أثناء القراءة. هذا التغيير يبقى لذلك الكتاب وحده، فيمكن أن يكون كتاب بلون بني وتمرير متواصل بينما تبقى الكتب الأخرى على الإعدادات الافتراضية. أزرار الصوت وإبقاء الشاشة مضاءة واحدة لكل الكتب.</string>
+    <string name="layout_reset_all">إرجاع الكتب إلى الإعدادات الافتراضية</string>
     <plurals name="layout_own_count">
-        <item quantity="zero">لا توجد كتب بطريقة خاصة</item>
-        <item quantity="one">كتاب واحد له طريقة عرض خاصة</item>
-        <item quantity="two">كتابان لهما طريقة عرض خاصة</item>
-        <item quantity="few">%d كتب لها طريقة عرض خاصة</item>
-        <item quantity="many">%d كتابًا لها طريقة عرض خاصة</item>
-        <item quantity="other">%d كتاب لها طريقة عرض خاصة</item>
+        <item quantity="zero">لا توجد كتب بإعدادات خاصة</item>
+        <item quantity="one">كتاب واحد له إعدادات خاصة</item>
+        <item quantity="two">كتابان لهما إعدادات خاصة</item>
+        <item quantity="few">%d كتب لها إعدادات خاصة</item>
+        <item quantity="many">%d كتابًا لها إعدادات خاصة</item>
+        <item quantity="other">%d كتاب لها إعدادات خاصة</item>
     </plurals>
-    <string name="layout_reset_title">استخدام الطريقة الافتراضية لكل الكتب؟</string>
-    <string name="layout_reset_body">الكتب التي لها طريقة عرض خاصة ستفتح بالطريقة الافتراضية من الآن.</string>
+    <string name="own_pick_body">اختر كتابًا لإرجاعه إلى الإعدادات الافتراضية، أو أرجعها كلها مرة واحدة.</string>
+    <string name="own_reset_every">كل الكتب</string>
+    <string name="own_reset_one">عاد «%1$s» إلى الإعدادات الافتراضية.</string>
+    <string name="book_use_defaults">استخدام الإعدادات الافتراضية</string>
+    <string name="book_use_defaults_sub">نسيان لون الصفحة وطريقة العرض والنص الخاصة بهذا الكتاب</string>
+    <string name="layout_reset_title">استخدام الإعدادات الافتراضية لكل الكتب؟</string>
+    <string name="layout_reset_body">الكتب التي لها إعدادات خاصة ستفتح بالإعدادات الافتراضية من الآن.</string>
     <string name="layout_reset">استخدم الافتراضي</string>
-    <string name="layouts_reset">كل الكتب تستخدم الطريقة الافتراضية.</string>
+    <string name="layouts_reset">كل الكتب تتبع الإعدادات الافتراضية.</string>
 </resources>

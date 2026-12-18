@@ -4,6 +4,40 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.4 (2026-12-14)
+
+### Changed
+- **Page turn hides in continuous scroll.** Pages don't turn while you scroll, so in **Aa** the
+  Page turn choice (Curl / Slide / None) now hides together with the pages side by side (PDF) or
+  columns (EPUB) options when you pick continuous scroll, and comes back with book pages. In
+  Settings > Reading defaults it hides when both the PDF and the EPUB default are scroll.
+
+## 1.8.3 (2026-12-14)
+
+### Fixed
+- **The keyboard no longer hides the page selector.** On some phones and foldables the number pad
+  covered the page selector completely. It now opens as a card at the top of the screen, so the
+  keyboard can't cover it.
+
+## 1.8.2 (2026-12-14)
+
+### New
+- **Each book remembers all its reading settings.** Whatever you change in **Aa** while reading now
+  stays with that book only: page colour, the Custom paper's warmth and dim, layout and pages side by
+  side, page turn, e-ink look, paper texture, and for EPUB the text size, font, line spacing and
+  margins. Other books keep following the defaults. It happens quietly, with no note in Aa.
+- **Settings > Reading defaults.** The old Reading layout section now holds the default for all of
+  these: page colour (with Warmth and Dim for Custom), PDF and EPUB layout, page turn, e-ink and
+  texture, and EPUB text. Books you haven't changed follow it.
+- **Put a book back on the defaults.** Settings > Reading defaults lists the books that have their
+  own settings: pick one to put it back, or all of them at once. A book's long-press menu in the
+  library also has **Use the default settings** when it has its own.
+
+### Unchanged
+- Volume keys and keeping the screen on stay the same for every book, since they are about the
+  phone rather than the book. White margins, the cover alone and right-to-left pages were already
+  kept per book.
+
 ## 1.8.1 (2026-12-14)
 
 ### New

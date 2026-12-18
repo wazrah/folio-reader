@@ -56,9 +56,22 @@ class Book(
      */
     var scrollOverride: Boolean? = null,
     var pagesOverride: Int? = null,
+    /**
+     * This book's own reading settings from Aa (page colour, warmth, dim, page turn, e-ink, texture,
+     * EPUB text), keyed like the [Settings] they stand in for. A missing key follows the default.
+     * Values are Int, Boolean or String. Read and changed through [BookSettings].
+     */
+    val own: MutableMap<String, Any> = mutableMapOf(),
 ) {
-    /** The book keeps its own layout instead of the default one. */
-    val ownLayout get() = scrollOverride != null || pagesOverride != null
+    /** The book keeps some reading settings of its own instead of following the defaults. */
+    val ownSettings get() = scrollOverride != null || pagesOverride != null || own.isNotEmpty()
+
+    /** Back to following every default in Settings (the caller saves the book). */
+    fun useDefaults() {
+        scrollOverride = null
+        pagesOverride = null
+        own.clear()
+    }
 
     val trim get() = trimLevel > 0
     val isEpub get() = format == "epub"
@@ -77,6 +90,7 @@ class Book(
         if (named) put("named", true)
         scrollOverride?.let { put("scrollOverride", it) }
         pagesOverride?.let { put("pagesOverride", it) }
+        if (own.isNotEmpty()) put("own", JSONObject().apply { for ((k, v) in own) put(k, v) })
     }.toString()
 
     companion object {
@@ -106,6 +120,15 @@ class Book(
                 named = o.optBoolean("named"),
                 scrollOverride = if (o.has("scrollOverride")) o.optBoolean("scrollOverride") else null,
                 pagesOverride = if (o.has("pagesOverride")) o.optInt("pagesOverride") else null,
+                own = o.optJSONObject("own")?.let { j ->
+                    j.keys().asSequence().mapNotNull { k ->
+                        when (val v = j.opt(k)) {
+                            is Boolean, is String -> k to v
+                            is Number -> k to v.toInt()
+                            else -> null
+                        }
+                    }.toMap(mutableMapOf())
+                } ?: mutableMapOf(),
             )
         } catch (e: Exception) {
             null
@@ -217,6 +240,9 @@ class Settings(c: Context) {
         b.pagesOverride = pages
     }
 
+    /** The reading settings for [b]: its own where it has them, the defaults otherwise. */
+    fun forBook(c: Context, b: Book) = BookSettings(c, this, b)
+
     /** Which app "Ask" hands picked text to: an [AiApp] ordinal (0 Claude, 1 ChatGPT, 2 Gemini). */
     var aiApp: Int
         get() = p.getInt("aiApp", 0)
@@ -240,6 +266,58 @@ class Settings(c: Context) {
     var libTab: Int
         get() = p.getInt("libTab", 0)
         set(v) = p.edit().putInt("libTab", v).apply()
+}
+
+/**
+ * One book's reading settings, as the Aa panel sees them. Reading gives the book's own value or the
+ * default from [Settings]; changing a value keeps it for this book only (and saves the book), so
+ * other books go on following the defaults. Volume keys and keeping the screen on are about the
+ * phone, not the book, so they stay in [Settings] for every book.
+ */
+class BookSettings(private val c: Context, private val s: Settings, val book: Book) {
+    private inline fun <reified T : Any> own(key: String, default: T): T = book.own[key] as? T ?: default
+    private fun keep(key: String, v: Any) {
+        book.own[key] = v
+        Library.save(c, book)
+    }
+
+    var theme: String
+        get() = own("theme", s.theme)
+        set(v) {
+            // a Custom paper keeps its own tone too, so a later default warmth or dim can't change it
+            if (v == "custom") {
+                if ("warmth" !in book.own) book.own["warmth"] = s.warmth
+                if ("dim" !in book.own) book.own["dim"] = s.dim
+            }
+            keep("theme", v)
+        }
+    var warmth: Int
+        get() = own("warmth", s.warmth)
+        set(v) = keep("warmth", v)
+    var dim: Int
+        get() = own("dim", s.dim)
+        set(v) = keep("dim", v)
+    var turnStyle: Int
+        get() = own("turnStyle", s.turnStyle)
+        set(v) = keep("turnStyle", v)
+    var grayscale: Boolean
+        get() = own("grayscale", s.grayscale)
+        set(v) = keep("grayscale", v)
+    var texture: Boolean
+        get() = own("texture", s.texture)
+        set(v) = keep("texture", v)
+    var epubZoom: Int
+        get() = own("epubZoom", s.epubZoom)
+        set(v) = keep("epubZoom", v)
+    var epubFont: Int
+        get() = own("epubFont", s.epubFont)
+        set(v) = keep("epubFont", v)
+    var epubSpacing: Int
+        get() = own("epubSpacing", s.epubSpacing)
+        set(v) = keep("epubSpacing", v)
+    var epubMargins: Int
+        get() = own("epubMargins", s.epubMargins)
+        set(v) = keep("epubMargins", v)
 }
 
 /** Passwords typed during this app session (not persisted unless the user asked). */

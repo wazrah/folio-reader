@@ -33,11 +33,14 @@ object Themes {
         )
     }
 
-    fun look(s: Settings): Look {
-        val p = presets.firstOrNull { it.id == s.theme } ?: presets[1]
-        return if (p.id == "custom") Look(customPaper(s.warmth, s.dim), 0xFF1E1A15.toInt(), false)
+    fun look(theme: String, warmth: Int, dim: Int): Look {
+        val p = presets.firstOrNull { it.id == theme } ?: presets[1]
+        return if (p.id == "custom") Look(customPaper(warmth, dim), 0xFF1E1A15.toInt(), false)
         else Look(p.paper, p.ink, p.dark)
     }
+
+    /** The page as one book shows it (its own colour, or the default). */
+    fun look(s: BookSettings): Look = look(s.theme, s.warmth, s.dim)
 
     fun withAlpha(c: Int, a: Int) = (c and 0x00FFFFFF) or (a.coerceIn(0, 255) shl 24)
 }

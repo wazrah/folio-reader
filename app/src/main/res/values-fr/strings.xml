@@ -306,18 +306,27 @@
     <string name="quick_preview_sub">Les PDF et EPUB ouverts depuis d’autres apps affichent d’abord un petit aperçu</string>
     <string name="opening_note">Désactivé, « Ouvrir avec » mène directement au livre dans Folio.</string>
     <!-- Layout per book -->
-    <string name="s_reading_layout">05.  Mise en page de lecture</string>
-    <string name="layout_pdf">PDF</string>
-    <string name="layout_epub">EPUB</string>
-    <string name="layout_default_note">La mise en page par défaut de tous les livres. Un livre dont vous changez la mise en page pendant la lecture garde la sienne : un livre peut défiler pendant qu’un autre affiche deux pages.</string>
-    <string name="layout_reset_all">Remettre tous les livres sur la mise en page par défaut</string>
+    <string name="s_reading_layout">05.  Réglages de lecture par défaut</string>
+    <string name="layout_pdf">Mise en page PDF</string>
+    <string name="layout_epub">Mise en page EPUB</string>
+    <string name="def_page_colour">Couleur de page</string>
+    <string name="def_page_turn">Tourner les pages</string>
+    <string name="def_display">Affichage</string>
+    <string name="def_epub_text">Texte EPUB</string>
+    <string name="layout_default_note">Tous les livres suivent ces réglages jusqu’à ce que vous changiez quelque chose dans Aa pendant la lecture. Ce changement reste propre à ce livre : un livre peut être en sépia et défiler pendant que les autres gardent les réglages par défaut. Les touches de volume et l’écran allumé sont les mêmes pour tous les livres.</string>
+    <string name="layout_reset_all">Remettre des livres sur les réglages par défaut</string>
     <plurals name="layout_own_count">
-        <item quantity="one">%d livre a sa propre mise en page</item>
-        <item quantity="many">%d livres ont leur propre mise en page</item>
-        <item quantity="other">%d livres ont leur propre mise en page</item>
+        <item quantity="one">%d livre a ses propres réglages</item>
+        <item quantity="many">%d livres ont leurs propres réglages</item>
+        <item quantity="other">%d livres ont leurs propres réglages</item>
     </plurals>
-    <string name="layout_reset_title">Utiliser la mise en page par défaut pour tous les livres ?</string>
-    <string name="layout_reset_body">Les livres qui ont leur propre mise en page s’ouvriront désormais avec la mise en page par défaut.</string>
+    <string name="own_pick_body">Choisissez un livre à remettre sur les réglages par défaut, ou tous à la fois.</string>
+    <string name="own_reset_every">Tous les livres</string>
+    <string name="own_reset_one">« %1$s » suit de nouveau les réglages par défaut.</string>
+    <string name="book_use_defaults">Utiliser les réglages par défaut</string>
+    <string name="book_use_defaults_sub">Oublier la couleur de page, la mise en page et le texte propres à ce livre</string>
+    <string name="layout_reset_title">Utiliser les réglages par défaut pour tous les livres ?</string>
+    <string name="layout_reset_body">Les livres qui ont leurs propres réglages s’ouvriront désormais avec les réglages par défaut.</string>
     <string name="layout_reset">Par défaut</string>
-    <string name="layouts_reset">Tous les livres utilisent la mise en page par défaut.</string>
+    <string name="layouts_reset">Tous les livres suivent les réglages par défaut.</string>
 </resources>

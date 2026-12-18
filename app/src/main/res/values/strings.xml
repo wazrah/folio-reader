@@ -305,18 +305,27 @@
     <string name="quick_preview">Quick preview</string>
     <string name="quick_preview_sub">PDFs and EPUBs opened from other apps show a small preview first</string>
     <string name="opening_note">With it off, “Open with” goes straight to the book in Folio.</string>
-    <!-- Layout per book -->
-    <string name="s_reading_layout">05.  Reading layout</string>
-    <string name="layout_pdf">PDF</string>
-    <string name="layout_epub">EPUB</string>
-    <string name="layout_default_note">The default for every book. A book whose layout you change while reading keeps its own, so one book can scroll while another shows two pages.</string>
-    <string name="layout_reset_all">Put all books back on the default</string>
+    <!-- Reading defaults, and settings kept per book -->
+    <string name="s_reading_layout">05.  Reading defaults</string>
+    <string name="layout_pdf">PDF layout</string>
+    <string name="layout_epub">EPUB layout</string>
+    <string name="def_page_colour">Page colour</string>
+    <string name="def_page_turn">Page turn</string>
+    <string name="def_display">Display</string>
+    <string name="def_epub_text">EPUB text</string>
+    <string name="layout_default_note">Every book follows these until you change something in Aa while reading. That change stays with that book only, so one book can be sepia and scroll while the others keep the defaults. Volume keys and keeping the screen on are the same for every book.</string>
+    <string name="layout_reset_all">Put books back on the defaults</string>
     <plurals name="layout_own_count">
-        <item quantity="one">%d book has its own layout</item>
-        <item quantity="other">%d books have their own layout</item>
+        <item quantity="one">%d book has its own settings</item>
+        <item quantity="other">%d books have their own settings</item>
     </plurals>
-    <string name="layout_reset_title">Use the default for all books?</string>
-    <string name="layout_reset_body">Books that keep their own layout will open with the default layout from now on.</string>
-    <string name="layout_reset">Use default</string>
-    <string name="layouts_reset">All books use the default layout.</string>
+    <string name="own_pick_body">Pick a book to put it back on the defaults, or all of them at once.</string>
+    <string name="own_reset_every">All books</string>
+    <string name="own_reset_one">“%1$s” follows the defaults again.</string>
+    <string name="book_use_defaults">Use the default settings</string>
+    <string name="book_use_defaults_sub">Forget this book\'s own page colour, layout and text</string>
+    <string name="layout_reset_title">Use the defaults for all books?</string>
+    <string name="layout_reset_body">Books with their own settings will open with the defaults from now on.</string>
+    <string name="layout_reset">Use defaults</string>
+    <string name="layouts_reset">All books follow the defaults.</string>
 </resources>

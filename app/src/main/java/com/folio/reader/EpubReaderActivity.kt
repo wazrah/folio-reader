@@ -32,12 +32,15 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     companion object {
         const val EXTRA_ID = "book_id"
-        private val ZOOMS = intArrayOf(70, 80, 90, 100, 110, 120, 135, 150, 170, 200)
+        /** The text sizes the A- / A+ buttons step through, in percent (Settings uses them too). */
+        val ZOOMS = intArrayOf(70, 80, 90, 100, 110, 120, 135, 150, 170, 200)
     }
 
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var settings: Settings
     private lateinit var book: Book
+    /** This book's reading settings: what Aa changes is kept for this book only. */
+    private lateinit var reading: BookSettings
     private lateinit var look: Look
     private lateinit var c: CalmColors
 
@@ -77,8 +80,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         CalmType.init(this)
         settings = Settings(this)
         book = intent.getStringExtra(EXTRA_ID)?.let { Library.get(this, it) } ?: run { finish(); return }
+        reading = settings.forBook(this, book)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
-        look = Themes.look(settings)
+        look = Themes.look(reading)
         c = CalmColors(look.dark)
 
         window.attributes = window.attributes.apply {
@@ -264,22 +268,22 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     // =====================================================================
 
     private fun configure() {
-        look = Themes.look(settings)
+        look = Themes.look(reading)
         epub.cfg.apply {
-            zoom = settings.epubZoom
-            font = settings.epubFont
-            spacing = settings.epubSpacing
-            margins = settings.epubMargins
+            zoom = reading.epubZoom
+            font = reading.epubFont
+            spacing = reading.epubSpacing
+            margins = reading.epubMargins
             scroll = settings.scrollFor(book)
             pagesSetting = settings.pagesFor(book)
             rtl = book.rtl
-            turnStyle = settings.turnStyle
+            turnStyle = reading.turnStyle
             paper = look.paper
             ink = look.ink
             dark = look.dark
             link = if (look.dark) 0xFF9DB4A0.toInt() else 0xFF5E7462.toInt()
-            grayscale = settings.grayscale
-            texture = settings.texture
+            grayscale = reading.grayscale
+            texture = reading.texture
         }
     }
 
@@ -630,34 +634,34 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         section(col, getString(R.string.s_page_colour))
         val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var selected: View? = null
-        for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == settings.theme) selected = it })
+        for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == reading.theme) selected = it })
         val sw = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(swatches) }
         col.addView(sw)
         swatchRow = sw
         chosenSwatch = selected
         scrollToChosenSwatch()
-        if (settings.theme == "custom") {
+        if (reading.theme == "custom") {
             // the same paper as in PDFs: from white to a warm front-light, and dimmer
-            col.addView(slider(getString(R.string.warmth), 100, settings.warmth) { settings.warmth = it; recolourSoon() })
-            col.addView(slider(getString(R.string.dim), 40, settings.dim) { settings.dim = it; recolourSoon() })
+            col.addView(slider(getString(R.string.warmth), 100, reading.warmth) { reading.warmth = it; recolourSoon() })
+            col.addView(slider(getString(R.string.dim), 40, reading.dim) { reading.dim = it; recolourSoon() })
         }
 
         section(col, getString(R.string.e_s_text))
         col.addView(sizeStepper())
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.publisher_font), null to getString(R.string.serif), null to getString(R.string.sans)), settings.epubFont) {
-            settings.epubFont = it; reconfigure()
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.publisher_font), null to getString(R.string.serif), null to getString(R.string.sans)), reading.epubFont) {
+            reading.epubFont = it; reconfigure()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.sp_tight), null to getString(R.string.sp_normal), null to getString(R.string.sp_loose)), settings.epubSpacing) {
-            settings.epubSpacing = it; reconfigure()
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.sp_tight), null to getString(R.string.sp_normal), null to getString(R.string.sp_loose)), reading.epubSpacing) {
+            reading.epubSpacing = it; reconfigure()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.m_narrow), null to getString(R.string.m_normal), null to getString(R.string.m_wide)), settings.epubMargins) {
-            settings.epubMargins = it; reconfigure()
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.m_narrow), null to getString(R.string.m_normal), null to getString(R.string.m_wide)), reading.epubMargins) {
+            reading.epubMargins = it; reconfigure()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         col.addView(note(getString(R.string.text_note)))
 
         section(col, getString(R.string.e_s_layout))
         // Layout and columns are kept for this book (the default lives in Settings).
-        // Columns only mean something in Pages, so they are hidden in Scroll.
+        // Columns and the page turn only mean something in Pages, so they are hidden in Scroll.
         val columns = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
@@ -673,9 +677,10 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         })
         columns.addView(note(getString(R.string.columns_note)))
 
-        section(col, getString(R.string.e_s_page_turn))
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - settings.turnStyle).coerceIn(0, 2)) {
-            settings.turnStyle = 2 - it
+        // Pages don't turn in Scroll either, so the page turn hides with the columns.
+        section(columns, getString(R.string.e_s_page_turn))
+        columns.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
+            reading.turnStyle = 2 - it
             epub.cfg.turnStyle = 2 - it
         })
 
@@ -688,8 +693,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
         section(col, getString(R.string.e_s_display))
         val g2 = toggleGroup(col)
-        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_epub), settings.grayscale) { settings.grayscale = it; reconfigure() }
-        toggleRow(g2, getString(R.string.texture), null, settings.texture) { settings.texture = it; reconfigure() }
+        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_epub), reading.grayscale) { reading.grayscale = it; reconfigure() }
+        toggleRow(g2, getString(R.string.texture), null, reading.texture) { reading.texture = it; reconfigure() }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
         toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }
@@ -719,12 +724,12 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             background = roundRect(c.bg, dpf(20f), c.line, dp(1))
             setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
         }
-        val value = calmText(getString(R.string.percent, settings.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
+        val value = calmText(getString(R.string.percent, reading.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
         fun change(d: Int) {
-            val i = ZOOMS.indexOfFirst { it >= settings.epubZoom }.let { if (it < 0) ZOOMS.size - 1 else it }
+            val i = ZOOMS.indexOfFirst { it >= reading.epubZoom }.let { if (it < 0) ZOOMS.size - 1 else it }
             val n = ZOOMS[(i + d).coerceIn(0, ZOOMS.size - 1)]
-            if (n == settings.epubZoom) return
-            settings.epubZoom = n
+            if (n == reading.epubZoom) return
+            reading.epubZoom = n
             value.text = getString(R.string.percent, n)
             reconfigure()
         }
@@ -784,15 +789,15 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     }
 
     private fun swatch(p: Preset): View {
-        val sel = settings.theme == p.id
-        val paper = if (p.id == "custom") Themes.customPaper(settings.warmth, settings.dim) else p.paper
+        val sel = reading.theme == p.id
+        val paper = if (p.id == "custom") Themes.customPaper(reading.warmth, reading.dim) else p.paper
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
             setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
             pressable(c, dpf(16f))
             setOnClickListener {
-                settings.theme = p.id
+                reading.theme = p.id
                 val wasDark = look.dark
                 configure()
                 applyWindowColors()
