@@ -1114,8 +1114,16 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     private fun hideMarkCard() {
-        markCard?.let { root.removeView(it) }
+        val card = markCard ?: return
         markCard = null
+        // removing a view while the window is being laid out (turning the screen) crashes the
+        // parent's layout loop, so then the card only hides now and leaves once the pass is over
+        if (root.isInLayout) {
+            card.visibility = View.GONE
+            root.post { root.removeView(card) }
+        } else {
+            root.removeView(card)
+        }
     }
 
     // =====================================================================
