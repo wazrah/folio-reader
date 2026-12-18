@@ -4,6 +4,13 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.5 (2026-12-18)
+
+### Changed
+- **Save locally in the quick preview.** The **⋯** menu of the quick preview (a PDF or EPUB opened
+  from another app) now has **Save locally**, which keeps a copy of the file on your phone in a
+  folder you pick. **Open in another app** is gone from that menu.
+
 ## 1.8.4 (2026-12-14)
 
 ### Changed

@@ -298,7 +298,10 @@
     <string name="preview_add_sub">Keep it in Folio without opening it now</string>
     <string name="preview_added">Added to your library</string>
     <string name="preview_share">Share</string>
-    <string name="preview_open_other">Open in another app</string>
+    <string name="preview_save">Save locally</string>
+    <string name="preview_save_sub">Keep a copy on this phone, in a folder you choose</string>
+    <string name="preview_saved">Saved on your phone</string>
+    <string name="preview_save_failed">Couldn\'t save</string>
     <string name="preview_locked">Locked</string>
     <string name="preview_locked_body">This PDF has a password. Open it to type the password.</string>
     <string name="s_opening">04.  Opening files</string>
