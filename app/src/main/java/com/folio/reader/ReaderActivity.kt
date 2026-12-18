@@ -377,7 +377,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     }
 
     private fun notice(title: String, message: String? = null, ok: Boolean = true) {
-        Notice.show(root, c, title, message, ok, top = true, offsetPx = insetT + if (menuShown) dp(76) else 0)
+        Notice.show(root, c, title, message, ok, top = true, offsetPx = insetT + if (menuShown) (topBar?.height?.takeIf { it > 0 } ?: dp(68)) + dp(8) else 0)
     }
 
     // =====================================================================
@@ -422,14 +422,14 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         panel?.let { root.removeView(it) }
 
         // ---- top card: back, title + progress, Aa ----
-        val top = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        // on a narrow screen (a foldable's cover screen) the title gets its own line under the buttons
+        val card = TopCard(this).apply {
             background = cardBackground(c, 26f)
             soften(c, 6f)
             setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
             isClickable = true
         }
+        val top = card.row
         top.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
             background = null
             contentDescription = getString(R.string.back_to_library)
@@ -441,7 +441,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         subView = calmText("", 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0); maxLines = 1 }
         col.addView(titleView)
         col.addView(subView)
-        top.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        card.addTitle(col)
         top.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
             background = null
             contentDescription = getString(R.string.search_in_book)
@@ -458,8 +458,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.reading_settings)
         })
-        root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
-        topBar = top
+        root.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        topBar = card
 
         // ---- bottom card: page, percent, go to page, slider ----
         val bottom = LinearLayout(this).apply {

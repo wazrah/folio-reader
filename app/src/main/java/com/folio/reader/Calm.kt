@@ -879,3 +879,66 @@ fun Context.rtlUi(): Boolean = resources.configuration.layoutDirection == View.L
  * so right-to-left interfaces get none.
  */
 fun Context.spacing(em: Float): Float = if (rtlUi()) 0f else em
+
+/**
+ * The reader's floating top card: one row of buttons with the title (and progress) between them.
+ * When the buttons leave the title less than [minTitleDp] (a foldable's narrow cover screen, a
+ * small split window), the title moves to its own line under the buttons instead of being cut to
+ * a word. It checks on every measure, so rotating, folding or resizing the window switches it back.
+ */
+class TopCard(context: Context, private val minTitleDp: Int = 150) : LinearLayout(context) {
+    /** Add the buttons here, and the title with [addTitle] where it sits in the wide layout. */
+    val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+    private val inline = FrameLayout(context)
+    private val below = FrameLayout(context)
+    private var title: View? = null
+    private var stacked = false
+
+    init {
+        orientation = VERTICAL
+        addView(row, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        addView(below, LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        below.visibility = GONE
+        val d = resources.displayMetrics.density
+        below.setPaddingRelative((8 * d).toInt(), (2 * d).toInt(), 0, (6 * d).toInt())
+    }
+
+    fun addTitle(v: View) {
+        title = v
+        // the slot keeps its weight when the title moves out, so the buttons stay at the end
+        row.addView(inline, LayoutParams(0, WRAP_CONTENT, 1f))
+        inline.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val t = title
+        if (t != null && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
+            val avail = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight -
+                row.paddingLeft - row.paddingRight
+            var fixed = 0
+            for (i in 0 until row.childCount) {
+                val ch = row.getChildAt(i)
+                if (ch === inline || ch.visibility == GONE) continue
+                val lp = ch.layoutParams as LayoutParams
+                val w = if (lp.width >= 0) lp.width else {
+                    ch.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
+                    ch.measuredWidth
+                }
+                fixed += w + lp.leftMargin + lp.rightMargin
+            }
+            val want = avail - fixed < (minTitleDp * resources.displayMetrics.density)
+            if (want != stacked) {
+                stacked = want
+                (t.parent as? ViewGroup)?.removeView(t)
+                if (want) {
+                    below.addView(t, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+                    below.visibility = VISIBLE
+                } else {
+                    inline.addView(t, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
+                    below.visibility = GONE
+                }
+            }
+        }
+        super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+    }
+}
