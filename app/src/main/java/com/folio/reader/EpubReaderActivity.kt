@@ -355,8 +355,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.reading_settings)
         }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(4) })
-        col.addView(subView)
-        card.addTitle(col)
+        root.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        topBar = card
+
         val bottom = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 26f)
