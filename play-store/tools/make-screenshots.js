@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const R = process.argv[3]; // raw captures folder
 const OUT = process.argv[2];
-const iconFrag = fs.readFileSync('require('path').join(__dirname, 'icon_inner.svgfrag')', 'utf8');
+const iconFrag = fs.readFileSync(require('path').join(__dirname, 'icon_inner.svgfrag'), 'utf8');
 const iconSvg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="13 13 82 82"><rect x="0" y="0" width="108" height="108" fill="#F4EFE8"/>${iconFrag}</svg>`;
 
 const css = (w, h, s) => `
