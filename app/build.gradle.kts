@@ -11,8 +11,8 @@ android {
         applicationId = "com.folio.reader"
         minSdk = 35
         targetSdk = 35
-        versionCode = 25
-        versionName = "1.8.4"
+        versionCode = 26
+        versionName = "1.8.5"
     }
 
     buildTypes {

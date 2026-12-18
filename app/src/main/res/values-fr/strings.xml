@@ -298,7 +298,10 @@
     <string name="preview_add_sub">Le garder dans Folio sans l’ouvrir maintenant</string>
     <string name="preview_added">Ajouté à votre bibliothèque</string>
     <string name="preview_share">Partager</string>
-    <string name="preview_open_other">Ouvrir dans une autre app</string>
+    <string name="preview_save">Enregistrer sur le téléphone</string>
+    <string name="preview_save_sub">Gardez une copie sur ce téléphone, dans le dossier de votre choix</string>
+    <string name="preview_saved">Enregistré sur le téléphone</string>
+    <string name="preview_save_failed">Impossible d’enregistrer</string>
     <string name="preview_locked">Verrouillé</string>
     <string name="preview_locked_body">Ce PDF a un mot de passe. Ouvrez-le pour saisir le mot de passe.</string>
     <string name="s_opening">04.  Ouverture des fichiers</string>

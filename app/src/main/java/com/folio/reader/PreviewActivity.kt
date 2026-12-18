@@ -3,7 +3,6 @@ package com.folio.reader
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -16,6 +15,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Bundle
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import android.text.TextUtils
 import android.text.format.Formatter
@@ -47,6 +47,8 @@ import kotlin.math.min
 class PreviewActivity : Activity() {
 
     companion object {
+        private const val REQ_SAVE = 11
+
         fun intentFor(ctx: Context, src: Intent): Intent =
             Intent(Intent.ACTION_VIEW).setClass(ctx, PreviewActivity::class.java)
                 .setDataAndType(src.data, src.type)
@@ -445,10 +447,8 @@ class PreviewActivity : Activity() {
         val shareable = uri.scheme == "content"
         val d = CalmDialog(this, c, sheet = true)
         if (book) d.row(LineIcon.Kind.PLUS, getString(R.string.preview_add), getString(R.string.preview_add_sub)) { addToLibrary() }
-        if (shareable) {
-            d.row(LineIcon.Kind.SHARE, getString(R.string.preview_share)) { share() }
-            d.row(LineIcon.Kind.EXTERNAL, getString(R.string.preview_open_other)) { openElsewhere() }
-        }
+        if (book) d.row(LineIcon.Kind.SAVE, getString(R.string.preview_save), getString(R.string.preview_save_sub)) { saveLocally() }
+        if (shareable) d.row(LineIcon.Kind.SHARE, getString(R.string.preview_share)) { share() }
         if (!book && !shareable) return
         d.show()
     }
@@ -483,16 +483,49 @@ class PreviewActivity : Activity() {
         }
     }
 
-    private fun openElsewhere() {
-        val view = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, mime())
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        val chooser = Intent.createChooser(view, null)
-            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(ComponentName(this, OpenActivity::class.java)))
+    /** Asks where to keep a copy on the phone (the system "Save to" picker); the copy is made once a place is picked. */
+    private fun saveLocally() {
+        val ext = if (loaded?.format == "epub") "epub" else "pdf"
+        var fileName = Importer.displayName(this, uri)?.takeIf { it.isNotBlank() } ?: "book.$ext"
+        if (!fileName.lowercase().endsWith(".$ext")) fileName += ".$ext"
+        val pick = Intent(Intent.ACTION_CREATE_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType(mime())
+            .putExtra(Intent.EXTRA_TITLE, fileName)
         try {
-            startActivity(chooser)
-            finish()
+            @Suppress("DEPRECATION")
+            startActivityForResult(pick, REQ_SAVE)
         } catch (_: Exception) {
+            Notice.show(root, c, getString(R.string.preview_save_failed), null, ok = false, top = true, offsetPx = topInset)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_SAVE || resultCode != RESULT_OK) return
+        val target = data?.data ?: return
+        io.execute {
+            val ok = try {
+                // the private copy when there is one (some apps hand over a stream that can only be read once)
+                val source = cacheFile?.takeIf { it.exists() }
+                val inp = if (source != null) source.inputStream() else contentResolver.openInputStream(uri)
+                (inp ?: throw UserError(R.string.err_read_file)).use { i ->
+                    (contentResolver.openOutputStream(target, "wt") ?: throw UserError(R.string.err_read_file)).use { o ->
+                        i.copyTo(o, 256 * 1024)
+                    }
+                }
+                true
+            } catch (e: Exception) {
+                try { DocumentsContract.deleteDocument(contentResolver, target) } catch (_: Exception) {}
+                false
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (ok) Notice.show(root, c, getString(R.string.preview_saved), null, top = true, offsetPx = topInset)
+                else Notice.show(root, c, getString(R.string.preview_save_failed), getString(R.string.err_read_file), ok = false, top = true, offsetPx = topInset)
+            }
         }
     }
 }

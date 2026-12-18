@@ -317,7 +317,10 @@
     <string name="preview_add_sub">احتفظ به في Folio دون فتحه الآن</string>
     <string name="preview_added">أُضيف إلى مكتبتك</string>
     <string name="preview_share">مشاركة</string>
-    <string name="preview_open_other">فتح في تطبيق آخر</string>
+    <string name="preview_save">حفظ على الهاتف</string>
+    <string name="preview_save_sub">احتفظ بنسخة على هذا الهاتف في المجلد الذي تختاره</string>
+    <string name="preview_saved">تم الحفظ على الهاتف</string>
+    <string name="preview_save_failed">تعذّر الحفظ</string>
     <string name="preview_locked">مقفل</string>
     <string name="preview_locked_body">ملف PDF هذا محمي بكلمة مرور. افتحه لكتابة كلمة المرور.</string>
     <string name="s_opening">04.  فتح الملفات</string>

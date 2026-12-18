@@ -297,7 +297,10 @@
     <string name="preview_add_sub">Guárdalo en Folio sin abrirlo ahora</string>
     <string name="preview_added">Añadido a tu biblioteca</string>
     <string name="preview_share">Compartir</string>
-    <string name="preview_open_other">Abrir en otra app</string>
+    <string name="preview_save">Guardar en el teléfono</string>
+    <string name="preview_save_sub">Guarda una copia en este teléfono, en la carpeta que elijas</string>
+    <string name="preview_saved">Guardado en el teléfono</string>
+    <string name="preview_save_failed">No se pudo guardar</string>
     <string name="preview_locked">Bloqueado</string>
     <string name="preview_locked_body">Este PDF tiene contraseña. Ábrelo para escribirla.</string>
     <string name="s_opening">04.  Abrir archivos</string>

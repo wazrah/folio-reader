@@ -93,7 +93,7 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
-        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE, SHARE, EXTERNAL,
+        BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE, SHARE, SAVE,
         FIRST, LAST,
     }
 
@@ -275,11 +275,11 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
                 canvas.drawCircle(17.5f, 6f, 2.4f, p); canvas.drawCircle(6.5f, 12f, 2.4f, p); canvas.drawCircle(17.5f, 18f, 2.4f, p)
                 line(canvas, 8.6f, 10.8f, 15.4f, 7.2f); line(canvas, 8.6f, 13.2f, 15.4f, 16.8f)
             }
-            Kind.EXTERNAL -> {
-                // a box with an arrow leaving it: "open somewhere else"
-                path.reset(); path.moveTo(18.5f, 13.5f); path.lineTo(18.5f, 19.5f); path.lineTo(4.5f, 19.5f); path.lineTo(4.5f, 5.5f); path.lineTo(10.5f, 5.5f)
+            Kind.SAVE -> {
+                // an arrow down into a tray: "keep a copy on the phone"
+                line(canvas, 12f, 3.5f, 12f, 14.5f); poly(canvas, 7.5f, 10f, 12f, 14.5f, 16.5f, 10f)
+                path.reset(); path.moveTo(4.5f, 14.5f); path.lineTo(4.5f, 19.5f); path.lineTo(19.5f, 19.5f); path.lineTo(19.5f, 14.5f)
                 canvas.drawPath(path, p)
-                line(canvas, 11f, 13f, 19.5f, 4.5f); poly(canvas, 14f, 4.5f, 19.5f, 4.5f, 19.5f, 10f)
             }
             Kind.SPARKLE -> {
                 // a big four-point star and a small one: "ask, explain"
