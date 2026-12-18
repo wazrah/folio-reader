@@ -4,6 +4,15 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.6 (2026-12-19)
+
+### Changed
+- **Ready for Google Play.** Folio now targets Android 16 (API 36), which Google Play requires for
+  new apps, and release builds are signed with Folio's own upload key instead of the debug key.
+  Nothing changes in how Folio looks or works. Because the signature is new, this build won't install
+  over an earlier Folio APK: uninstall the old one first (that clears the library, highlights and
+  bookmarks).
+
 ## 1.8.5 (2026-12-18)
 
 ### Changed
