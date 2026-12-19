@@ -4,6 +4,16 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.7 (2026-12-19)
+
+### Fixed
+- **Turning the screen while text is picked.** Rotating the phone (or folding or resizing the window)
+  while a word was picked or a highlight's colour card was open closed the book and dropped you back
+  in the library. The card now just closes and you stay on your page.
+- **Book title on narrow screens.** On a foldable's cover screen the reader's top card cut the title
+  down to its first word. When the buttons leave too little room, the title and progress now get their
+  own line under them, and go back beside them when the screen is wide again.
+
 ## 1.8.6 (2026-12-19)
 
 ### Changed

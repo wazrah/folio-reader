@@ -496,7 +496,12 @@ class ReaderView(context: Context) : View(context) {
         layoutGen++
         patches.clear()
         cancelTurns()
-        if (selection != null || activeHl != null) clearSelection()
+        if (selection != null || activeHl != null) {
+            // relayout runs inside the layout pass when the screen turns; the activity removes its
+            // colour card when told, which must wait until that pass is over (it crashed Folio)
+            clearSelection(notify = false)
+            post { if (selection == null && activeHl == null) listener?.onSelection(null, null) }
+        }
         zoomAnim?.cancel(); zoomAnim = null
         scroller.forceFinished(true)
         zoom = 1f; sx = 0f; sy = 0f
