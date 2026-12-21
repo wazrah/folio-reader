@@ -25,9 +25,9 @@ class Highlight(
     val text: String,
     val rects: FloatArray,
     val createdAt: Long,
-    /** Character range on the page as PDFium counts it (-1 if unknown), to merge overlapping highlights. */
-    val start: Int = -1,
-    val stop: Int = -1,
+    /** Which characters of the page's text (end exclusive; -1 if not known yet): for the Text view, and to merge highlights. */
+    var start: Int = -1,
+    var stop: Int = -1,
 ) {
     fun overlaps(a: Int, b: Int) = start >= 0 && stop >= 0 && a >= 0 && b >= 0 && minOf(start, stop) <= maxOf(a, b) && minOf(a, b) <= maxOf(start, stop)
 

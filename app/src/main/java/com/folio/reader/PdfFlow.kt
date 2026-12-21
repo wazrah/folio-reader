@@ -35,6 +35,22 @@ class PdfLine(val text: String, val start: Int, val l: Float, val t: Float, val 
             return out
         }
 
+        private val SPACED = Regex("(\\S ){5,}\\S")
+
+        /**
+         * A heading set with wide letters comes as "C H A P T E R T W O": where the words part gets
+         * a wider space, so that they can be told apart. [box]: left and right edge of a character.
+         */
+        fun spaced(text: String, box: (Int) -> FloatArray?): String {
+            if (!SPACED.matches(text)) return text
+            val at = (text.indices step 2).map { box(it) ?: return text }
+            val gaps = at.zipWithNext { a, b -> max(b[0] - a[1], a[0] - b[1]) }
+            val usual = gaps.sorted()[gaps.size / 2]
+            val out = StringBuilder(text)
+            gaps.forEachIndexed { i, g -> if (g > usual * 1.8f + 1) out.setCharAt(i * 2 + 1, '\u2003') }
+            return out.toString()
+        }
+
         /** A line from the [rects] (l, t, r, b quadruples, page points) the engine gives for its pieces. */
         fun of(text: String, start: Int, rects: List<FloatArray>): PdfLine? {
             val rs = rects.filter { it[2] > it[0] && it[3] > it[1] }.sortedBy { it[0] }
@@ -112,8 +128,14 @@ class PdfFlow(private val pages: PdfPages) {
         private val BULLET = Regex("^([\u2022\u25CF\u25AA\u25E6\u2023\u2043\u00B7\u25A0\u27A2]|[-\u2013\u2014]\\s|\\(?(\\p{Nd}{1,3}|[a-zA-Z])[.)]\\s).*")
         internal val CAPTION = Regex("^(fig(ure)?s?|table|photo|plate|chart|map|image|illustration|figura|foto|tabla|tableau|carte|\u0634\u0643\u0644|\u0635\u0648\u0631\u0629|\u062C\u062F\u0648\u0644)\\b.*", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val NUMBERED_HEAD = Regex("^\\p{Nd}{1,2}(\\.\\p{Nd}{1,2})+\\.?\\s+\\p{Lu}.{0,70}[^.,;:]$")
+        private val FIRST_HEAD = Regex("^\\p{Nd}{1,2}\\.\\s+\\p{Lu}.{0,60}[^.,;:]$")
         private const val HYPHENS = "-\u00AD\u2010"
         private const val TALL = "bdfhklt()[]{}|/\\\"'\u201C\u201D\u2018\u2019!?&%$#@"
+        private const val ALEFS = "\u0627\u0623\u0625\u0622\u0671\u0644\u0643\u06A9\u0637\u0638"
+        private const val HAMZA_TOP = "\u0623\u0622"
+        private const val MARKS_ABOVE = "\u064B\u064C\u064E\u064F\u0651\u0652"
+        private const val TAILS = "\u062C\u062D\u062E\u0686\u0639\u063A\u064A\u06CC\u0649\u0626\u0646\u0642\u0644\u0635\u0636\u0633\u0634\u0645\u0625"
+        private const val SHORT_TAILS = "\u0648\u0624\u0631\u0632\u0698\u060C\u061B"
         private const val DEEP = "gjpqy,;()[]{}|Q"
     }
 
@@ -229,7 +251,8 @@ class PdfFlow(private val pages: PdfPages) {
         return before.lastOrNull { it.kind == FlowBlock.Kind.TEXT && alike(it.size, b.size) }?.takeIf { !SENTENCE_END.containsMatchIn(it.text) }
     }
 
-    private fun alike(a: Float, b: Float) = a <= 0 || b <= 0 || a / b < 1.09f && b / a < 1.09f
+    /** Two letter sizes that are one and the same (some engines give boxes in whole points). */
+    private fun alike(a: Float, b: Float) = a <= 0 || b <= 0 || a / b < 1.09f && b / a < 1.09f || abs(a - b) <= 1.01f && a / b < 1.16f && b / a < 1.16f
 
     // =====================================================================
     // One page
@@ -258,8 +281,8 @@ class PdfFlow(private val pages: PdfPages) {
         val h = pages.height(p)
         val all = lines(p)
         val pictures = if (withPictures) pages.pictures(p, all) else emptyList()
-        val kept = body(p).filter { x -> pictures.none { inside(x, it) } }
         val look = look(p)
+        val kept = rightFirst(body(p).filter { x -> pictures.none { inside(x, it) } }, look.size)
         val rows = ArrayList<Row>()
         for (x in kept) {
             val rtl = TextDir.first(x.text) == true
@@ -276,6 +299,26 @@ class PdfFlow(private val pages: PdfPages) {
         }
         val out = paragraphs(p, rows, w, look)
         if (pictures.isNotEmpty()) place(out, pictures, p, h, look, all.isEmpty())
+        return out
+    }
+
+    /**
+     * An Arabic line can come in pieces (broken at a vowel mark, say) with the left one first:
+     * puts a piece before those it stands directly to the right of.
+     */
+    private fun rightFirst(lines: List<PdfLine>, size: Float): List<PdfLine> {
+        val out = ArrayList<PdfLine>(lines.size)
+        for (x in lines) {
+            var i = out.size
+            if (TextDir.first(x.text) == true) while (i > 0) {
+                val q = out[i - 1]
+                val level = min(q.b, x.b) - max(q.t, x.t) > min(q.b - q.t, x.b - x.t) * 0.5f
+                if (!level || TextDir.first(q.text) != true || x.l < q.r - size * 0.5f) break
+                if (i == out.size && x.l > q.r + size * 1.2f) break
+                i--
+            }
+            out.add(i, x)
+        }
         return out
     }
 
@@ -319,7 +362,20 @@ class PdfFlow(private val pages: PdfPages) {
             if (c in DEEP) deep = true
             if (c.isLetter()) if (c.code < 0x250) latin++ else other++
         }
-        if (other > latin) return floatArrayOf(h, x.b - h * 0.2f)
+        if (other > latin) {
+            if (TextDir.first(x.text) != true) return floatArrayOf(h, x.b - h * 0.2f)
+            // Arabic: an alef's height, more with a hamza or vowel mark on top, and the tails below the line
+            var up = 0.7f
+            var top = 0f
+            var down = 0f
+            for ((i, c) in x.text.withIndex()) {
+                if (c in ALEFS || c.isDigit()) up = 1f
+                if (c in HAMZA_TOP || c in MARKS_ABOVE && (i > 0 && x.text[i - 1] in ALEFS || i + 1 < x.text.length && x.text[i + 1] in ALEFS)) top = 0.3f
+                if (c in TAILS) down = max(down, 0.3f) else if (c in SHORT_TAILS) down = max(down, 0.19f)
+            }
+            val alef = h / (up + top + down)
+            return floatArrayOf(alef / 0.72f, x.b - alef * down)
+        }
         val k = if (tall && deep) 0.93f else if (tall) 0.72f else if (deep) 0.7f else 0.5f
         val size = h / k
         return floatArrayOf(size, if (deep) x.b - size * 0.21f else x.b)
@@ -375,7 +431,10 @@ class PdfFlow(private val pages: PdfPages) {
         val hanging = inside > rows.size / 2 && b > a
         val indents = !hanging && a > 0
         fun begins(x: Row) = if (hanging) !setIn(x) else setIn(x)
-        fun head(x: Row) = x.size > body * 1.18f && x.text.any { it.isLetter() }
+        fun head(x: Row) = x.size > body * 1.18f && x.text.any { it.isLetter() } &&
+            // the end of a sentence that only looks larger: boxes in whole points are that rough
+            !(x.text.first().isLowerCase() && (x.text.length > 40 || SENTENCE_END.containsMatchIn(x.text))) ||
+            x.size > body * 1.06f && FIRST_HEAD.matches(x.text)
 
         var prev: Row? = null
         var open: FlowBlock? = null // the paragraph the last line went into
@@ -395,7 +454,7 @@ class PdfFlow(private val pages: PdfPages) {
                     join = true; tightJoin = true // a large first letter
                 } else if (head(x) && head(q)) {
                     join = ratio < 1.25f && ratio > 0.8f && d > 0 && d < x.size * 1.9f
-                } else if (head(x) != head(q) && max(x.size, q.size) > body * 1.18f && x.text.length > 3 && q.text.length > 3) {
+                } else if (head(x) != head(q) && x.text.length > 3 && q.text.length > 3) {
                     join = false
                 } else if (same && d > body * 0.4f) {
                     join = d < step * 1.4f && (runsOn || !begins(x) && !short((q.ce - q.e) / body, x.text))

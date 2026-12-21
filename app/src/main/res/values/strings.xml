@@ -343,7 +343,8 @@
     <string name="no_pdf_text_body">Its pages look like scanned images, so there are no words to lay out again. It stays in Page.</string>
     <string name="text_page_of">Text page %1$,d of %2$,d</string>
     <string name="text_pages_of">Text pages %1$,d–%2$,d of %3$,d</string>
-    <string name="text_page_about">Text page %1$,d of about %2$,d</string>
+    <string name="text_page_about">Text page %1$,d of ~%2$,d</string>
+    <string name="text_pages_about">Text pages %1$,d–%2$,d of ~%3$,d</string>
     <string name="text_page_n">Text page %1$,d</string>
     <string name="text_page_near">About text page %1$,d</string>
     <string name="pdf_page_of">PDF page %1$,d of %2$,d</string>

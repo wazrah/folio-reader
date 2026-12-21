@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -135,6 +136,8 @@ class EpubView(context: Context) : FrameLayout(context) {
 
     companion object {
         const val HOST = "folio.book"
+        /** Say that a chapter is opening when it takes longer than this (ms). */
+        private const val SLOW = 500L
 
         private const val SETUP_JS = """
 window.__folio = (function(){
@@ -680,6 +683,13 @@ window.__folio = (function(){
     private var twoUp = false
     private var cssScale = 1f       // view px per CSS px
     private var docHeightCss = 0f
+    /**
+     * The chapter is loading or not at its place yet: plain paper is drawn over it, so neither a
+     * white page nor another place shows first. With [coveredAt], to say so when it takes long.
+     */
+    private var covered = true
+    private var coveredAt = 0L
+    private var lastFoot: Pair<String, String>? = null
     private var linkReturn: Triple<Int, Float, Int>? = null
     /** Words search is showing (folded with [Find]): marked in every chapter opened. */
     private var findKey: String? = null
@@ -734,6 +744,7 @@ window.__folio = (function(){
     private val footerIcon = RectF()
     private val footerTouch = RectF()
     private val spinePaint = Paint()
+    private val coverPaint = Paint()
     private var texturePaint: Paint? = null
     private val dens get() = resources.displayMetrics.density
     private fun dp(v: Float) = v * dens
@@ -1006,6 +1017,9 @@ window.__folio = (function(){
         place = -1
         seen = null
         ribbons = emptyList()
+        if (!covered || coveredAt == 0L) coveredAt = SystemClock.uptimeMillis()
+        covered = true
+        postInvalidateDelayed(SLOW + 20)
         computeTwoUp()
         web.settings.textZoom = cfg.zoom
         web.loadUrl(urlFor(b.spine[index].path))
@@ -1287,8 +1301,26 @@ window.__folio = (function(){
 
     private var queuedBack = 0
 
+    /** Take the paper off once the page has been drawn at its place. */
+    private fun uncover() {
+        if (!covered) return
+        val g = loadGen
+        fun off() {
+            if (g != loadGen || !covered) return
+            covered = false
+            coveredAt = 0L
+            invalidate()
+        }
+        web.postVisualStateCallback(-1L, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) = off()
+        })
+        // the page may not be drawing just now (the screen is off, say)
+        postDelayed({ off() }, 400)
+    }
+
     private fun settled() {
         report()
+        uncover()
         if (turnDir != 0) {
             if (queuedBack != 0) { val b = queuedBack; queuedBack = 0; moveWeb(b); return }
             val id = ++vsId
@@ -1710,6 +1742,20 @@ window.__folio = (function(){
     // Drawing: gutter shadow, texture, footer
     // =====================================================================
 
+    override fun drawChild(c: Canvas, child: View, time: Long): Boolean {
+        val more = super.drawChild(c, child, time)
+        if (child !== web || !covered) return more
+        coverPaint.color = cfg.paper
+        c.drawRect(web.left.toFloat(), web.top.toFloat(), web.right.toFloat(), web.bottom.toFloat(), coverPaint)
+        if (coveredAt > 0 && SystemClock.uptimeMillis() - coveredAt > SLOW) {
+            footPaint.textAlign = Paint.Align.CENTER
+            footPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics)
+            footPaint.color = Themes.withAlpha(cfg.ink, 130)
+            c.drawText(context.getString(R.string.opening), (web.left + web.right) / 2f, (web.top + web.bottom) / 2f, footPaint)
+        }
+        return more
+    }
+
     override fun dispatchDraw(c: Canvas) {
         c.drawColor(cfg.paper)
         super.dispatchDraw(c)
@@ -1775,16 +1821,21 @@ window.__folio = (function(){
         val y = height - insetB - dp(8f)
         val pad = dp(26f)
         val foot = footer
-        val trail = foot?.trail
+        // while a chapter is opening its numbers aren't known yet: the ones before stand
+        val old = if (covered && foot == null) lastFoot ?: return else null
+        var trail = old?.second ?: foot?.trail
             ?: context.getString(R.string.percent, (b.chapterStart(chapter) * 100 + b.chapterWeight(chapter) * 100 * endFrac()).roundToInt().coerceIn(0, 100))
         // Arabic (right-to-left) interface: the chapter goes on the right, the percentage on the left
         val rtlUi = layoutDirection == View.LAYOUT_DIRECTION_RTL
         footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT
-        c.drawText(trail, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
         val icon = foot?.icon
         val shift = if (icon != null) dp(22f) else 0f
+        // the number that leads is shown whole, if need be without the other one
+        if (foot != null && footPaint.measureText(foot.lead + trail) + dp(24f) + shift > width - insetL - insetR - 2 * pad) trail = ""
+        c.drawText(trail, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
         val room = width - insetL - insetR - 2 * pad - footPaint.measureText(trail) - dp(24f) - shift
-        val title = foot?.lead ?: b.chapterTitle(chapter) ?: b.title
+        val title = old?.first ?: foot?.lead ?: b.chapterTitle(chapter) ?: b.title
+        lastFoot = title to trail
         footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
         val label = TextUtils.ellipsize(title, android.text.TextPaint(footPaint), room, TextUtils.TruncateAt.END).toString()
         val edge = if (rtlUi) width - insetR - pad else insetL + pad

@@ -343,7 +343,8 @@
     <string name="no_pdf_text_body">Sus páginas parecen imágenes escaneadas, así que no hay palabras que recolocar. Se queda en Página.</string>
     <string name="text_page_of">Página de texto %1$,d de %2$,d</string>
     <string name="text_pages_of">Páginas de texto %1$,d–%2$,d de %3$,d</string>
-    <string name="text_page_about">Página de texto %1$,d de unas %2$,d</string>
+    <string name="text_page_about">Página de texto %1$,d de ~%2$,d</string>
+    <string name="text_pages_about">Páginas de texto %1$,d–%2$,d de ~%3$,d</string>
     <string name="text_page_n">Página de texto %1$,d</string>
     <string name="text_page_near">Cerca de la página de texto %1$,d</string>
     <string name="pdf_page_of">Página del PDF %1$,d de %2$,d</string>

@@ -82,6 +82,12 @@ object TextDir {
      */
     fun mendWords(text: String, box: (Int) -> FloatArray?): String {
         var out: StringBuilder? = null
+        // a line broken inside a word can begin with the vowel mark of its first letter
+        if (text.length > 1 && isMark(text[0]) && isRtlLetter(text[1].code)) {
+            out = StringBuilder(text)
+            out.setCharAt(0, text[1])
+            out.setCharAt(1, text[0])
+        }
         var i = 0
         while (i < text.length) {
             if (!isRtlLetter(text[i].code)) { i++; continue }

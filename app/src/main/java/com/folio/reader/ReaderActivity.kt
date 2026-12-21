@@ -225,7 +225,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         reader.message = getString(R.string.opening)
         // the first time, read a little of the text to tell whether this is an Arabic book
         val sample = !book.rtlChecked && !book.rtl
-        PdfDoc.open(Library.file(this, book.id), pw, sampleText = sample) { res ->
+        PdfDoc.open(Library.file(this, book.id), pw, PdfDoc.plainDir(this), sampleText = sample) { res ->
             if (isFinishing || isDestroyed) {
                 res.getOrNull()?.close()
                 return@open
@@ -513,6 +513,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         reader.visibility = View.INVISIBLE
         pane = t
         t.open(page.coerceIn(0, d.pageCount - 1), ch)
+        placeMarks(d)
         updateLabels()
         updateBookmarkButton()
     }
@@ -591,6 +592,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val lead = when {
             byPdf && q > p -> getString(R.string.pdf_pages_of, p, q, count)
             byPdf -> getString(R.string.pdf_page_of, p, count)
+            !t.exact && b > a -> getString(R.string.text_pages_about, a, b, total)
             !t.exact -> getString(R.string.text_page_about, a, total)
             b > a -> getString(R.string.text_pages_of, a, b, total)
             else -> getString(R.string.text_page_of, a, total)
@@ -1311,23 +1313,46 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     /** Save picked text in [color]; highlights it overlaps on that page are merged into it. */
     private fun saveHighlight(sel: TextSel, color: Int) {
         reader.clearSelection()
-        val overlapping = notes.highlights.filter { it.page == sel.page && it.overlaps(sel.start, sel.stop) }
-        val d = doc
-        if (overlapping.isEmpty() || d == null) {
-            notes.highlights += Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis(), sel.start, sel.stop)
-            notesChanged()
-            return
-        }
-        val a = minOf(sel.start, sel.stop, overlapping.minOf { minOf(it.start, it.stop) })
-        val b = maxOf(sel.start, sel.stop, overlapping.maxOf { maxOf(it.start, it.stop) })
+        val d = doc ?: return
+        val here = notes.highlights.filter { it.page == sel.page }
         d.submit {
-            val merged = d.selectRange(sel.page, a, b) ?: sel
+            val at = d.locate(sel.page, sel.text, sel.rects)
+            var made = Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis(), at?.first ?: -1, at?.let { it.last + 1 } ?: -1)
+            var gone = emptyList<Highlight>()
+            if (at != null) {
+                here.forEach { placeMark(d, it) }
+                gone = here.filter { it.overlaps(at.first, at.last) }
+                if (gone.isNotEmpty()) {
+                    val a = minOf(at.first, gone.minOf { it.start })
+                    val b = maxOf(at.last + 1, gone.maxOf { it.stop })
+                    val all = d.selectRange(sel.page, a, b)
+                    if (all != null) made = Highlight(made.id, sel.page, color, all.text, all.rects, made.createdAt, a, b) else gone = emptyList()
+                }
+            }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                notes.highlights.removeAll(overlapping.toSet())
-                notes.highlights += Highlight(Notes.newId(), merged.page, color, merged.text, merged.rects, System.currentTimeMillis(), merged.start, merged.stop)
+                notes.highlights.removeAll(gone.toSet())
+                notes.highlights += made
                 notesChanged()
             }
+        }
+    }
+
+    /** Render thread. Finds which characters of its page [h] is on, for one saved without them; true when that changed. */
+    private fun placeMark(d: PdfDoc, h: Highlight): Boolean {
+        if (h.start >= 0 && h.stop >= 0) return false
+        val at = d.locate(h.page, h.text, h.rects) ?: return false
+        h.start = at.first
+        h.stop = at.last + 1
+        return true
+    }
+
+    /** Highlights made on the printed pages before 1.9.0 don't know their characters, which the Text view needs. */
+    private fun placeMarks(d: PdfDoc) {
+        val old = notes.highlights.filter { it.start < 0 || it.stop < 0 }.sortedBy { it.page }
+        if (old.isEmpty()) return
+        d.submit {
+            if (old.count { placeMark(d, it) } > 0) runOnUiThread { if (!isDestroyed) notesChanged() }
         }
     }
 

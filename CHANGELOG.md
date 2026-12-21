@@ -18,7 +18,7 @@ and the APK to install where one is attached.
   printed page it is on.
 - **Two page numberings in Text.** The text has its own page numbers, with the real PDF page beside
   them. Tap the number to switch which of the two leads; the slider follows it. Until the whole book
-  has been counted, the total says "about".
+  has been counted, the total is a close guess, marked "~".
 - **A page-turning button for the page selector.** It replaces the plain page button in the bottom
   card, and also stands beside the small page number while you read. In Text, the selector takes a
   text page or a PDF page and shows the other one as you type.
@@ -32,6 +32,9 @@ and the APK to install where one is attached.
   text size could move an EPUB a page or more away from what you were reading, and in Scroll every
   reopening moved it a little. Folio now remembers the first word on the screen and always comes
   back to the page that holds it.
+- **Letters no longer go missing in some PDFs.** Files that note how a letter or word should be read
+  (many Arabic PDFs, and English ones with joined letters such as "fl") lost letters when you
+  searched, copied or highlighted. Search, picked text and the quick preview now get every word.
 
 ### Good to know
 - Tables and forms are easier to read in Page. Scanned PDFs have no words to lay out, so they stay in Page.

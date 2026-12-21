@@ -26,6 +26,8 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.Magnifier
 import android.widget.OverScroller
+import java.io.File
+import java.io.FileInputStream
 import java.util.concurrent.ExecutorService
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -39,26 +41,29 @@ import kotlin.math.roundToInt
  */
 class PreviewPdf(
     private val io: ExecutorService,
-    private val pfd: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
+    private var pfd: ParcelFileDescriptor,
+    private var renderer: PdfRenderer,
     /** Page sizes in points. */
     val pw: FloatArray,
     val ph: FloatArray,
+    /** Where a copy to read the text from can be made for a moment. */
+    private val dir: File,
 ) {
     val pageCount get() = pw.size
+    private var textReady = false
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
 
     companion object {
         /** Any background thread. Opens the PDF and reads every page's size; throws SecurityException when it has a password. */
-        fun open(io: ExecutorService, pfd: ParcelFileDescriptor): PreviewPdf {
+        fun open(io: ExecutorService, pfd: ParcelFileDescriptor, dir: File): PreviewPdf {
             val r = try { PdfRenderer(pfd) } catch (e: Throwable) { try { pfd.close() } catch (_: Exception) {}; throw e }
             try {
                 val n = r.pageCount
                 val w = FloatArray(n)
                 val h = FloatArray(n)
                 for (i in 0 until n) r.openPage(i).use { pg -> w[i] = max(1, pg.width).toFloat(); h[i] = max(1, pg.height).toFloat() }
-                return PreviewPdf(io, pfd, r, w, h)
+                return PreviewPdf(io, pfd, r, w, h, dir)
             } catch (e: Throwable) {
                 try { r.close() } catch (_: Exception) {}
                 try { pfd.close() } catch (_: Exception) {}
@@ -105,6 +110,7 @@ class PreviewPdf(
         try {
             io.execute {
                 val sel = if (closed) null else try {
+                    readyText()
                     renderer.openPage(page).use { pg -> pg.selectContent(a(), b())?.let { textSel(page, it, pw[page], ph[page]) } }
                 } catch (e: Throwable) {
                     null
@@ -112,6 +118,37 @@ class PreviewPdf(
                 main.post { if (!closed) cb(sel) }
             }
         } catch (_: Exception) {
+        }
+    }
+
+    /** On [io], before text is picked: from here on the pages come from a copy that reads right ([PlainPdf]), if the file needs one. */
+    private fun readyText() {
+        if (textReady) return
+        textReady = true
+        val copy = File(dir, "text-${System.nanoTime()}.pdf")
+        var fd: ParcelFileDescriptor? = null
+        var r: PdfRenderer? = null
+        try {
+            dir.mkdirs()
+            // the channel is only looked into, not closed: that would close the file under the renderer
+            if (!PlainPdf.make(FileInputStream(pfd.fileDescriptor).channel, copy)) return
+            fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+            r = PdfRenderer(fd)
+            if (r.pageCount == pageCount && PdfDoc.letters(r) >= PdfDoc.letters(renderer)) {
+                val oldR = renderer
+                val oldFd = pfd
+                renderer = r
+                pfd = fd
+                r = oldR
+                fd = oldFd
+            }
+        } catch (_: Throwable) {
+            // the file as it is will do
+        } finally {
+            // gone from the folder at once; the renderer keeps it until it closes
+            copy.delete()
+            try { r?.close() } catch (_: Exception) {}
+            try { fd?.close() } catch (_: Exception) {}
         }
     }
 

@@ -366,7 +366,8 @@
     <string name="no_pdf_text_body">تبدو صفحاته صورًا ممسوحة ضوئيًا، فلا كلمات فيها لإعادة ترتيبها. سيبقى على «الصفحة».</string>
     <string name="text_page_of">صفحة النص %1$,d من %2$,d</string>
     <string name="text_pages_of">صفحات النص %1$,d–%2$,d من %3$,d</string>
-    <string name="text_page_about">صفحة النص %1$,d من نحو %2$,d</string>
+    <string name="text_page_about">صفحة النص %1$,d من ~%2$,d</string>
+    <string name="text_pages_about">صفحات النص %1$,d–%2$,d من ~%3$,d</string>
     <string name="text_page_n">صفحة النص %1$,d</string>
     <string name="text_page_near">قرابة صفحة النص %1$,d</string>
     <string name="pdf_page_of">صفحة PDF رقم %1$,d من %2$,d</string>

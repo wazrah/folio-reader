@@ -174,6 +174,7 @@ object Library {
         thumb(c, id).delete()
         Notes.remove(c, id)
         PageCounts.remove(c, id)
+        PlainPdf.remove(id, PdfDoc.plainDir(c))
         Secrets.forget(c, id)
         Session.passwords.remove(id)
     }
