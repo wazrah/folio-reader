@@ -371,7 +371,13 @@ class PdfDoc private constructor(
                 PdfLine.split(text).mapNotNull { at ->
                     val boxes = pg.selectContent(SelectionBoundary(at.first), SelectionBoundary(at.last + 1))
                         ?.selectedTextContents?.flatMap { it.bounds ?: emptyList() } ?: return@mapNotNull null
-                    PdfLine.of(text.substring(at.first, at.last + 1), at.first, boxes.map { floatArrayOf(it.left, it.top, it.right, it.bottom) })
+                    var words = text.substring(at.first, at.last + 1)
+                    if (TextDir.hasRtl(words)) words = TextDir.mendWords(words) { i ->
+                        val from = at.first + i
+                        pg.selectContent(SelectionBoundary(from), SelectionBoundary(from + 1))
+                            ?.selectedTextContents?.firstOrNull()?.bounds?.firstOrNull()?.let { floatArrayOf(it.left, it.right) }
+                    }
+                    PdfLine.of(words, at.first, boxes.map { floatArrayOf(it.left, it.top, it.right, it.bottom) })
                 }
             }
         } catch (e: Throwable) {

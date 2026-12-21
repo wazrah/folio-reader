@@ -24,6 +24,8 @@ and the APK to install where one is attached.
   text page or a PDF page and shows the other one as you type.
 - **Bookmarks and highlights in Text** are saved on the words themselves, so they come back to the
   same sentence at any text size, folded or unfolded, and highlights show in both views.
+- **Arabic PDFs in Text** read right to left, and words that some PDFs store back to front are put in
+  the right order.
 
 ### Fixed
 - **EPUBs keep your exact place.** Folding, unfolding, turning the phone sideways, or changing the
