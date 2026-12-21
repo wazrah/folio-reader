@@ -9,6 +9,7 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.RectF
 import android.graphics.Matrix
 import android.graphics.drawable.GradientDrawable
 import android.graphics.pdf.PdfRenderer
@@ -85,6 +86,12 @@ class PreviewActivity : Activity() {
     private var cacheFile: File? = null
     private var closing = false
     private var topInset = 0
+    private var pages: PreviewPagesView? = null
+    /** Copy / Translate / Ask / More for words picked on a page. */
+    private var pickCard: View? = null
+    private val picked by lazy {
+        PickedText(this, c, Settings(this), loaded?.name ?: name(), loaded?.author) { Notice.show(root, c, it, top = true, offsetPx = topInset + dp(8)) }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,7 +104,9 @@ class PreviewActivity : Activity() {
         window.setDecorFitsSystemWindows(false)
         window.isNavigationBarContrastEnforced = false
         buildUi()
-        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { close() }
+        onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
+            if (pages?.hasPick() == true) pages?.clearPick() else close()
+        }
         load()
     }
 
@@ -379,7 +388,11 @@ class PreviewActivity : Activity() {
             // every page, scrolling, with pinch and double-tap zoom
             pdf = l.pdf
             pageHost.clipToOutline = true
-            pageHost.addView(PreviewPagesView(this, l.pdf, c), FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            val v = PreviewPagesView(this, l.pdf, c)
+            // press and hold a word to pick it, as in the reader: Copy, Translate, Ask, More
+            v.onPick = { text, anchor -> onPick(v, text, anchor) }
+            pages = v
+            pageHost.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         } else if (img != null) {
             pageHost.background = null
             val iv = ImageView(this).apply {
@@ -418,6 +431,31 @@ class PreviewActivity : Activity() {
             openButton.isEnabled = false
             openButton.isClickable = false
         }
+    }
+
+    // =====================================================================
+    // Picked text
+    // =====================================================================
+
+    private fun onPick(v: PreviewPagesView, text: String?, anchor: RectF?) {
+        hidePickCard()
+        if (text == null || anchor == null || closing) return
+        // the page view's coordinates, moved to the screen-wide root (the sheet may be mid-slide)
+        val a = IntArray(2); val b = IntArray(2)
+        v.getLocationInWindow(a); root.getLocationInWindow(b)
+        val r = RectF(anchor)
+        r.offset((a[0] - b[0]).toFloat(), (a[1] - b[1]).toFloat())
+        // keep the card on the page area, not over the title or the Open button
+        val hostTop = a[1] - b[1]
+        r.top = r.top.coerceAtLeast(hostTop.toFloat())
+        r.bottom = r.bottom.coerceAtMost((hostTop + v.height).toFloat()).coerceAtLeast(r.top)
+        pickCard = picked.showCard(root, r, 0, topInset, 0, 0, text) { v.clearPick() }
+    }
+
+    private fun hidePickCard() {
+        val card = pickCard ?: return
+        pickCard = null
+        PickedText.remove(root, card)
     }
 
     // =====================================================================

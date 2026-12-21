@@ -258,6 +258,9 @@
     <string name="copy">نسخ</string>
     <string name="remove_highlight">إزالة التظليل</string>
     <string name="translate">ترجمة</string>
+    <string name="pick_more">المزيد</string>
+    <string name="pick_share">مشاركة</string>
+    <string name="pick_web">البحث في الويب</string>
     <string name="translate_missing_title">ترجمة Google غير مثبّت</string>
     <string name="translate_missing_body">يعرض Folio الترجمة في نافذة ترجمة Google فوق الصفحة مباشرة. ثبّت التطبيق المجاني، ونزّل اللغة العربية فيه للترجمة دون اتصال.</string>
     <string name="translate_get">تثبيت</string>

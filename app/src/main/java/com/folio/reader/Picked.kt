@@ -11,21 +11,27 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import java.text.Normalizer
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * What both readers (PDF and EPUB) do with picked text: copy it, show it in Google Translate's
- * popup, or ask the AI app chosen in Settings about it. [notice] shows a short message.
+ * What the readers (PDF and EPUB) and the quick preview do with picked text: copy it, show it in
+ * Google Translate's popup, ask the AI app chosen in Settings about it, or hand it to anything
+ * else the phone offers for selected text (More). [title] / [author] name the book for the
+ * clipboard and the AI question. [notice] shows a short message.
  */
 class PickedText(
     private val activity: Activity,
     private val c: CalmColors,
     private val settings: Settings,
-    private val book: Book,
+    private val title: String,
+    private val author: String?,
     private val notice: (String) -> Unit,
 ) {
+    constructor(activity: Activity, c: CalmColors, settings: Settings, book: Book, notice: (String) -> Unit) :
+        this(activity, c, settings, book.title, book.author, notice)
 
     companion object {
         private const val GOOGLE_TRANSLATE = "com.google.android.apps.translate"
@@ -77,11 +83,41 @@ class PickedText(
         }
     }
 
+    /**
+     * The small floating card for picked [text] with Copy, Translate, Ask and More, placed next to
+     * [anchor] on [root]. [done] runs first when an action is tapped (to put the picked words down).
+     * Returns the card, for taking it off later with [remove].
+     */
+    fun showCard(root: FrameLayout, anchor: RectF, insetL: Int, insetT: Int, insetR: Int, insetB: Int, text: String, done: () -> Unit): View {
+        val card = LinearLayout(activity).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = activity.cardBackground(c, 24f)
+            soften(c, 8f)
+            setPaddingRelative(activity.dp(8), activity.dp(4), activity.dp(8), activity.dp(4))
+            isClickable = true
+        }
+        fun action(kind: LineIcon.Kind, label: String, run: (String) -> Unit) {
+            val b = activity.circleButton(c, kind, sizeDp = 44, raised = false) { done(); run(text) }.apply {
+                background = null
+                contentDescription = label
+                tooltipText = label
+            }
+            card.addView(b, LinearLayout.LayoutParams(activity.dp(44), activity.dp(44)))
+        }
+        action(LineIcon.Kind.COPY, activity.getString(R.string.copy)) { copy(it) }
+        action(LineIcon.Kind.TRANSLATE, activity.getString(R.string.translate)) { translate(it) }
+        action(LineIcon.Kind.SPARKLE, activity.getString(R.string.ask_ai, AiApp.of(settings.aiApp).label)) { askAi(it) }
+        action(LineIcon.Kind.MORE, activity.getString(R.string.pick_more)) { more(it) }
+        place(root, card, anchor, insetL, insetT, insetR, insetB)
+        return card
+    }
+
     /** Puts [text] on the clipboard. Android shows its own "copied" preview at the bottom. */
     fun copy(text: String) {
         if (text.isBlank()) return
         val cm = activity.getSystemService(ClipboardManager::class.java) ?: return
-        cm.setPrimaryClip(ClipData.newPlainText(book.title, text))
+        cm.setPrimaryClip(ClipData.newPlainText(title, text))
     }
 
     /**
@@ -121,8 +157,8 @@ class PickedText(
     fun askAi(text: String) {
         val t = clean(text)
         if (t.isEmpty()) return
-        val author = book.author?.trim().orEmpty()
-        val source = if (author.isEmpty()) book.title else activity.getString(R.string.ai_book_by, book.title, author)
+        val by = author?.trim().orEmpty()
+        val source = if (by.isEmpty()) title else activity.getString(R.string.ai_book_by, title, by)
         val words = t.split(' ').count { it.isNotEmpty() }
         val prompt = if (words <= PHRASE_WORDS) {
             activity.getString(R.string.ai_prompt_define, t, source)
@@ -137,6 +173,65 @@ class PickedText(
                 app.pkg, LineIcon.Kind.SPARKLE,
                 activity.getString(R.string.ai_missing_title, app.label), activity.getString(R.string.ai_missing_body, app.label),
             )
+        }
+    }
+
+    /**
+     * Everything else Android offers for selected text, like its own selection menu: Share, Search
+     * the web, and each app that adds an action for selected text (a dictionary, Google search,
+     * a note app, and so on), with that app's icon and the name it gives the action.
+     */
+    fun more(text: String) {
+        if (text.isBlank()) return
+        val pm = activity.packageManager
+        val d = CalmDialog(activity, c, sheet = true)
+        val shown = clean(text)
+        d.add(activity.calmText("\u201C" + (if (shown.length > 140) shown.take(140).trimEnd() + "\u2026" else shown) + "\u201D", 14f, c.text2).apply {
+            maxLines = 3
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }, topMarginDp = 0)
+        d.add(View(activity), topMarginDp = 4)
+        d.row(LineIcon.Kind.SHARE, activity.getString(R.string.pick_share)) { share(text) }
+        d.row(LineIcon.Kind.GLOBE, activity.getString(R.string.pick_web)) { searchWeb(text) }
+        val probe = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
+        val apps = try { pm.queryIntentActivities(probe, 0) } catch (_: Exception) { emptyList() }
+        apps.filter { it.activityInfo.packageName != activity.packageName }
+            .map { it to (it.loadLabel(pm)?.toString()?.trim().orEmpty()) }
+            .filter { it.second.isNotEmpty() }
+            .sortedBy { it.second.lowercase() }
+            .forEach { (ri, label) ->
+                val icon = try { ri.loadIcon(pm) } catch (_: Exception) { null }
+                d.appRow(icon, label) {
+                    val i = Intent(Intent.ACTION_PROCESS_TEXT)
+                        .setType("text/plain")
+                        .setClassName(ri.activityInfo.packageName, ri.activityInfo.name)
+                        .putExtra(Intent.EXTRA_PROCESS_TEXT, clean(text))
+                        .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+                    try { activity.startActivity(i) } catch (_: Exception) {}
+                }
+            }
+        d.show()
+    }
+
+    /** The phone's share sheet, with the picked words as plain text. */
+    fun share(text: String) {
+        val send = Intent(Intent.ACTION_SEND)
+            .setType("text/plain")
+            .putExtra(Intent.EXTRA_TEXT, text.trim())
+        try { activity.startActivity(Intent.createChooser(send, null)) } catch (_: Exception) {}
+    }
+
+    /** A web search for the picked words, in whatever app the phone searches with. */
+    fun searchWeb(text: String) {
+        val q = clean(text)
+        val i = Intent(Intent.ACTION_WEB_SEARCH).putExtra(android.app.SearchManager.QUERY, q)
+        try {
+            activity.startActivity(i)
+        } catch (_: ActivityNotFoundException) {
+            try {
+                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(q))))
+            } catch (_: ActivityNotFoundException) {}
         }
     }
 

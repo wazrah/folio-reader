@@ -8,21 +8,27 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Point
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.pdf.PdfRenderer
+import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.LruCache
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.animation.DecelerateInterpolator
+import android.widget.Magnifier
 import android.widget.OverScroller
 import java.util.concurrent.ExecutorService
 import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -80,6 +86,32 @@ class PreviewPdf(
             }
         } catch (_: Exception) {
             // executor already shut down: the preview is closing
+        }
+    }
+
+    /** The word at ([x], [y]) in page points, or null when there is no text there (a scan). */
+    fun selectWord(page: Int, x: Float, y: Float, cb: (TextSel?) -> Unit) {
+        val pt = Point(x.roundToInt(), y.roundToInt())
+        // the same point as start and stop asks the engine for the whole word there
+        select(page, { SelectionBoundary(pt) }, { SelectionBoundary(pt) }, cb)
+    }
+
+    /** Everything from character [start] to character [stop] on [page]. */
+    fun selectRange(page: Int, start: Int, stop: Int, cb: (TextSel?) -> Unit) =
+        select(page, { SelectionBoundary(minOf(start, stop)) }, { SelectionBoundary(maxOf(start, stop)) }, cb)
+
+    private fun select(page: Int, a: () -> SelectionBoundary, b: () -> SelectionBoundary, cb: (TextSel?) -> Unit) {
+        if (closed || page !in 0 until pageCount) return
+        try {
+            io.execute {
+                val sel = if (closed) null else try {
+                    renderer.openPage(page).use { pg -> pg.selectContent(a(), b())?.let { textSel(page, it, pw[page], ph[page]) } }
+                } catch (e: Throwable) {
+                    null
+                }
+                main.post { if (!closed) cb(sel) }
+            }
+        } catch (_: Exception) {
         }
     }
 
@@ -155,6 +187,21 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         }
     }
 
+    // ---------------- picking text ----------------
+    /** Picked text: [text] null = nothing picked any more. [anchor] is in this view's coordinates. */
+    var onPick: ((text: String?, anchor: RectF?) -> Unit)? = null
+    private var selection: TextSel? = null
+    /** The part that stays picked while the finger (or a handle) moves the other end. */
+    private var selAnchor: TextSel? = null
+    /** The finger is down and moving one end of [selection]. */
+    private var picking = false
+    private var selBusy = false
+    private var selPending: PointF? = null
+    private var selGen = 0
+    private var loupe: Magnifier? = null
+    private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x667FB0F0 }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3C7FD9.toInt() }
+
     private val scroller = OverScroller(context)
     private var zoomAnim: ValueAnimator? = null
     private var scaling = false
@@ -199,6 +246,10 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
                 0, maxSx().roundToInt(), 0, maxSy().roundToInt())
             postInvalidateOnAnimation()
             return true
+        }
+        override fun onLongPress(e: MotionEvent) {
+            if (scaling) return
+            beginPick(e.x, e.y)
         }
         override fun onDoubleTap(e: MotionEvent) = true
         override fun onDoubleTapEvent(e: MotionEvent): Boolean {
@@ -288,6 +339,23 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && selection != null && !picking) {
+            // on a handle: move that end; anywhere else: put the picked words down, then scroll as usual
+            val which = handleAt(e.x, e.y)
+            if (which != 0) { startHandleDrag(which); return true }
+            clearPick()
+        }
+        if (picking) {
+            when (e.actionMasked) {
+                MotionEvent.ACTION_MOVE -> if (e.pointerCount == 1) { showLoupe(e.x, e.y); extendPick(e.x, e.y) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    picking = false
+                    hideLoupe()
+                    if (!selBusy) finishPick()
+                }
+            }
+            return true
+        }
         scaleDetector.onTouchEvent(e)
         gestures.onTouchEvent(e)
         return true
@@ -306,6 +374,161 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         pillAlpha = 1f
         removeCallbacks(hidePill)
         postDelayed(hidePill, 1200)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // Picking text: press and hold a word, slide to pick more, drag a handle to change it
+    // ---------------------------------------------------------------------------------------
+
+    /** The page under view point ([x], [y]) and the point on it in page points, or null between pages. */
+    private fun pagePoint(x: Float, y: Float, page: Int = -1): Pair<Int, PointF>? {
+        if (tops.isEmpty()) return null
+        val cx = (sx + x) / zoom - pad
+        val cy = (sy + y - offsetY()) / zoom
+        val i = if (page >= 0) page else tops.indices.firstOrNull { cy >= tops[it] && cy <= tops[it] + heights[it] } ?: return null
+        val fx = (cx / baseW).coerceIn(0f, 1f)
+        val fy = ((cy - tops[i]) / heights[i]).coerceIn(0f, 1f)
+        return i to PointF(fx * doc.pw[i], fy * doc.ph[i])
+    }
+
+    /** View x of normalized page x [nx] on page [p]; view y of normalized [ny]. */
+    private fun vx(nx: Float) = (pad + nx * baseW) * zoom - sx
+    private fun vy(p: Int, ny: Float) = (tops[p] + ny * heights[p]) * zoom - sy + offsetY()
+
+    private fun beginPick(x: Float, y: Float) {
+        val (page, pt) = pagePoint(x, y) ?: return
+        val g = ++selGen
+        picking = true
+        selBusy = true
+        doc.selectWord(page, pt.x, pt.y) { w ->
+            if (g != selGen) return@selectWord
+            selBusy = false
+            if (w == null) { picking = false; hideLoupe(); return@selectWord }
+            selection = w
+            selAnchor = w
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            invalidate()
+            val p = selPending
+            selPending = null
+            if (p != null) extendPick(p.x, p.y) else if (!picking) finishPick()
+        }
+        showLoupe(x, y)
+    }
+
+    /** Move the free end of the picked text to the word under the finger (on the same page). */
+    private fun extendPick(x: Float, y: Float) {
+        val anchor = selAnchor ?: run { selPending = PointF(x, y); return }
+        if (selBusy) { selPending = PointF(x, y); return }
+        val (page, pt) = pagePoint(x, y, anchor.page) ?: return
+        val g = selGen
+        selBusy = true
+        doc.selectWord(page, pt.x, pt.y) { w ->
+            if (g != selGen) return@selectWord
+            if (w == null || w.start < 0 || anchor.start < 0) { selBusy = false; afterStep(); return@selectWord }
+            val a = min(min(anchor.start, anchor.stop), min(w.start, w.stop))
+            val b = max(max(anchor.start, anchor.stop), max(w.start, w.stop))
+            doc.selectRange(page, a, b) { r ->
+                if (g != selGen) return@selectRange
+                selBusy = false
+                if (r != null) { selection = r; invalidate() }
+                afterStep()
+            }
+        }
+    }
+
+    private fun afterStep() {
+        val p = selPending
+        selPending = null
+        if (p != null) extendPick(p.x, p.y) else if (!picking) finishPick()
+    }
+
+    private fun finishPick() {
+        val sel = selection ?: return
+        val n = sel.rects.size
+        val anchor = RectF(Float.MAX_VALUE, Float.MAX_VALUE, -Float.MAX_VALUE, -Float.MAX_VALUE)
+        var i = 0
+        while (i + 3 < n) {
+            anchor.union(vx(sel.rects[i]), vy(sel.page, sel.rects[i + 1]), vx(sel.rects[i + 2]), vy(sel.page, sel.rects[i + 3]))
+            i += 4
+        }
+        onPick?.invoke(sel.text, anchor)
+    }
+
+    /** Put the picked words down. */
+    fun clearPick(notify: Boolean = true) {
+        val had = selection != null || picking
+        selGen++
+        selection = null; selAnchor = null; picking = false; selBusy = false; selPending = null
+        hideLoupe()
+        if (had) {
+            invalidate()
+            if (notify) onPick?.invoke(null, null)
+        }
+    }
+
+    fun hasPick() = selection != null
+
+    private fun startEdge(sel: TextSel) = if (sel.startRtl) sel.rects[2] else sel.rects[0]
+    private fun endEdge(sel: TextSel): Float { val n = sel.rects.size; return if (sel.stopRtl) sel.rects[n - 4] else sel.rects[n - 2] }
+
+    /** -1 = on the start handle, 1 = on the end handle, 0 = neither. */
+    private fun handleAt(x: Float, y: Float): Int {
+        val sel = selection ?: return 0
+        val n = sel.rects.size
+        if (n < 4) return 0
+        val reach = context.dpf(30f)
+        if (hypot(x - vx(endEdge(sel)), y - vy(sel.page, sel.rects[n - 1]) - context.dpf(8f)) < reach) return 1
+        if (hypot(x - vx(startEdge(sel)), y - vy(sel.page, sel.rects[3]) - context.dpf(8f)) < reach) return -1
+        return 0
+    }
+
+    /** Start dragging one handle: the other end stays put. */
+    private fun startHandleDrag(which: Int) {
+        val sel = selection ?: return
+        if (sel.start < 0) return
+        val fixed = if (which > 0) min(sel.start, sel.stop) else max(sel.start, sel.stop)
+        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects)
+        selGen++
+        selBusy = false
+        selPending = null
+        picking = true
+        onPick?.invoke(null, null)
+    }
+
+    private fun showLoupe(x: Float, y: Float) {
+        val m = loupe ?: Magnifier.Builder(this)
+            .setSize(context.dp(150), context.dp(56))
+            .setInitialZoom(1.6f)
+            .setCornerRadius(context.dpf(28f))
+            .setElevation(context.dpf(6f))
+            .setDefaultSourceToMagnifierOffset(0, -context.dp(52))
+            .build().also { loupe = it }
+        m.show(x.coerceIn(0f, width.toFloat()), y.coerceIn(0f, height.toFloat()))
+    }
+
+    private fun hideLoupe() {
+        loupe?.dismiss()
+    }
+
+    private fun drawPick(canvas: Canvas) {
+        val sel = selection ?: return
+        val n = sel.rects.size
+        if (n < 4) return
+        val p = sel.page
+        var i = 0
+        while (i + 3 < n) {
+            canvas.drawRect(vx(sel.rects[i]), vy(p, sel.rects[i + 1]), vx(sel.rects[i + 2]), vy(p, sel.rects[i + 3]), selPaint)
+            i += 4
+        }
+        if (picking) return
+        val rad = context.dpf(6f)
+        val one = context.dpf(1f)
+        val x0 = vx(startEdge(sel)); val y0 = vy(p, sel.rects[3])
+        val x1 = vx(endEdge(sel)); val y1 = vy(p, sel.rects[n - 1])
+        canvas.drawRect(x0 - one, vy(p, sel.rects[1]), x0 + one, y0, handlePaint)
+        canvas.drawCircle(x0, y0 + rad, rad, handlePaint)
+        canvas.drawRect(x1 - one, vy(p, sel.rects[n - 3]), x1 + one, y1, handlePaint)
+        canvas.drawCircle(x1, y1 + rad, rad, handlePaint)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -350,6 +573,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
             if (vis.first > 0) requestBase(vis.first - 1)
             if (vis.last + 1 < doc.pageCount) requestBase(vis.last + 1)
         }
+        drawPick(canvas)
         drawPill(canvas, vis)
     }
 

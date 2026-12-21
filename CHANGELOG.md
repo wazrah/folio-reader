@@ -4,6 +4,17 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.9 (2026-12-21)
+
+### Added
+- **Copy in the quick preview.** In the preview that opens when you tap a PDF in another app, press
+  and hold a word, then slide (or drag the blue handles) to pick more. The same card as in the
+  reader offers **Copy**, **Translate**, **Ask AI** and **More**.
+- **More on every picked-text card.** A new **⋯ More** button (PDFs, EPUBs and the quick preview)
+  lists what the phone itself offers for selected text: **Share**, **Search the web**, and every app
+  that adds an action for selected text (a dictionary, Google search, a notes app and so on), each
+  with its own icon and name.
+
 ## 1.8.8 (2026-12-21)
 
 ### Added
