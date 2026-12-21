@@ -4,6 +4,36 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.0 (2026-12-21)
+
+### Added
+- **Read a PDF as text.** The top of the **Aa** sheet has a new switch in PDFs: **Page** (the printed
+  page, as before) and **Text**. Text takes the words out of the PDF and lays them out again for the
+  screen, at the size, font, line spacing and margins you choose: one column when folded, two when
+  unfolded. Lines are joined into paragraphs, broken words are mended, and running headers and page
+  numbers are left out. Paper colours, the page curl, scroll, search, Copy, Translate and Ask AI
+  all work in it. Each book remembers which of the two you chose.
+- **Photos and charts stay in the text,** scaled down, with their captions. A round button on the
+  corner opens the picture on the whole screen, where you can pinch to look closer or go to the
+  printed page it is on.
+- **Two page numberings in Text.** The text has its own page numbers, with the real PDF page beside
+  them. Tap the number to switch which of the two leads; the slider follows it. Until the whole book
+  has been counted, the total says "about".
+- **A page-turning button for the page selector.** It replaces the plain page button in the bottom
+  card, and also stands beside the small page number while you read. In Text, the selector takes a
+  text page or a PDF page and shows the other one as you type.
+- **Bookmarks and highlights in Text** are saved on the words themselves, so they come back to the
+  same sentence at any text size, folded or unfolded, and highlights show in both views.
+
+### Fixed
+- **EPUBs keep your exact place.** Folding, unfolding, turning the phone sideways, or changing the
+  text size could move an EPUB a page or more away from what you were reading, and in Scroll every
+  reopening moved it a little. Folio now remembers the first word on the screen and always comes
+  back to the page that holds it.
+
+### Good to know
+- Tables and forms are easier to read in Page. Scanned PDFs have no words to lay out, so they stay in Page.
+
 ## 1.8.9 (2026-12-21)
 
 ### Added

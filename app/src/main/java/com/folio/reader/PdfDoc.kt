@@ -353,13 +353,57 @@ class PdfDoc private constructor(
                         rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
                     }
                     val p = Find.passage(text, s)
-                    Hit(page, i, spots.size, s.start / text.length.toFloat(), p[0], p[1], p[2], rects.toFloatArray())
+                    Hit(page, i, spots.size, s.start / text.length.toFloat(), p[0], p[1], p[2], rects.toFloatArray(), s.start, s.end)
                 }
             }
         } catch (e: Throwable) {
             Log.w(TAG, "find failed p=$page", e)
             emptyList()
         }
+    }
+
+    /** Render thread only. The printed lines of [page], each with its box, in the order the PDF holds them. */
+    fun lines(page: Int): List<PdfLine> {
+        if (closing || page !in 0 until pageCount) return emptyList()
+        return try {
+            renderer.openPage(page).use { pg ->
+                val text = pg.textContents.joinToString("") { it.text ?: "" }
+                PdfLine.split(text).mapNotNull { at ->
+                    val boxes = pg.selectContent(SelectionBoundary(at.first), SelectionBoundary(at.last + 1))
+                        ?.selectedTextContents?.flatMap { it.bounds ?: emptyList() } ?: return@mapNotNull null
+                    PdfLine.of(text.substring(at.first, at.last + 1), at.first, boxes.map { floatArrayOf(it.left, it.top, it.right, it.bottom) })
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "lines failed p=$page", e)
+            emptyList()
+        }
+    }
+
+    /** Render thread only. Where the pictures on [page] are (page points), [words] being its lines. */
+    fun pictures(page: Int, words: List<PdfLine>): List<FloatArray> {
+        val bmp = try { renderWhole(page, 400) } catch (e: Throwable) { null } ?: return emptyList()
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val found = PictureFinder.find(px, bmp.width, bmp.height, bmp.width / pw[page], words)
+        bmp.recycle()
+        return found
+    }
+
+    /** Render thread only. The part of [page] inside [box] (page points), [scale] pixels to the point. */
+    fun renderPart(page: Int, box: FloatArray, scale: Float): Bitmap? {
+        val w = ((box[2] - box[0]) * scale).roundToInt().coerceAtLeast(1)
+        val h = ((box[3] - box[1]) * scale).roundToInt().coerceAtLeast(1)
+        val bmp = try { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) } catch (e: Throwable) { return null }
+        val m = Matrix().apply { setTranslate(-box[0], -box[1]); postScale(scale, scale) }
+        return if (render(bmp, page, m)) bmp else null
+    }
+
+    /** From any other thread: run [task] on the render thread and wait for what it gives (null once closing). */
+    fun <T> call(task: () -> T): T? = try {
+        executor.submit(java.util.concurrent.Callable { if (closing) null else task() }).get()
+    } catch (e: Exception) {
+        null
     }
 
     /** Whether [page] has any text at all (scanned pages don't). */

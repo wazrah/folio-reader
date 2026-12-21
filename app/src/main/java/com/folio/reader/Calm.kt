@@ -85,16 +85,16 @@ object CalmType {
 // Line icons (drawn, so they match the kit's thin round-capped strokes at any size)
 // ---------------------------------------------------------------------------------------
 
-class LineIcon(private val kind: Kind, color: Int) : Drawable() {
+class LineIcon(val kind: Kind, color: Int) : Drawable() {
     private companion object {
-        val MIRRORED = setOf(Kind.BACK, Kind.ARROW_RIGHT, Kind.LIST, Kind.SORT, Kind.FIRST, Kind.LAST)
+        val MIRRORED = setOf(Kind.BACK, Kind.ARROW_RIGHT, Kind.LIST, Kind.SORT, Kind.FIRST, Kind.LAST, Kind.TURN_PAGE, Kind.TEXT)
     }
 
     enum class Kind {
         SEARCH, TUNE, ARROW_RIGHT, BACK, MORE, CLOSE, CHECK, LOCK, EYE, EYE_OFF, PLUS, GRID, BOOK,
         CHECK_CIRCLE, CLOCK, TRASH, KEY, PAGE, INFO, SCROLL, SORT, LIST, SETTINGS, SUN, MOON, PHONE, GLOBE,
         BOOKMARK, BOOKMARK_ON, COPY, UP, DOWN, PEN, PERSON, TRANSLATE, SPARKLE, SHARE, SAVE,
-        FIRST, LAST,
+        FIRST, LAST, TURN_PAGE, ENLARGE, TEXT,
     }
 
     private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -187,6 +187,26 @@ class LineIcon(private val kind: Kind, color: Int) : Drawable() {
             Kind.PAGE -> {
                 r.set(5.5f, 3f, 18.5f, 21f); canvas.drawRoundRect(r, 2.5f, 2.5f, p)
                 line(canvas, 9f, 8f, 15f, 8f); line(canvas, 9f, 12f, 15f, 12f); line(canvas, 9f, 16f, 13f, 16f)
+            }
+            Kind.TURN_PAGE -> {
+                // a page with its corner turning over, and an arrow to the next one
+                path.reset()
+                path.moveTo(18.5f, 11f); path.lineTo(18.5f, 5.5f)
+                path.quadTo(18.5f, 4f, 17f, 4f); path.lineTo(7f, 4f)
+                path.quadTo(5.5f, 4f, 5.5f, 5.5f); path.lineTo(5.5f, 18.5f)
+                path.quadTo(5.5f, 20f, 7f, 20f); path.lineTo(11.5f, 20f)
+                path.cubicTo(11.7f, 16.2f, 14.1f, 13.4f, 18.5f, 11f)
+                path.cubicTo(17.9f, 12.2f, 17.9f, 13.4f, 18.5f, 14.6f)
+                canvas.drawPath(path, p)
+                line(canvas, 8.5f, 8f, 15f, 8f); line(canvas, 8.5f, 11.5f, 12f, 11.5f)
+                line(canvas, 15f, 20.5f, 20.5f, 20.5f); poly(canvas, 18.6f, 18.5f, 20.6f, 20.5f, 18.6f, 22.5f)
+            }
+            Kind.ENLARGE -> {
+                poly(canvas, 14f, 5f, 19f, 5f, 19f, 10f); line(canvas, 19f, 5f, 13.5f, 10.5f)
+                poly(canvas, 10f, 19f, 5f, 19f, 5f, 14f); line(canvas, 5f, 19f, 10.5f, 13.5f)
+            }
+            Kind.TEXT -> {
+                line(canvas, 5f, 6f, 19f, 6f); line(canvas, 5f, 10f, 19f, 10f); line(canvas, 5f, 14f, 19f, 14f); line(canvas, 5f, 18f, 13f, 18f)
             }
             Kind.INFO -> {
                 canvas.drawCircle(12f, 12f, 9f, p); line(canvas, 12f, 11f, 12f, 16.5f)

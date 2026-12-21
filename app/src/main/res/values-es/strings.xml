@@ -334,4 +334,26 @@
     <string name="layout_reset_body">Los libros con sus propios ajustes se abrirán con los predeterminados a partir de ahora.</string>
     <string name="layout_reset">Usar predeterminados</string>
     <string name="layouts_reset">Todos los libros siguen los predeterminados.</string>
+
+    <!-- a PDF as flowing text (Text in Aa): text pages are the screens of the text, PDF pages the printed ones -->
+    <string name="view_page">Página</string>
+    <string name="view_text">Texto</string>
+    <string name="pdf_text_note">Fuente, interlineado y márgenes del texto. Las tablas y los formularios se leen mejor en Página.</string>
+    <string name="no_pdf_text_title">Este PDF no tiene texto</string>
+    <string name="no_pdf_text_body">Sus páginas parecen imágenes escaneadas, así que no hay palabras que recolocar. Se queda en Página.</string>
+    <string name="text_page_of">Página de texto %1$,d de %2$,d</string>
+    <string name="text_pages_of">Páginas de texto %1$,d–%2$,d de %3$,d</string>
+    <string name="text_page_about">Página de texto %1$,d de unas %2$,d</string>
+    <string name="text_page_n">Página de texto %1$,d</string>
+    <string name="text_page_near">Cerca de la página de texto %1$,d</string>
+    <string name="pdf_page_of">Página del PDF %1$,d de %2$,d</string>
+    <string name="pdf_pages_of">Páginas del PDF %1$,d–%2$,d de %3$,d</string>
+    <string name="pdf_page_n">Página del PDF %1$,d</string>
+    <string name="pdf_pages_n">Páginas del PDF %1$,d–%2$,d</string>
+    <string name="pdf_page_near">Cerca de la página del PDF %1$,d</string>
+    <string name="tab_text_page">Página de texto</string>
+    <string name="tab_pdf_page">Página del PDF</string>
+    <string name="switch_numbers">Cambiar entre páginas de texto y páginas del PDF</string>
+    <string name="see_page">Ver la página %1$,d</string>
+    <string name="close">Cerrar</string>
 </resources>

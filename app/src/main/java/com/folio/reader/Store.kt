@@ -47,6 +47,13 @@ class Book(
     var author: String? = null,
     /** PDF: last page that was on screen (the right page of a spread, the bottom in scroll mode). */
     var endPage: Int = -1,
+    /**
+     * The word being read, which stays the same however the text is laid out: how many characters
+     * into the text of the chapter ([page]) of an EPUB it is, or into page [textPage] of a PDF in
+     * Text view. -1 when not known (books last read before 1.9.0).
+     */
+    var place: Int = -1,
+    var textPage: Int = -1,
     /** The reader changed the title or author: the book's own are not put back when it opens. */
     var named: Boolean = false,
     /**
@@ -87,6 +94,8 @@ class Book(
         put("format", format); put("progressValue", progressValue.toDouble()); put("endPage", endPage)
         chapterTitle?.let { put("chapterTitle", it) }
         author?.let { put("author", it) }
+        if (place >= 0) put("place", place)
+        if (textPage >= 0) put("textPage", textPage)
         if (named) put("named", true)
         scrollOverride?.let { put("scrollOverride", it) }
         pagesOverride?.let { put("pagesOverride", it) }
@@ -117,6 +126,8 @@ class Book(
                 chapterTitle = o.optString("chapterTitle").ifEmpty { null },
                 author = o.optString("author").ifEmpty { null },
                 endPage = o.optInt("endPage", -1),
+                place = o.optInt("place", -1),
+                textPage = o.optInt("textPage", -1),
                 named = o.optBoolean("named"),
                 scrollOverride = if (o.has("scrollOverride")) o.optBoolean("scrollOverride") else null,
                 pagesOverride = if (o.has("pagesOverride")) o.optInt("pagesOverride") else null,
@@ -162,6 +173,7 @@ object Library {
         file(c, id, "epub").delete()
         thumb(c, id).delete()
         Notes.remove(c, id)
+        PageCounts.remove(c, id)
         Secrets.forget(c, id)
         Session.passwords.remove(id)
     }
@@ -318,6 +330,14 @@ class BookSettings(private val c: Context, private val s: Settings, val book: Bo
     var epubMargins: Int
         get() = own("epubMargins", s.epubMargins)
         set(v) = keep("epubMargins", v)
+    /** PDF: shown as flowing text instead of its printed pages. */
+    var pdfText: Boolean
+        get() = own("pdfText", false)
+        set(v) = keep("pdfText", v)
+    /** In Text view the PDF's page numbers lead, instead of those of the text. */
+    var pdfNumbers: Boolean
+        get() = own("pdfNumbers", false)
+        set(v) = keep("pdfNumbers", v)
 }
 
 /** Passwords typed during this app session (not persisted unless the user asked). */
