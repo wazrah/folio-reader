@@ -1,9 +1,6 @@
 package com.folio.reader
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -35,7 +32,6 @@ import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import java.io.FileOutputStream
 import java.text.DateFormat
-import java.text.Normalizer
 import java.util.Date
 import kotlin.math.max
 import kotlin.math.min
@@ -46,14 +42,11 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     companion object {
         const val EXTRA_ID = "book_id"
         private val NO_TRIM = floatArrayOf(0f, 0f, 1f, 1f, 0f, 0f, 1f, 1f)
-        private const val GOOGLE_TRANSLATE = "com.google.android.apps.translate"
         /** What the highlight card hands back besides a colour index. */
         private const val PICK_COPY = -1
         private const val PICK_REMOVE = -2
         private const val PICK_TRANSLATE = -3
         private const val PICK_ASK = -4
-        /** Up to this many words is "a word or phrase" (define it); more is a passage (explain it). */
-        private const val PHRASE_WORDS = 6
     }
 
     private lateinit var settings: Settings
@@ -953,95 +946,11 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
     }
 
-    private fun copy(text: String) {
-        val cm = getSystemService(ClipboardManager::class.java) ?: return
-        cm.setPrimaryClip(ClipData.newPlainText(book.title, text))
-    }
-
-    /**
-     * Shows [text] in Google Translate's popup, which floats over the page; closing it brings the
-     * reader back where it was. Google picks the languages (Arabic to English, anything else to
-     * the phone's language) and works offline once its offline language pack is downloaded.
-     * Folio itself sends nothing over the network.
-     */
-    private fun translate(text: String) {
-        val t = cleanPicked(text)
-        if (t.isEmpty()) return
-        val i = Intent(Intent.ACTION_PROCESS_TEXT)
-            .setType("text/plain")
-            .setPackage(GOOGLE_TRANSLATE)
-            .putExtra(Intent.EXTRA_PROCESS_TEXT, t)
-            .putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
-        try {
-            startActivity(i)
-        } catch (_: ActivityNotFoundException) {
-            offerGoogleTranslate()
-        } catch (_: SecurityException) {
-            offerGoogleTranslate()
-        }
-    }
-
-    private fun offerGoogleTranslate() = offerApp(
-        GOOGLE_TRANSLATE, LineIcon.Kind.TRANSLATE,
-        getString(R.string.translate_missing_title), getString(R.string.translate_missing_body),
-    )
-
-    /**
-     * PDFs often store Arabic as presentation forms and break words at line ends; undo both so
-     * other apps see ordinary words.
-     */
-    private fun cleanPicked(text: String): String = Normalizer.normalize(text, Normalizer.Form.NFKC)
-        .replace("\u00AD", "")
-        .replace(Regex("(\\p{L})-[ \\t]*\\r?\\n\\s*(\\p{L})"), "$1$2")
-        .replace(Regex("\\s+"), " ")
-        .trim()
-
-    /**
-     * Hands [text] to the AI app chosen in Settings (Claude, ChatGPT or Gemini) with a ready
-     * question: define a word or short phrase, or explain a longer passage, in the book's context.
-     * Each tap opens a new chat there. The app answers on the reader's own account, so there is no
-     * API key and no API cost, and Folio itself still never goes online. Back returns to the page.
-     */
-    private fun askAi(text: String) {
-        val t = cleanPicked(text)
-        if (t.isEmpty()) return
-        val author = book.author?.trim().orEmpty()
-        val source = if (author.isEmpty()) book.title else getString(R.string.ai_book_by, book.title, author)
-        val words = t.split(' ').count { it.isNotEmpty() }
-        val prompt = if (words <= PHRASE_WORDS) {
-            getString(R.string.ai_prompt_define, t, source)
-        } else {
-            getString(R.string.ai_prompt_explain, source, t)
-        }
-        val app = AiApp.of(settings.aiApp)
-        when (app.send(this, prompt)) {
-            AiApp.Sent.SHARED -> {}
-            AiApp.Sent.COPIED -> notice(getString(R.string.ai_copied, app.label))
-            AiApp.Sent.MISSING -> offerApp(
-                app.pkg, LineIcon.Kind.SPARKLE,
-                getString(R.string.ai_missing_title, app.label), getString(R.string.ai_missing_body, app.label),
-            )
-        }
-    }
-
-    /** "This app isn't installed" with a button to its Play Store page. */
-    private fun offerApp(pkg: String, badge: LineIcon.Kind, title: String, body: String) {
-        CalmDialog(this, c)
-            .badge(badge)
-            .title(title)
-            .message(body)
-            .actions(getString(R.string.cancel), primary = getString(R.string.translate_get), primaryIcon = null) {
-                val market = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg"))
-                try {
-                    startActivity(market)
-                } catch (_: ActivityNotFoundException) {
-                    try {
-                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=$pkg")))
-                    } catch (_: ActivityNotFoundException) {}
-                }
-            }
-            .show()
-    }
+    /** Copy / Translate / Ask for picked text and highlights (shared with the EPUB reader). */
+    private val picked by lazy { PickedText(this, c, settings, book) { notice(it) } }
+    private fun copy(text: String) = picked.copy(text)
+    private fun translate(text: String) = picked.translate(text)
+    private fun askAi(text: String) = picked.askAi(text)
 
     /**
      * Small floating card next to the picked text: four highlighter colours, Copy, Translate, Ask
@@ -1095,35 +1004,15 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         action(LineIcon.Kind.TRANSLATE, PICK_TRANSLATE, R.string.translate)
         askAction(AiApp.of(settings.aiApp))
         if (existing != null) action(LineIcon.Kind.TRASH, PICK_REMOVE, R.string.remove_highlight)
-        // place it above the text, or below when there is no room (always fully on screen)
-        card.measure(MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED), MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED))
-        val w = card.measuredWidth
-        val h = card.measuredHeight
-        val minX = insetL + dp(8)
-        val maxX = root.width - insetR - dp(8) - w
-        val x = (anchor.centerX() - w / 2f).roundToInt().coerceIn(minX, max(minX, maxX))
-        var y = (anchor.top - h - dp(14)).roundToInt()
-        if (y < insetT + dp(8)) y = (anchor.bottom + dp(26)).roundToInt()
-        y = y.coerceIn(insetT + dp(8), max(insetT + dp(8), root.height - insetB - dp(8) - h))
-        val lp = FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP or Gravity.LEFT).apply { leftMargin = x; topMargin = y }
-        root.addView(card, lp)
-        card.alpha = 0f
-        card.scaleX = 0.96f; card.scaleY = 0.96f
-        card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140).start()
+        // above the text, or below when there is no room (always fully on screen)
+        PickedText.place(root, card, anchor, insetL, insetT, insetR, insetB)
         markCard = card
     }
 
     private fun hideMarkCard() {
         val card = markCard ?: return
         markCard = null
-        // removing a view while the window is being laid out (turning the screen) crashes the
-        // parent's layout loop, so then the card only hides now and leaves once the pass is over
-        if (root.isInLayout) {
-            card.visibility = View.GONE
-            root.post { root.removeView(card) }
-        } else {
-            root.removeView(card)
-        }
+        PickedText.remove(root, card)
     }
 
     // =====================================================================

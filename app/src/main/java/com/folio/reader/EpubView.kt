@@ -9,12 +9,15 @@ import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.PointF
+import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -24,6 +27,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Magnifier
 import android.widget.OverScroller
 import org.json.JSONArray
 import org.json.JSONObject
@@ -31,6 +35,7 @@ import org.json.JSONTokener
 import java.io.ByteArrayInputStream
 import kotlin.math.abs
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -51,6 +56,8 @@ class EpubView(context: Context) : FrameLayout(context) {
         fun onExternalLink(url: String)
         fun onLinkJump()
         fun onFailed(message: String)
+        /** Text was picked (press and hold, then slide). [text] null = nothing is picked any more. */
+        fun onPick(text: String?, anchor: RectF?) {}
     }
 
     class Config {
@@ -138,6 +145,7 @@ window.__folio = (function(){
       s += 'body{margin:0 !important;}';
     }
     s += '::highlight(folio-hits){background-color:' + c.hits + ';}::highlight(folio-hit){background-color:' + c.hit + ';}';
+    s += '::highlight(folio-pick){background-color:' + c.pick + ';}';
     styleEl().textContent = s;
     st.rtl = !c.scroll && getComputedStyle(document.body || document.documentElement).direction === 'rtl';
     return 1;
@@ -244,7 +252,133 @@ window.__folio = (function(){
     return st.rtl ? Math.floor((st.W - 1 - x) / st.W) : Math.floor(x / st.W);
   }
   function unmark(){ if (HL) { CSS.highlights.delete('folio-hits'); CSS.highlights.delete('folio-hit'); } return 1; }
-  return {apply: apply, info: info, go: go, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark};
+  // ---- picking text: press and hold on a word, slide to pick more, drag a handle to change it ----
+  // pk.a: the part that stays picked (the first word, or the far end while a handle moves);
+  // pk.r: what is picked now. Drawn as a CSS highlight, so Chrome's own selection menu never shows.
+  var pk = null;
+  var SEG = (window.Intl && Intl.Segmenter) ? new Intl.Segmenter(undefined, {granularity: 'word'}) : null;
+  var WORD = /[\p{L}\p{M}\p{N}_\u0640\u2019']/u;
+  function caretAt(x, y){
+    var r = document.caretRangeFromPoint ? document.caretRangeFromPoint(x, y) : null;
+    return r && r.startContainer.nodeType === 3 ? r : null;
+  }
+  // the word under (x, y); strict: the point must be on the word itself, not in the margin by it
+  function wordAt(x, y, strict){
+    var c = caretAt(x, y);
+    if (!c) return null;
+    var n = c.startContainer, s = n.data, o = c.startOffset, a, b;
+    if (!s.length) return null;
+    if (SEG) {
+      var it = SEG.segment(s), g = it.containing(Math.min(o, s.length - 1));
+      if ((!g || !g.isWordLike) && o > 0) { var g2 = it.containing(o - 1); if (g2 && g2.isWordLike) g = g2; }
+      if (!g || !g.isWordLike) return null;
+      a = g.index; b = g.index + g.segment.length;
+    } else {
+      a = o; b = o;
+      while (a > 0 && WORD.test(s.charAt(a - 1))) a--;
+      while (b < s.length && WORD.test(s.charAt(b))) b++;
+      if (a === b) return null;
+    }
+    var r = document.createRange();
+    r.setStart(n, a); r.setEnd(n, b);
+    if (strict) {
+      var rs = r.getClientRects(), hit = false;
+      for (var i = 0; i < rs.length && !hit; i++) {
+        var q = rs[i];
+        hit = x >= q.left - 8 && x <= q.right + 8 && y >= q.top - 8 && y <= q.bottom + 8;
+      }
+      if (!hit) return null;
+    }
+    return r;
+  }
+  function pickShow(){ if (HL) CSS.highlights.set('folio-pick', new Highlight(pk.r)); return 1; }
+  function pickClear(){ pk = null; if (HL) CSS.highlights.delete('folio-pick'); return 1; }
+  function pickStart(x, y){
+    pickClear();
+    if (!HL) return 0;
+    var w = wordAt(x, y, true);
+    if (!w) return 0;
+    pk = {a: w, r: w.cloneRange()};
+    return pickShow();
+  }
+  function pickTo(x, y){
+    if (!pk) return 0;
+    var w = wordAt(x, y, false) || caretAt(x, y);
+    if (!w) return 0;
+    var a = pk.a, r = document.createRange();
+    if (w.compareBoundaryPoints(Range.START_TO_START, a) < 0) r.setStart(w.startContainer, w.startOffset); else r.setStart(a.startContainer, a.startOffset);
+    if (w.compareBoundaryPoints(Range.END_TO_END, a) > 0) r.setEnd(w.endContainer, w.endOffset); else r.setEnd(a.endContainer, a.endOffset);
+    if (r.collapsed) return 0;
+    pk.r = r;
+    return pickShow();
+  }
+  // a handle is being dragged (-1 the start one, 1 the end one): the other end stays put
+  function pickHandle(which){
+    if (!pk) return 0;
+    var a = pk.r.cloneRange();
+    a.collapse(which > 0);
+    pk.a = a;
+    return 1;
+  }
+  function blockOf(n){
+    for (var p = n.parentNode; p && p.nodeType === 1; p = p.parentNode) {
+      var d = getComputedStyle(p).display;
+      if (d.indexOf('inline') !== 0 && d !== 'contents' && d.indexOf('ruby') !== 0) return p;
+    }
+    return null;
+  }
+  // the picked words as text, with a line break between paragraphs (like a copied selection)
+  function textOf(r){
+    var root = r.commonAncestorContainer;
+    if (root.nodeType === 3) return r.toString().replace(/\s+/g, ' ').trim();
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT), out = '', last = null, n;
+    while ((n = w.nextNode())) {
+      if (!r.intersectsNode(n)) continue;
+      if (n.nodeType === 1) {
+        var t = (n.localName || '').toLowerCase();
+        if (t === 'br') out += '\n';
+        continue;
+      }
+      var skip = false;
+      for (var p = n.parentNode; p && p !== root; p = p.parentNode) {
+        var tn = (p.localName || '').toLowerCase();
+        if (tn === 'style' || tn === 'script' || tn === 'rt' || tn === 'rp') { skip = true; break; }
+      }
+      if (skip) continue;
+      var s = n.data;
+      if (n === r.endContainer) s = s.substring(0, r.endOffset);
+      if (n === r.startContainer) s = s.substring(r.startOffset);
+      s = s.replace(/\s+/g, ' ');
+      var bl = blockOf(n);
+      if (last !== null && bl !== last) out += '\n';
+      last = bl;
+      out += s;
+    }
+    return out.replace(/ *\n[ \n]*/g, '\n').replace(/ {2,}/g, ' ').trim();
+  }
+  // the box of one letter at a picked end, or the caret there
+  function edgeBox(node, off, atEnd){
+    var r = document.createRange();
+    if (node.nodeType === 3 && node.data.length) {
+      var i = atEnd ? Math.max(0, off - 1) : Math.min(off, node.data.length - 1);
+      r.setStart(node, i); r.setEnd(node, Math.min(node.data.length, i + 1));
+    } else { r.setStart(node, off); r.collapse(true); }
+    var rs = r.getClientRects();
+    return rs.length ? rs[atEnd ? rs.length - 1 : 0] : r.getBoundingClientRect();
+  }
+  function rtlAt(node){
+    var e = node.nodeType === 1 ? node : node.parentElement;
+    return !!e && getComputedStyle(e).direction === 'rtl';
+  }
+  // [text, start handle x / top / bottom, end handle x / top / bottom, rtl start, rtl end]
+  function pickInfo(){
+    if (!pk) return null;
+    var r = pk.r, s = edgeBox(r.startContainer, r.startOffset, false), e = edgeBox(r.endContainer, r.endOffset, true);
+    var rs = rtlAt(r.startContainer), re = rtlAt(r.endContainer);
+    return [textOf(r), rs ? s.right : s.left, s.top, s.bottom, re ? e.left : e.right, e.top, e.bottom];
+  }
+  return {apply: apply, info: info, go: go, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
+    pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
 """
     }
@@ -303,6 +437,23 @@ window.__folio = (function(){
     private var pullFromStart = false
     private var scrollRemainder = 0f
     private val scroller = OverScroller(context)
+
+    // picking text
+    /** Something is picked: drawn by the page itself, with two handles drawn here. */
+    private var picked = false
+    /** The finger is down and moving one end of the picked text. */
+    private var picking = false
+    /** This touch became a pick (or cleared one): it is not a tap, a turn or a scroll. */
+    private var pickGesture = false
+    private var pickBusy = false
+    private var pickPending: PointF? = null
+    private var pickGen = 0
+    private var lastX = 0f
+    /** Handle positions in view px: x, top, bottom of the start one, then of the end one. */
+    private val handles = FloatArray(6)
+    private var loupe: Magnifier? = null
+    private val holdTask = Runnable { beginPick() }
+    private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3C7FD9.toInt() }
 
     private val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.SERIF }
     private val spinePaint = Paint()
@@ -363,12 +514,14 @@ window.__folio = (function(){
 
     fun goTo(ch: Int, frac: Float) {
         val b = book ?: return
+        clearPick()
         abortTurn()
         load(ch.coerceIn(0, b.spine.size - 1), Target.Frac(frac))
     }
 
     fun goToEntry(e: EpubBook.TocEntry) {
         val b = book ?: return
+        clearPick()
         val i = b.spineIndexOf(e.path)
         if (i < 0) return
         abortTurn()
@@ -378,6 +531,7 @@ window.__folio = (function(){
     /** Go to a place search found ([key] folded): the [nth] of [of] matches in chapter [ch], [pos] through it. */
     fun showFind(key: String, ch: Int, nth: Int, of: Int, pos: Float) {
         val b = book ?: return
+        clearPick()
         findKey = key
         abortTurn()
         val t = Target.Find(nth, of, pos)
@@ -389,6 +543,21 @@ window.__folio = (function(){
         findKey = null
         if (loaded) web.evaluateJavascript("window.__folio && __folio.unmark()", null)
     }
+
+    /** Drop the picked text. [notify] tells the listener (to hide its actions). */
+    fun clearPick(notify: Boolean = true) {
+        removeCallbacks(holdTask)
+        val had = picked || picking
+        pickGen++
+        picked = false; picking = false; pickBusy = false; pickPending = null
+        hideLoupe()
+        if (!had) return
+        if (loaded) web.evaluateJavascript("window.__folio && __folio.pickClear()", null)
+        invalidate()
+        if (notify) listener?.onPick(null, null)
+    }
+
+    fun hasPick() = picked || picking
 
     fun canReturnFromLink() = linkReturn != null
 
@@ -407,6 +576,7 @@ window.__folio = (function(){
         computeTwoUp()
         invalidate()
         if (!loaded) return // the chapter being loaded will pick the new settings up itself
+        clearPick()
         abortTurn()
         // keep a pending target (an earlier relayout or a link may not have landed yet)
         if (target == null) target = Target.Frac(startFrac())
@@ -428,6 +598,8 @@ window.__folio = (function(){
     fun onResume() = web.onResume()
 
     fun release() {
+        removeCallbacks(holdTask)
+        hideLoupe()
         overlay.cancelAnim()
         web.stopLoading()
         web.webViewClient = WebViewClient()
@@ -475,6 +647,7 @@ window.__folio = (function(){
 
     private fun load(index: Int, t: Target) {
         val b = book ?: return
+        clearPick()
         loadGen++
         chapter = index
         target = t
@@ -551,6 +724,8 @@ window.__folio = (function(){
         // places search found: amber marker, stronger for the one being looked at
         put("hits", if (cfg.dark) "rgba(255,190,60,.26)" else "rgba(255,176,0,.28)")
         put("hit", if (cfg.dark) "rgba(255,190,60,.55)" else "rgba(255,176,0,.62)")
+        // picked text: the same blue as picked text in PDFs
+        put("pick", if (cfg.dark) "rgba(127,176,240,.38)" else "rgba(127,176,240,.5)")
     }.toString()
 
     private fun blendHex(a: Int, b: Int, k: Float): Int = Color.rgb(
@@ -696,6 +871,7 @@ window.__folio = (function(){
 
     private fun step(d: Int) {
         if (book == null) return
+        clearPick()
         if (cfg.scroll) { scrollStep(d); return }
         if (turnDir != 0 || !ready) { queued = (queued + d).coerceIn(-3, 3); return }
         if (!canGo(d)) return
@@ -864,6 +1040,116 @@ window.__folio = (function(){
     }
 
     // =====================================================================
+    // Picking text
+    // =====================================================================
+
+    private fun cssX(x: Float) = (x - web.left) / cssScale
+    private fun cssY(y: Float) = (y - web.top) / cssScale
+
+    /** The finger has been held still on the page: pick the word under it. */
+    private fun beginPick() {
+        if (dragMode != 0 || menuOpen || !ready || turnDir != 0 || book == null) return
+        // the rest of this touch is a pick: the tap detector must not see it end as a tap
+        val now = android.os.SystemClock.uptimeMillis()
+        MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0).also { taps.onTouchEvent(it); it.recycle() }
+        pickGesture = true
+        picking = true
+        val g = ++pickGen
+        pickBusy = true
+        val x = downX; val y = downY
+        web.evaluateJavascript("__folio.pickStart(${cssX(x)},${cssY(y)})") { r ->
+            if (g != pickGen) return@evaluateJavascript
+            pickBusy = false
+            if (r != "1") { picking = false; return@evaluateJavascript }
+            picked = true
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if (picking) { showLoupe(lastX, lastY); extendPick(lastX, lastY) } else finishPick()
+        }
+    }
+
+    /** Move the free end of the picked text to the word under the finger. */
+    private fun extendPick(x: Float, y: Float) {
+        if (!picked) return
+        if (pickBusy) { pickPending = PointF(x, y); return }
+        pickBusy = true
+        val g = pickGen
+        web.evaluateJavascript("__folio.pickTo(${cssX(x)},${cssY(y)})") {
+            if (g != pickGen) return@evaluateJavascript
+            pickBusy = false
+            runPending()
+        }
+    }
+
+    private fun runPending() {
+        val p = pickPending
+        pickPending = null
+        if (p != null) extendPick(p.x, p.y) else if (!picking) finishPick()
+    }
+
+    /** The finger is up: place the handles and hand the words to the listener. */
+    private fun finishPick() {
+        if (!picked) return
+        val g = pickGen
+        web.evaluateJavascript("__folio.pickInfo()") { r ->
+            if (g != pickGen || picking) return@evaluateJavascript
+            val a = try { JSONArray(r) } catch (e: Exception) { null }
+            val text = a?.optString(0).orEmpty()
+            if (a == null || text.isBlank()) { clearPick(); return@evaluateJavascript }
+            for (i in 0 until 6) {
+                val v = a.optDouble(i + 1, 0.0).toFloat() * cssScale
+                handles[i] = v + if (i % 3 == 0) web.left else web.top
+            }
+            invalidate()
+            val anchor = RectF(
+                min(handles[0], handles[3]), min(handles[1], handles[4]),
+                max(handles[0], handles[3]), max(handles[2], handles[5]),
+            )
+            listener?.onPick(text, anchor)
+        }
+    }
+
+    /** -1 = on the start handle, 1 = on the end handle, 0 = neither. */
+    private fun handleAt(x: Float, y: Float): Int {
+        if (!picked) return 0
+        val reach = dp(30f)
+        if (hypot(x - handles[3], y - handles[5] - dp(8f)) < reach) return 1
+        if (hypot(x - handles[0], y - handles[2] - dp(8f)) < reach) return -1
+        return 0
+    }
+
+    /** Start dragging one handle: the other end stays put. */
+    private fun startHandleDrag(which: Int) {
+        pickGesture = true
+        picking = true
+        pickPending = null
+        val g = ++pickGen
+        pickBusy = true
+        listener?.onPick(null, null)
+        invalidate()
+        web.evaluateJavascript("__folio.pickHandle($which)") {
+            if (g != pickGen) return@evaluateJavascript
+            pickBusy = false
+            runPending()
+        }
+    }
+
+    /** The loupe over the finger while picking, so the words under it can be read. */
+    private fun showLoupe(x: Float, y: Float) {
+        val m = loupe ?: Magnifier.Builder(this)
+            .setSize(dp(150f).toInt(), dp(56f).toInt())
+            .setInitialZoom(1.6f)
+            .setCornerRadius(dp(28f))
+            .setElevation(dp(6f))
+            .setDefaultSourceToMagnifierOffset(0, -dp(52f).toInt())
+            .build().also { loupe = it }
+        m.show(x.coerceIn(0f, width.toFloat()), y.coerceIn(0f, height.toFloat()))
+    }
+
+    private fun hideLoupe() {
+        loupe?.dismiss()
+    }
+
+    // =====================================================================
     // Touch
     // =====================================================================
 
@@ -907,13 +1193,26 @@ window.__folio = (function(){
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            pickGesture = false
+            if (picked && !picking) {
+                // on a handle: move that end; anywhere else: put the picked words down
+                val which = handleAt(ev.x, ev.y)
+                if (which != 0) { lastX = ev.x; lastY = ev.y; startHandleDrag(which); return true }
+                clearPick()
+                pickGesture = true
+                return true
+            }
+        }
+        if (pickGesture) return pickTouch(ev)
         taps.onTouchEvent(ev)
         if (velocity == null) velocity = VelocityTracker.obtain()
         velocity!!.addMovement(ev)
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                downX = ev.x; downY = ev.y; lastY = ev.y
+                downX = ev.x; downY = ev.y; lastY = ev.y; lastX = ev.x
                 dragMode = 0
+                if (!menuOpen && book != null) postDelayed(holdTask, ViewConfiguration.getLongPressTimeout().toLong())
                 overPull = 0f
                 scrollRemainder = 0f
                 if (!scroller.isFinished) scroller.forceFinished(true)
@@ -923,6 +1222,8 @@ window.__folio = (function(){
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - downX
                 val dy = ev.y - downY
+                lastX = ev.x
+                if (abs(dx) > touchSlop || abs(dy) > touchSlop || ev.pointerCount > 1) removeCallbacks(holdTask)
                 if (dragMode == 0 && !menuOpen && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                     dragMode = when {
                         cfg.scroll -> if (abs(dy) >= abs(dx)) 2 else 3
@@ -945,6 +1246,7 @@ window.__folio = (function(){
                 lastY = ev.y
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                removeCallbacks(holdTask)
                 velocity!!.computeCurrentVelocity(1000)
                 val vx = velocity!!.xVelocity
                 val vy = velocity!!.yVelocity
@@ -965,6 +1267,31 @@ window.__folio = (function(){
                 velocity?.recycle()
                 velocity = null
                 dragMode = 0
+            }
+        }
+        return true
+    }
+
+    /**
+     * The rest of a touch that picks text (or only put picked text down): the finger moves the
+     * free end, lifting it shows the actions. Nothing turns, scrolls or opens the menu.
+     */
+    private fun pickTouch(ev: MotionEvent): Boolean {
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_MOVE -> if (picking && ev.pointerCount == 1) {
+                lastX = ev.x; lastY = ev.y
+                showLoupe(ev.x, ev.y)
+                extendPick(ev.x, ev.y)
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                velocity?.recycle()
+                velocity = null
+                dragMode = 0
+                if (picking) {
+                    picking = false
+                    hideLoupe()
+                    if (!pickBusy) finishPick()
+                }
             }
         }
         return true
@@ -998,7 +1325,18 @@ window.__folio = (function(){
             c.drawRect(x - w, web.top.toFloat(), x + w, web.bottom.toFloat(), spinePaint)
         }
         texturePaint?.let { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), it) }
+        if (picked && !picking && overlay.visibility != View.VISIBLE) drawHandles(c)
         if (!menuOpen) drawFooter(c)
+    }
+
+    /** The two handles of the picked text: drag either one to pick more or less. */
+    private fun drawHandles(c: Canvas) {
+        val rad = dp(6f)
+        for (i in intArrayOf(0, 3)) {
+            val x = handles[i]; val top = handles[i + 1]; val bottom = handles[i + 2]
+            c.drawRect(x - dp(1f), top, x + dp(1f), bottom, handlePaint)
+            c.drawCircle(x, bottom + rad, rad, handlePaint)
+        }
     }
 
     private fun drawFooter(c: Canvas) {

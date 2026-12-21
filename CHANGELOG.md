@@ -4,6 +4,14 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.8.8 (2026-12-21)
+
+### Added
+- **Copy text in EPUB books.** Press and hold a word in an EPUB, then slide your finger (or drag
+  the blue handles) to pick more, just like in PDFs. A small card offers **Copy**, **Translate** and
+  **Ask AI**. Copied text keeps its paragraph breaks. A magnifier shows the words under your finger
+  while you pick. Tap anywhere else to put the picked words down.
+
 ## 1.8.7 (2026-12-19)
 
 ### Fixed
