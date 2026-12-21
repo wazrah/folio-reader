@@ -3,6 +3,7 @@ package com.folio.reader
 import android.app.Activity
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
@@ -58,6 +59,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     private var pctLabel: TextView? = null
     private var seek: SeekBar? = null
     private var returnPill: View? = null
+    /** Copy / Translate / Ask for picked words. */
+    private var pickCard: LinearLayout? = null
+    private val picked by lazy { PickedText(this, c, settings, book) { notice(it) } }
 
     private var menuShown = false
     private var panelShown = false
@@ -181,6 +185,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
      */
     private val back = OnBackInvokedCallback {
         when {
+            pickCard != null || epub.hasPick() -> epub.clearPick()
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
             ::search.isInitialized && search.active -> search.close()
@@ -251,6 +256,42 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         })
         returnPill = pill
         pill.postDelayed({ if (returnPill === pill) { root.removeView(pill); returnPill = null } }, 12000)
+    }
+
+    override fun onPick(text: String?, anchor: RectF?) {
+        hidePickCard()
+        if (text == null || anchor == null) return
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = cardBackground(c, 24f)
+            soften(c, 8f)
+            setPaddingRelative(dp(8), dp(4), dp(8), dp(4))
+            isClickable = true
+        }
+        fun action(kind: LineIcon.Kind, label: String, run: (String) -> Unit) {
+            val b = circleButton(c, kind, sizeDp = 44, raised = false) { epub.clearPick(); run(text) }.apply {
+                background = null
+                contentDescription = label
+                tooltipText = label
+            }
+            card.addView(b, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }
+        action(LineIcon.Kind.COPY, getString(R.string.copy)) { picked.copy(it) }
+        action(LineIcon.Kind.TRANSLATE, getString(R.string.translate)) { picked.translate(it) }
+        action(LineIcon.Kind.SPARKLE, getString(R.string.ask_ai, AiApp.of(settings.aiApp).label)) { picked.askAi(it) }
+        PickedText.place(root, card, anchor, insetL, insetT, insetR, insetB)
+        pickCard = card
+    }
+
+    private fun hidePickCard() {
+        val card = pickCard ?: return
+        pickCard = null
+        PickedText.remove(root, card)
+    }
+
+    private fun notice(title: String) {
+        Notice.show(root, c, title, null, true, top = true, offsetPx = insetT + if (menuShown) (topBar?.height?.takeIf { it > 0 } ?: dp(68)) + dp(8) else 0)
     }
 
     override fun onFailed(message: String) {
@@ -496,6 +537,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     private fun setMenu(show: Boolean, animate: Boolean = true) {
         menuShown = show
         epub.menuOpen = show
+        if (show) epub.clearPick()
         if (!show && panelShown) setPanel(false)
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
