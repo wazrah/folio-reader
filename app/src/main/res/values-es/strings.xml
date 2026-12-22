@@ -107,12 +107,12 @@
     <string name="margins_trimmed">Márgenes blancos recortados.</string>
     <string name="go_to_page">Ir a la página</string>
     <string name="page_number">Número de página</string>
-    <string name="pages_range">Páginas %1$d – %2$d</string>
+    <string name="pages_range">Páginas %1$,d – %2$,d</string>
     <string name="go">Ir</string>
-    <string name="of_pages">de %1$d</string>
+    <string name="of_pages">de %1$,d</string>
     <string name="first_page">Primera página</string>
     <string name="last_page">Última página</string>
-    <string name="page_out_of_range">Escribe un número del 1 al %1$d</string>
+    <string name="page_out_of_range">Escribe un número del 1 al %1$,d</string>
     <string name="s_page_colour">01.  Color de página</string>
     <string name="warmth">Calidez</string>
     <string name="dim">Atenuar</string>

@@ -13,6 +13,7 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.TextUtils
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -451,9 +452,22 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         }
         val pages = if (last > first) getString(R.string.pages_of, first + 1, last + 1, count) else getString(R.string.page_of, first + 1, count)
         val pct = getString(R.string.percent, ((last + 1) * 100f / count).roundToInt())
-        pageLabel?.text = pages
+        showNumber(pages)
         pctLabel?.text = pct
         subView?.text = "$pages  ·  $pct"
+    }
+
+    /** The page number in the bottom card, set a little smaller where a long one wouldn't fit whole. */
+    private fun showNumber(words: String) {
+        val v = pageLabel ?: return
+        val box = numberBox ?: return
+        val room = ((box.parent as? View)?.width ?: 0) - box.paddingStart - box.paddingEnd + dp(10)
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        if (room > dp(60)) {
+            val wide = v.paint.measureText(words) + 1
+            if (wide > room) v.setTextSize(TypedValue.COMPLEX_UNIT_SP, max(11.5f, 15f * room / wide))
+        }
+        v.text = words
     }
 
     override fun onMenuTap() {
@@ -601,7 +615,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             else -> getString(R.string.pdf_page_n, p)
         }
         val pct = getString(R.string.percent, (b * 100f / total).roundToInt().coerceIn(0, 100))
-        if (!seekTracking) pageLabel?.text = lead
+        if (!seekTracking) showNumber(lead)
         hintLabel?.text = hint
         pctLabel?.text = pct
         subView?.text = "$lead  ·  $pct"
@@ -781,12 +795,14 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             pressable(c, dpf(20f))
             setOnClickListener { if (pane != null) switchNumbers() else goToDialog() }
             contentDescription = getString(R.string.go_to_page)
-            addView(pageLabel)
-            addView(hintLabel)
+            // as wide as their words, which change: left to itself this box would keep the first width
+            addView(pageLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(hintLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         numberBox = numbers
         pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(10), 0, dp(10), 0) }
         val labelBox = FrameLayout(this)
+        labelBox.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) v.post { pageLabel?.let { showNumber(it.text.toString()) } } }
         labelBox.addView(numbers, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = -dp(10) })
         row.addView(labelBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(pctLabel)
@@ -804,11 +820,11 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val t = pane
-                pageLabel?.text = when {
+                showNumber(when {
                     t == null -> getString(R.string.page_of, progress + 1, book.pageCount)
                     reading.pdfNumbers -> getString(R.string.pdf_page_of, progress + 1, book.pageCount)
                     else -> getString(if (t.exact) R.string.text_page_of else R.string.text_page_about, progress + 1, t.total)
-                }
+                })
                 if (t != null) hintLabel?.text =
                     if (reading.pdfNumbers) getString(R.string.text_page_near, t.textPageNear(progress)) else getString(R.string.pdf_page_near, t.pdfPageNear(progress + 1) + 1)
             }
