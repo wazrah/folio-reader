@@ -82,8 +82,10 @@ phone.
   passage to explain, with the book's title for context. Each tap opens a new chat in that app,
   which answers with your own account there: no API key, no API cost, and Folio itself still
   never goes online.
-- **In EPUBs too:** press and hold a word, slide (or drag the handles) to pick more, then **Copy**,
-  **Translate** or **Ask AI**. EPUB text can't be highlighted yet.
+- **In EPUBs and the quick preview too:** press and hold a word, slide (or drag the handles) to pick
+  more, then **Copy**, **Translate** or **Ask AI**. EPUB text can't be highlighted yet.
+- **More** (⋯) on the card lists what the phone offers for selected text: Share, Search the web, and
+  every app that adds a selected-text action (a dictionary, Google search, a notes app…).
 - **Bookmark pages:** tap the ribbon in the top bar. Bookmarked pages show a small ribbon in the
   corner. With two pages side by side, the bookmark goes on the first of the two.
 - **Find them again:** the list button in the top bar shows every bookmark and highlight in the

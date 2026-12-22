@@ -383,24 +383,7 @@ class PdfDoc private constructor(
         }
     }
 
-    private fun toSel(page: Int, s: PageSelection): TextSel? {
-        val parts = s.selectedTextContents ?: return null
-        val text = parts.joinToString(" ") { it.text ?: "" }.replace(Regex("\\s+"), " ").trim()
-        val w = pw[page]
-        val h = ph[page]
-        val rects = ArrayList<Float>()
-        for (part in parts) for (r in part.bounds ?: emptyList()) {
-            if (r.width() <= 0f || r.height() <= 0f) continue
-            rects += (r.left / w).coerceIn(0f, 1f); rects += (r.top / h).coerceIn(0f, 1f)
-            rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
-        }
-        if (text.isEmpty() || rects.isEmpty()) return null
-        // Which way the text runs at each end, so the handles sit on the right ends of Arabic lines.
-        // The engine reports it; the letters themselves are the fallback.
-        val startRtl = s.start?.isRtl == true || TextDir.first(text) == true
-        val stopRtl = s.stop?.isRtl == true || TextDir.last(text) == true
-        return TextSel(page, s.start?.index ?: -1, s.stop?.index ?: -1, text, rects.toFloatArray(), startRtl, stopRtl)
-    }
+    private fun toSel(page: Int, s: PageSelection): TextSel? = textSel(page, s, pw[page], ph[page])
 
     fun close() {
         if (closing) return
@@ -414,4 +397,25 @@ class PdfDoc private constructor(
         }
         executor.shutdown()
     }
+}
+
+/**
+ * The engine's [s] on [page] as a [TextSel]: its text and boxes normalized to the page ([w]×[h]
+ * points). Null when nothing readable was picked.
+ */
+fun textSel(page: Int, s: PageSelection, w: Float, h: Float): TextSel? {
+    val parts = s.selectedTextContents ?: return null
+    val text = parts.joinToString(" ") { it.text ?: "" }.replace(Regex("\\s+"), " ").trim()
+    val rects = ArrayList<Float>()
+    for (part in parts) for (r in part.bounds ?: emptyList()) {
+        if (r.width() <= 0f || r.height() <= 0f) continue
+        rects += (r.left / w).coerceIn(0f, 1f); rects += (r.top / h).coerceIn(0f, 1f)
+        rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
+    }
+    if (text.isEmpty() || rects.isEmpty()) return null
+    // Which way the text runs at each end, so the handles sit on the right ends of Arabic lines.
+    // The engine reports it; the letters themselves are the fallback.
+    val startRtl = s.start?.isRtl == true || TextDir.first(text) == true
+    val stopRtl = s.stop?.isRtl == true || TextDir.last(text) == true
+    return TextSel(page, s.start?.index ?: -1, s.stop?.index ?: -1, text, rects.toFloatArray(), startRtl, stopRtl)
 }

@@ -241,6 +241,9 @@
     <string name="copy">Copiar</string>
     <string name="remove_highlight">Quitar subrayado</string>
     <string name="translate">Traducir</string>
+    <string name="pick_more">Más</string>
+    <string name="pick_share">Compartir</string>
+    <string name="pick_web">Buscar en la web</string>
     <string name="translate_missing_title">Google Traductor no está instalado</string>
     <string name="translate_missing_body">Folio muestra las traducciones en la ventana emergente de Google Traductor, justo encima de la página. Instala la app gratuita y descarga en ella tus idiomas para traducir sin conexión.</string>
     <string name="translate_get">Obtenerla</string>

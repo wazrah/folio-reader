@@ -852,6 +852,23 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
         body.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
+    /** List row for another app: its own icon instead of an icon badge. */
+    fun appRow(icon: android.graphics.drawable.Drawable?, label: String, onClick: () -> Unit) = apply {
+        val row = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPaddingRelative(act.dp(6), act.dp(10), act.dp(6), act.dp(10))
+            pressable(c, act.dpf(16f))
+            setOnClickListener { dialog.dismiss(); onClick() }
+        }
+        val box = FrameLayout(act)
+        if (icon != null) box.addView(ImageView(act).apply { setImageDrawable(icon) }, FrameLayout.LayoutParams(act.dp(34), act.dp(34), Gravity.CENTER))
+        row.addView(box, LinearLayout.LayoutParams(act.dp(44), act.dp(44)))
+        row.addView(act.calmText(label, 16f, c.text, CalmType.medium).apply { setPaddingRelative(act.dp(16), 0, act.dp(8), 0) },
+            LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        body.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+    }
+
     /** Secondary (outlined) and primary (sage, with arrow) pill buttons side by side. */
     fun actions(secondary: String?, onSecondary: () -> Unit = {}, primary: String, primaryIcon: LineIcon.Kind? = LineIcon.Kind.ARROW_RIGHT, autoDismiss: Boolean = true, onPrimary: () -> Unit) = apply {
         val row = LinearLayout(act).apply {

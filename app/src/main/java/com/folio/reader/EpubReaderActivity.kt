@@ -60,7 +60,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     private var seek: SeekBar? = null
     private var returnPill: View? = null
     /** Copy / Translate / Ask for picked words. */
-    private var pickCard: LinearLayout? = null
+    private var pickCard: View? = null
     private val picked by lazy { PickedText(this, c, settings, book) { notice(it) } }
 
     private var menuShown = false
@@ -261,27 +261,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     override fun onPick(text: String?, anchor: RectF?) {
         hidePickCard()
         if (text == null || anchor == null) return
-        val card = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = cardBackground(c, 24f)
-            soften(c, 8f)
-            setPaddingRelative(dp(8), dp(4), dp(8), dp(4))
-            isClickable = true
-        }
-        fun action(kind: LineIcon.Kind, label: String, run: (String) -> Unit) {
-            val b = circleButton(c, kind, sizeDp = 44, raised = false) { epub.clearPick(); run(text) }.apply {
-                background = null
-                contentDescription = label
-                tooltipText = label
-            }
-            card.addView(b, LinearLayout.LayoutParams(dp(44), dp(44)))
-        }
-        action(LineIcon.Kind.COPY, getString(R.string.copy)) { picked.copy(it) }
-        action(LineIcon.Kind.TRANSLATE, getString(R.string.translate)) { picked.translate(it) }
-        action(LineIcon.Kind.SPARKLE, getString(R.string.ask_ai, AiApp.of(settings.aiApp).label)) { picked.askAi(it) }
-        PickedText.place(root, card, anchor, insetL, insetT, insetR, insetB)
-        pickCard = card
+        pickCard = picked.showCard(root, anchor, insetL, insetT, insetR, insetB, text) { epub.clearPick() }
     }
 
     private fun hidePickCard() {

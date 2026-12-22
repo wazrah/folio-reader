@@ -47,6 +47,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         private const val PICK_REMOVE = -2
         private const val PICK_TRANSLATE = -3
         private const val PICK_ASK = -4
+        private const val PICK_MORE = -5
     }
 
     private lateinit var settings: Settings
@@ -897,6 +898,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 color == PICK_COPY -> { copy(sel.text); reader.clearSelection() }
                 color == PICK_TRANSLATE -> { reader.clearSelection(); translate(sel.text) }
                 color == PICK_ASK -> { reader.clearSelection(); askAi(sel.text) }
+                color == PICK_MORE -> { reader.clearSelection(); picked.more(sel.text) }
                 color >= 0 -> saveHighlight(sel, color)
             }
         }
@@ -908,6 +910,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 color == PICK_COPY -> copy(h.text)
                 color == PICK_TRANSLATE -> translate(h.text)
                 color == PICK_ASK -> askAi(h.text)
+                color == PICK_MORE -> picked.more(h.text)
                 color == PICK_REMOVE -> {
                     notes.highlights.removeAll { it.id == h.id }
                     notesChanged()
@@ -954,7 +957,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     /**
      * Small floating card next to the picked text: four highlighter colours, Copy, Translate, Ask
-     * (the AI app chosen in Settings), and for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
+     * (the AI app chosen in Settings), More (the phone's other actions for selected text), and for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
      */
     private fun showMarkCard(anchor: RectF, existing: Highlight?, onPick: (Int) -> Unit) {
         hideMarkCard()
@@ -967,9 +970,9 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             isClickable = true
         }
         // 44dp buttons, a little smaller when the cover screen can't fit them all on one line
-        val slots = Notes.COLORS.size + 3 + (if (existing != null) 1 else 0)
+        val slots = Notes.COLORS.size + 4 + (if (existing != null) 1 else 0)
         val room = root.width - insetL - insetR - dp(16) - dp(16) - dp(9)
-        val slot = (if (room > 0) room / slots else dp(44)).coerceIn(dp(36), dp(44))
+        val slot = (if (room > 0) room / slots else dp(44)).coerceIn(dp(32), dp(44))
         Notes.COLORS.forEachIndexed { i, col ->
             val chosen = existing?.color == i
             val dot = FrameLayout(this).apply {
@@ -1003,6 +1006,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         action(LineIcon.Kind.COPY, PICK_COPY, R.string.copy)
         action(LineIcon.Kind.TRANSLATE, PICK_TRANSLATE, R.string.translate)
         askAction(AiApp.of(settings.aiApp))
+        action(LineIcon.Kind.MORE, PICK_MORE, R.string.pick_more)
         if (existing != null) action(LineIcon.Kind.TRASH, PICK_REMOVE, R.string.remove_highlight)
         // above the text, or below when there is no room (always fully on screen)
         PickedText.place(root, card, anchor, insetL, insetT, insetR, insetB)

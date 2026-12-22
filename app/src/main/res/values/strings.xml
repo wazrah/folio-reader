@@ -242,6 +242,9 @@
     <string name="copy">Copy</string>
     <string name="remove_highlight">Remove highlight</string>
     <string name="translate">Translate</string>
+    <string name="pick_more">More</string>
+    <string name="pick_share">Share</string>
+    <string name="pick_web">Search the web</string>
     <string name="translate_missing_title">Google Translate isn’t installed</string>
     <string name="translate_missing_body">Folio shows translations in Google Translate’s popup, right over the page. Get the free app, and download Arabic in it to translate offline.</string>
     <string name="translate_get">Get it</string>

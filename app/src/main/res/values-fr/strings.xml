@@ -242,6 +242,9 @@
     <string name="copy">Copier</string>
     <string name="remove_highlight">Retirer le surlignage</string>
     <string name="translate">Traduire</string>
+    <string name="pick_more">Plus</string>
+    <string name="pick_share">Partager</string>
+    <string name="pick_web">Rechercher sur le Web</string>
     <string name="translate_missing_title">Google Traduction n’est pas installé</string>
     <string name="translate_missing_body">Folio affiche les traductions dans la fenêtre de Google Traduction, juste au-dessus de la page. Installez l’app gratuite et téléchargez-y vos langues pour traduire hors ligne.</string>
     <string name="translate_get">L’installer</string>
