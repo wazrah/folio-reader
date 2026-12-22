@@ -1683,7 +1683,7 @@ window.__folio = (function(){
                 val vx = velocity!!.xVelocity
                 val vy = velocity!!.yVelocity
                 when (dragMode) {
-                    1 -> if (overlay.running) overlay.release(vx) { done -> onTurnAnimEnd(done) }
+                    1 -> if (dragWaits) dragLeft = vx else letGo(vx)
                     2 -> {
                         val b = book
                         if (b != null && abs(overPull) > dp(90f)) {
@@ -1735,8 +1735,29 @@ window.__folio = (function(){
         val d = if (forward) 1 else -1
         if (turnDir != 0 || !ready || !canGo(d)) return 3
         if (cfg.turnStyle == ReaderView.TURN_NONE) { moveWeb(d); return 3 }
-        startTurn(d, drag = true, x = downX, y = downY)
-        return if (overlay.running) 1 else 3
+        // Not from inside the touch itself: a WebView whose picture is taken there (see capture)
+        // can go on showing the old page after the turn.
+        dragWaits = true
+        dragLeft = null
+        val x = downX
+        val y = downY
+        post {
+            dragWaits = false
+            if (turnDir != 0 || !ready || !canGo(d)) return@post
+            startTurn(d, drag = true, x = x, y = y)
+            val left = dragLeft
+            if (overlay.running) overlay.drag(lastX - overlay.left, lastY - overlay.top)
+            if (left != null) letGo(left)
+        }
+        return 1
+    }
+
+    /** A page turn waits to begin under the finger, which meanwhile may have left at speed [dragLeft]. */
+    private var dragWaits = false
+    private var dragLeft: Float? = null
+
+    private fun letGo(vx: Float) {
+        if (overlay.running) overlay.release(vx) { done -> onTurnAnimEnd(done) }
     }
 
     // =====================================================================

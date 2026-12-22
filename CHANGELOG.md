@@ -35,6 +35,8 @@ and the APK to install where one is attached.
 - **Letters no longer go missing in some PDFs.** Files that note how a letter or word should be read
   (many Arabic PDFs, and English ones with joined letters such as "fl") lost letters when you
   searched, copied or highlighted. Search, picked text and the quick preview now get every word.
+- **Swiping page after page** in an EPUB could leave the old words on the screen while the page number
+  moved on. The words now always follow.
 - **Quick preview:** sliding, or dragging the blue handles, now picks more than one word.
 - **Search and the page selector** work with Enter on a real keyboard.
 
