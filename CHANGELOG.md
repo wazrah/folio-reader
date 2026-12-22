@@ -8,7 +8,8 @@ and the APK to install where one is attached.
 
 ### Fixed
 - **Glossaries with long meanings in Text.** A word whose meaning fills the whole line no longer falls
-  out of its list, and the first line of a long meaning no longer lands with the word above it. The first entries of a list no longer turn into headings.
+  out of its list, and the first line of a long meaning no longer lands with the word above it. The first entries of a list no
+  longer turn into headings.
 - **Titles only a little larger than the text** show as headings, also where they stand over a list of
   names or a short section.
 - **Lines repeated at the edge of a page,** such as who a copy was sold to, are left out of Text also in
