@@ -336,11 +336,16 @@
     <string name="layouts_reset">Todos los libros siguen los predeterminados.</string>
 
     <!-- a PDF as flowing text (Text in Aa): text pages are the screens of the text, PDF pages the printed ones -->
-    <string name="view_page">Página</string>
+    <string name="layout_pages">Páginas</string>
+    <string name="layout_continuous">Continuo</string>
+    <string name="t_s_text">05.  Texto</string>
+    <string name="footnote">Nota al pie</string>
+    <string name="footnote_n">Nota al pie %1$s</string>
+    <string name="text_pages_note">Auto muestra dos páginas con el teléfono desplegado y una cuando está plegado. Desplazar pone el texto en una sola página larga.</string>
     <string name="view_text">Texto</string>
-    <string name="pdf_text_note">Fuente, interlineado y márgenes del texto. Las tablas y los formularios se leen mejor en Página.</string>
+    <string name="pdf_text_note">Fuente, interlineado y márgenes del texto. Las tablas y los formularios se leen mejor en Páginas.</string>
     <string name="no_pdf_text_title">Este PDF no tiene texto</string>
-    <string name="no_pdf_text_body">Sus páginas parecen imágenes escaneadas, así que no hay palabras que recolocar. Se queda en Página.</string>
+    <string name="no_pdf_text_body">Sus páginas parecen imágenes escaneadas, así que no hay palabras que recolocar. Se queda en las páginas impresas.</string>
     <string name="text_page_of">Página de texto %1$,d de %2$,d</string>
     <string name="text_pages_of">Páginas de texto %1$,d–%2$,d de %3$,d</string>
     <string name="text_page_about">Página de texto %1$,d de ~%2$,d</string>

@@ -23,6 +23,7 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
         override fun height(page: Int) = doc.ph[page]
         override fun lines(page: Int) = doc.lines(page)
         override fun pictures(page: Int, words: List<PdfLine>) = doc.pictures(page, words)
+        override fun boxes(page: Int, chars: List<Int>) = doc.boxes(page, chars)
     })
 
     val sections = flow.count
@@ -77,15 +78,28 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
     override fun chapterWeight(i: Int) = (startOf(i + 1) - startOf(i)) / doc.pageCount.coerceAtLeast(1).toDouble()
     override fun chapterTitle(i: Int): String? = null
 
-    /** Find the section with character [ch] of [page]; [cb] gets it on the render thread. */
-    fun locate(page: Int, ch: Int, cb: (Int) -> Unit) = doc.submit { cb(flow.sectionOf(page, ch)) }
+    /**
+     * Find the section with character [ch] of [page]; [cb] gets it on the render thread, and the page
+     * and character to go to there (for words in a footnote, where its button is).
+     */
+    fun locate(page: Int, ch: Int, cb: (Int, Int, Int) -> Unit) = doc.submit {
+        val (p, c) = flow.shown(page, ch)
+        cb(flow.sectionOf(p, c), p, c)
+    }
+
+    /** The footnotes behind the button "page/number", each with its sign; [cb] gets them on the render thread. */
+    fun notes(where: String, cb: (List<Pair<String, String>>) -> Unit) {
+        val page = where.substringBefore('/').toIntOrNull() ?: return
+        val n = where.substringAfter('/').toIntOrNull() ?: return
+        doc.submit { cb(flow.notes(page, n)) }
+    }
 }
 
 /** How many screens each section of a PDF's text takes, remembered per book for the layouts used lately. */
 object PageCounts {
     private const val KEEP = 6
     /** Goes up when [PdfFlow] or the page's styles change enough to move words to other pages. */
-    private const val VERSION = 1
+    private const val VERSION = 2
 
     private fun file(c: Context, id: String) = File(File(c.filesDir, "flow").apply { mkdirs() }, "$id.json")
 
@@ -145,6 +159,8 @@ class PdfTextPane(
         /** The page number in the footer was tapped, or ([icon]) the icon beside it. */
         fun onTextFooter(icon: Boolean)
         fun onTextPicture(page: Int, box: FloatArray)
+        /** Footnotes to show, each with its sign (empty if unknown). */
+        fun onTextNotes(notes: List<Pair<String, String>>)
         fun onTextFailed()
     }
 
@@ -167,12 +183,12 @@ class PdfTextPane(
 
     // ---- moving about ----
 
-    fun open(page: Int, ch: Int) = text.locate(page, ch) { s ->
-        act.runOnUiThread { if (!act.isDestroyed) view.openAt(text, s, page, ch) }
+    fun open(page: Int, ch: Int) = text.locate(page, ch) { s, p, c ->
+        act.runOnUiThread { if (!act.isDestroyed) view.openAt(text, s, p, c) }
     }
 
-    fun goTo(page: Int, ch: Int = 0) = text.locate(page, ch) { s ->
-        act.runOnUiThread { if (!act.isDestroyed) view.goToSource(s, page, ch) }
+    fun goTo(page: Int, ch: Int = 0) = text.locate(page, ch) { s, p, c ->
+        act.runOnUiThread { if (!act.isDestroyed) view.goToSource(s, p, c) }
     }
 
     /** The reading direction changed: write the text again. */
@@ -180,8 +196,10 @@ class PdfTextPane(
         if (shown) view.openAt(text, section, page, ch)
     }
 
-    fun showFind(h: Hit, key: String) = text.locate(h.at, h.start) { s ->
-        act.runOnUiThread { if (!act.isDestroyed) view.goToSource(s, h.at, h.start, h.end, key) }
+    fun showFind(h: Hit, key: String) = text.locate(h.at, h.start) { s, p, c ->
+        // found in a footnote: its button stands for it
+        val end = if (p == h.at && c == h.start) h.end else c + 1
+        act.runOnUiThread { if (!act.isDestroyed) view.goToSource(s, p, c, end, key) }
     }
 
     /** Go to text page [n] (from 1). */
@@ -325,6 +343,9 @@ class PdfTextPane(
     override fun onMarkTap(id: String, anchor: RectF) = host.onTextMark(id, anchor)
     override fun onFooterTap(icon: Boolean) = host.onTextFooter(icon)
     override fun onPicture(where: String) { text.parse(where)?.let { host.onTextPicture(it.first, it.second) } }
+    override fun onNote(where: String) = text.notes(where) { l ->
+        act.runOnUiThread { if (!act.isDestroyed && l.isNotEmpty()) host.onTextNotes(l) }
+    }
     override fun onExternalLink(url: String) {}
     override fun onLinkJump() {}
     override fun onFailed(message: String) = host.onTextFailed()

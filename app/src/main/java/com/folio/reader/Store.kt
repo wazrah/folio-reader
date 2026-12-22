@@ -335,6 +335,14 @@ class BookSettings(private val c: Context, private val s: Settings, val book: Bo
     var pdfText: Boolean
         get() = own("pdfText", false)
         set(v) = keep("pdfText", v)
+    /** Text view: one long page instead of pages to turn. */
+    var textScroll: Boolean
+        get() = own("textScroll", false)
+        set(v) = keep("textScroll", v)
+    /** Text view: 1 or 2 pages at a time, 0 = two when the phone is unfolded. */
+    var textPages: Int
+        get() = own("textPages", s.pagesFor(book).let { if (it in 1..2) it else 0 })
+        set(v) = keep("textPages", v)
     /** In Text view the PDF's page numbers lead, instead of those of the text. */
     var pdfNumbers: Boolean
         get() = own("pdfNumbers", false)

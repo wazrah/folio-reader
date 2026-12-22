@@ -71,6 +71,18 @@ interface PdfPages {
     fun lines(page: Int): List<PdfLine>
     /** [words]: the page's lines. */
     fun pictures(page: Int, words: List<PdfLine>): List<FloatArray>
+    /** The boxes of single characters of the page's text; null where the engine has none. */
+    fun boxes(page: Int, chars: List<Int>): List<FloatArray?>
+}
+
+/**
+ * A footnote. It is left out of the flowing text: a small button in place of its number there
+ * opens it. [mark]: what it is called by ("13", "*"), empty when that isn't known.
+ */
+class FlowNote(val mark: String, val block: FlowBlock) {
+    /** Where its number stands in the text of the same page, and how long that is; -1: not found. */
+    var at = -1
+    var length = 0
 }
 
 /** A paragraph, heading, table row, caption or picture of the flowing text. */
@@ -129,6 +141,15 @@ class PdfFlow(private val pages: PdfPages) {
         internal val CAPTION = Regex("^(fig(ure)?s?|table|photo|plate|chart|map|image|illustration|figura|foto|tabla|tableau|carte|\u0634\u0643\u0644|\u0635\u0648\u0631\u0629|\u062C\u062F\u0648\u0644)\\b.*", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val NUMBERED_HEAD = Regex("^\\p{Nd}{1,2}(\\.\\p{Nd}{1,2})+\\.?\\s+\\p{Lu}.{0,70}[^.,;:]$")
         private val FIRST_HEAD = Regex("^\\p{Nd}{1,2}\\.\\s+\\p{Lu}.{0,60}[^.,;:]$")
+        private val HEADING = Regex("^(references|bibliography|notes|endnotes|footnotes|works cited|further reading|sources|bibliograf\u00EDa|referencias|notas|r\u00E9f\u00E9rences|bibliographie|\u0627\u0644\u0645\u0631\u0627\u062C\u0639|\u0627\u0644\u0645\u0635\u0627\u062F\u0631)\\s*:?$", RegexOption.IGNORE_CASE)
+        private const val STARS = "*\u2217\u2020\u2021\u00A7\u00B6\u2016"
+        private const val RAISED = "\u00B9\u00B2\u00B3\u2070\u2074-\u2079"
+        // brackets either way round: in Arabic some PDFs hold them mirrored
+        private val SIGN = Regex("^\\s*[()\\[\\]]?(\\p{Nd}{1,3}|[$RAISED]{1,3}|[$STARS]{1,4}|[a-z])[()\\[\\].]?\\s*$")
+        /** A line that begins like a note: its number (not "3.5" or "1997"), star or letter, then words. */
+        private val NOTE = Regex("^\\s*[()\\[\\]]?(?:(\\p{Nd}{1,3}(?![\\p{Nd}%])|[$RAISED]{1,3}|[$STARS]{1,4})[()\\[\\].]?(?![\\p{Nd},])\\s*|([a-z])[)\\].]?\\s+)(?=\\S)")
+        private val YEAR = setOf(0, 4)
+        private val ADDRESS_END = Regex("(https?://|www\\.)\\S+$")
         private const val HYPHENS = "-\u00AD\u2010"
         private const val TALL = "bdfhklt()[]{}|/\\\"'\u201C\u201D\u2018\u2019!?&%$#@"
         private const val ALEFS = "\u0627\u0623\u0625\u0622\u0671\u0644\u0643\u06A9\u0637\u0638"
@@ -148,6 +169,7 @@ class PdfFlow(private val pages: PdfPages) {
     private val lineCache = Lru<List<PdfLine>>(160)
     private val blockCache = Lru<List<FlowBlock>>(120)
     private val plainCache = Lru<List<FlowBlock>>(80)
+    private val noteCache = Lru<Notes>(160)
     private val starts = HashMap<Int, Int>()
 
     private fun lines(p: Int) = lineCache.getOrPut(p) { pages.lines(p) }
@@ -283,21 +305,34 @@ class PdfFlow(private val pages: PdfPages) {
         val pictures = if (withPictures) pages.pictures(p, all) else emptyList()
         val look = look(p)
         val kept = rightFirst(body(p).filter { x -> pictures.none { inside(x, it) } }, look.size)
-        val rows = ArrayList<Row>()
+        var rows = ArrayList<Row>()
         for (x in kept) {
             val rtl = TextDir.first(x.text) == true
             val m = measure(x, look.tight)
             val s = if (rtl) w - x.r else x.l
             val e = if (rtl) w - x.l else x.r
             val q = rows.lastOrNull()
-            if (q != null && x.t < q.line.b - 1 && x.b > q.line.t + 1 && s - q.e > -look.size * 0.5f && s - q.e < look.size * 1.2f) {
+            // a raised star or number may stand almost clear of its line
+            val near = if (x.text.length <= 3 || q != null && q.line.text.length <= 3) -0.5f else 1f
+            if (q != null && x.t < q.line.b - near && x.b > q.line.t + near && s - q.e > -look.size * 0.5f && s - q.e < look.size * 1.2f) {
                 q.more += x
                 q.close += s - q.e < look.size * 0.14f
                 q.text += (if (q.close.last()) "" else " ") + x.text
                 q.e = max(q.e, e)
             } else rows += Row(x, s, e, m[0], m[1])
         }
-        val out = paragraphs(p, rows, w, look)
+        val notes = footnotes(p, rows, look)
+        noteCache[p] = notes
+        var size = look.size
+        if (notes.rows.isNotEmpty()) {
+            rows = rows.filterTo(ArrayList()) { it !in notes.rows }
+            // where notes fill much of a book, the ordinary text is larger than the usual line
+            val rest = rows.filter { it.text.length >= 12 }.map { it.size }.sorted()
+            if (rest.size >= 5) size = max(size, rest[rest.size / 2])
+        }
+        val out = paragraphs(p, rows, w, Look(size, look.tight))
+        // notes whose number wasn't found in the text open from the end of the page's last paragraph
+        if (notes.list.any { it.at < 0 }) out.lastOrNull { it.kind == FlowBlock.Kind.TEXT }?.let { notes.end = last(it) }
         if (pictures.isNotEmpty()) place(out, pictures, p, h, look, all.isEmpty())
         return out
     }
@@ -325,6 +360,228 @@ class PdfFlow(private val pages: PdfPages) {
     private fun inside(x: PdfLine, f: FloatArray): Boolean {
         val cx = (x.l + x.r) / 2; val cy = (x.t + x.b) / 2
         return cx > f[0] && cx < f[2] && cy > f[1] && cy < f[3]
+    }
+
+    // ---- footnotes ----
+
+    /**
+     * The footnotes of a page. [lead]: the end of a note that began on the page before. [rows]: the
+     * lines all this takes up. [end]: the character the button of the notes without a number follows.
+     */
+    private class Notes(val list: List<FlowNote>, val lead: FlowBlock?, val rows: Set<Row>) {
+        var end = -1
+    }
+
+    private fun notesOf(p: Int): Notes {
+        blocks(p)
+        return noteCache.getOrPut(p) { page(p, false); noteCache[p] ?: Notes(emptyList(), null, emptySet()) }
+    }
+
+    /** The page's character at the end of [b]. */
+    private fun last(b: FlowBlock) = b.runs[b.runs.size - 1] + (b.text.length - b.runs[b.runs.size - 3]) - 1
+
+    private fun footnotes(p: Int, rows: List<Row>, look: Look): Notes {
+        val taken = LinkedHashSet<Row>()
+        val list = ArrayList<FlowNote>()
+        var lead: FlowBlock? = null
+        fun over(a: Row, b: Row) = min(a.right(), b.right()) - max(a.line.l, b.line.l) > min(a.right() - a.line.l, b.right() - b.line.l) * 0.3f
+        fun middle(l: List<Row>): Float {
+            val a = l.filter { it.text.length >= 12 }.ifEmpty { l }.map { it.size }.sorted()
+            return a[a.size / 2]
+        }
+        /** What is printed from [x] down, when that can be notes: small lines under larger ones. */
+        fun from(x: Row, limit: Float): List<Row>? {
+            val low = rows.filter { it !in taken && it.line.t >= x.line.t - 1 && over(it, x) }
+            val above = rows.filter { it !in taken && it.line.t < x.line.t - 1 && over(it, x) }.sortedBy { it.line.t }
+            val long = above.filter { it.text.length >= 12 }
+            if (long.isEmpty()) return null
+            val main = middle(long.takeLast(12))
+            if (middle(low) > main * limit || low.any { it.text.length >= 12 && it.size > main * 1.12f }) return null
+            // a list of sources under its heading is part of the text
+            val over = above.last()
+            if (over.size > main * 1.15f && over.text.any { it.isLetter() } || HEADING.matches(over.text) || NUMBERED_HEAD.matches(over.text)) return null
+            // so is the rest of a list whose beginning was
+            if (above.takeLastWhile { it.text.length < 12 || it.size <= main * 0.97f }.any { mark(it.text) != null }) return null
+            return low
+        }
+        for (x in rows) {
+            if (x in taken) continue
+            val first = mark(x.text) ?: continue
+            val low = from(x, 0.97f) ?: continue
+            // cut it up where the next number, or another sign, begins a line
+            val parts = ArrayList<Pair<String, ArrayList<Row>>>()
+            for (y in low) {
+                val m = mark(y.text)
+                val before = parts.lastOrNull()?.first
+                val next = m != null && (before == null || when {
+                    value(m) != null -> !before[0].isLetterOrDigit() || value(m) == (value(before) ?: -9) + 1
+                    m[0].isLetter() -> before[0].isLetter() && m[0] == before[0] + 1
+                    else -> true
+                })
+                if (next) parts += m!! to arrayListOf(y) else parts.lastOrNull()?.second?.add(y)
+            }
+            val main = rows.filter { it !in taken && it !in low }
+            var after = -1
+            val found = parts.map { (m, r) ->
+                val n = FlowNote(m, noteText(r, m, p))
+                reference(p, main, m, after, look)?.let { n.at = it.first; n.length = it.second; after = it.first }
+                n
+            }
+            // without a number in the text to belong to, only small print with a raised number is a note
+            val known = found.count { it.at >= 0 }
+            if (known > 0 && known * 2 < found.size) continue
+            if (known == 0 && !(from(x, 0.9f) != null && ownRaised(p, x, first))) continue
+            taken += low
+            list += found
+        }
+        // small lines above the first note, or alone at the foot, can go on from the page before
+        if (p > 0) {
+            var cut: Row? = null
+            for (x in rows.asReversed()) {
+                if (x in taken) continue
+                val under = rows.filter { it in taken && over(it, x) }.minOfOrNull { it.line.t }
+                if (under != null && under - x.line.b > x.size * 1.6f) break
+                if (from(x, 0.9f) == null) break
+                cut = x
+            }
+            val run = cut?.let { c -> rows.filter { it !in taken && it.line.t >= c.line.t - 1 && over(it, c) } }
+            if (run != null && mark(run[0].text) == null && CAPTION.matches(run[0].text).not() && open(p - 1)) {
+                lead = noteText(run, "", p)
+                taken += run
+            }
+        }
+        // a page of notes alone has nothing to open them from
+        if (rows.none { it !in taken && it.text.length > 30 }) return Notes(emptyList(), null, emptySet())
+        return Notes(list, lead, taken)
+    }
+
+    private fun Row.right() = more.maxOfOrNull { it.r }?.let { max(it, line.r) } ?: line.r
+
+    /** The last note of page [p] stops in the middle of a sentence. */
+    private fun open(p: Int): Boolean {
+        val n = notesOf(p)
+        val t = n.list.lastOrNull()?.block?.text ?: return false
+        return !SENTENCE_END.containsMatchIn(t) && !ADDRESS_END.containsMatchIn(t)
+    }
+
+    /** The sign a line begins with, if it can be that of a note: a number, a star or dagger, a letter. */
+    private fun mark(s: String): String? {
+        val m = NOTE.find(s) ?: return null
+        return m.groupValues[1].ifEmpty { m.groupValues[2] }
+    }
+
+    private fun digit(c: Char): Int = when (c) {
+        '\u00B9' -> 1
+        '\u00B2' -> 2
+        '\u00B3' -> 3
+        in '\u2070'..'\u2079' -> c - '\u2070'
+        else -> Character.digit(c, 10)
+    }
+
+    private fun printed(c: Char) = if (digit(c) >= 0) '0' + digit(c) else c
+
+    private fun value(m: String): Int? = if (digit(m[0]) < 0) null else m.fold(0) { a, c -> a * 10 + digit(c) }
+
+    /** The lines of a note as one paragraph, without its sign. */
+    private fun noteText(rows: List<Row>, mark: String, p: Int): FlowBlock {
+        val b = FlowBlock(FlowBlock.Kind.TEXT, p)
+        fun take(x: PdfLine, tight: Boolean) {
+            var s = x.text
+            var ch = x.start
+            if (b.text.isEmpty() && b.runs.isEmpty() && mark.isNotEmpty()) {
+                val k = NOTE.find(s)?.value?.length ?: SIGN.find(s)?.value?.length ?: 0
+                s = s.substring(k)
+                ch += k
+                if (s.isEmpty()) return
+            }
+            if (b.text.isEmpty()) b.add(clean(s), p, ch) else put(b, s, p, ch, tight)
+        }
+        for (x in rows) {
+            take(x.line, false)
+            x.more.forEachIndexed { i, m -> take(m, x.close[i]) }
+        }
+        return b
+    }
+
+    /** Where [mark] stands raised in the text of page [p], after character [after]: its place and length. */
+    private fun reference(p: Int, rows: List<Row>, mark: String, after: Int, look: Look): Pair<Int, Int>? {
+        val plain = String(CharArray(mark.length) { printed(mark[it]) })
+        val star = !mark[0].isLetterOrDigit()
+        val best = ArrayList<Pair<Int, Int>>()
+        for (x in rows) for (piece in listOf(x.line) + x.more) {
+            val t = String(CharArray(piece.text.length) { printed(piece.text[it]) })
+            var i = t.indexOf(plain)
+            while (i >= 0) {
+                val z = i + plain.length
+                val ch = piece.start + i
+                val same = { c: Char? -> c != null && (if (star) c == mark[0] else c.isLetterOrDigit()) }
+                val before = t.getOrNull(i - 1)
+                val next = t.getOrNull(z)
+                val special = piece.text[i] != t[i]
+                val framed = before == '(' && next == ')' || before == ')' && next == '(' || before == '[' && next == ']'
+                val ok = if (special) piece.text.getOrNull(z)?.let { it != printed(it) } != true && piece.text.getOrNull(i - 1)?.let { it != printed(it) } != true
+                else if (star) !same(before) && !same(next) && (i > 0 || piece !== x.line)
+                else {
+                    // "10²" is a sum, "1997²" can be a year with a note
+                    var k = i
+                    while (k > 0 && t[k - 1].isDigit()) k--
+                    val near = listOf(i - 1, z).filter { it in t.indices && same(t[it]) }
+                    val up = raised(p, x, piece, (i until z) + near, look)
+                    (up.take(plain.length).all { it } || framed && value(mark) != null) && i - k in YEAR && up.drop(plain.length).none { it }
+                }
+                if (ok) best += if (framed) ch - 1 to plain.length + 2 else ch to plain.length
+                i = t.indexOf(plain, i + 1)
+            }
+        }
+        return best.firstOrNull { it.first > after } ?: best.firstOrNull()
+    }
+
+    /** Whether the characters [at] of [piece], part of [x], stand higher than its line does. */
+    private fun raised(p: Int, x: Row, piece: PdfLine, at: List<Int>, look: Look): List<Boolean> {
+        // the foot of the line itself: a raised number alone on a piece has another
+        val base = if (x.line.text.length > 3) x.base else x.more.maxOfOrNull { it.b }?.let { max(it, x.base) } ?: x.base
+        return pages.boxes(p, at.map { piece.start + it }).map { b ->
+            b != null && b[3] <= base - max(1f, look.size * 0.13f) && b[3] - b[1] < look.size * 0.68f
+        }
+    }
+
+    /** The sign that begins line [x] is raised, or smaller than the words after it. */
+    private fun ownRaised(p: Int, x: Row, mark: String): Boolean {
+        if (digit(mark[0]) >= 0 && !mark[0].isDigit() || !mark[0].isLetterOrDigit()) return true
+        val i = x.text.indexOf(mark[0])
+        val word = x.line.text.indices.firstOrNull { it > i + mark.length - 1 && (x.line.text[it].isUpperCase() || x.line.text[it].isDigit() || x.line.text[it] in TALL) }
+        val at = pages.boxes(p, listOfNotNull(x.line.start + i, word?.let { x.line.start + it } ?: x.more.firstOrNull()?.start))
+        val a = at.getOrNull(0) ?: return false
+        val b = at.getOrNull(1) ?: return false
+        return a[3] < b[3] - 0.9f
+    }
+
+    /** What the note button [n] of page [p] opens: each note's sign and words. */
+    fun notes(p: Int, n: Int): List<Pair<String, String>> {
+        if (p !in 0 until pages.count) return emptyList()
+        val all = notesOf(p).list
+        val some = if (n >= 0) listOfNotNull(all.getOrNull(n)) else all.filter { it.at < 0 }
+        return some.map { x ->
+            var b = x.block
+            if (x === all.last() && p + 1 < pages.count) notesOf(p + 1).lead?.let { b = b.copyOf(); put(b, it.text.toString(), p + 1, 0) }
+            x.mark to b.text.toString()
+        }
+    }
+
+    /** The place in the flowing text for character [ch] of [p]: itself, or the button of the note it is in. */
+    fun shown(p: Int, ch: Int): Pair<Int, Int> {
+        if (p !in 0 until pages.count || ch <= 0) return p to ch
+        fun has(b: FlowBlock) = (b.runs.indices step 3).any { i ->
+            val end = if (i + 3 < b.runs.size) b.runs[i + 3] else b.text.length
+            b.runs[i + 1] == p && ch >= b.runs[i + 2] - (if (i == 0) 6 else 0) && ch < b.runs[i + 2] + end - b.runs[i]
+        }
+        val here = notesOf(p)
+        here.list.firstOrNull { has(it.block) }?.let { return p to if (it.at >= 0) it.at else max(0, here.end) }
+        if (here.lead?.let { has(it) } == true) {
+            val back = notesOf(p - 1)
+            back.list.lastOrNull()?.let { return p - 1 to if (it.at >= 0) it.at else max(0, back.end) }
+        }
+        return p to ch
     }
 
     /** The lines of [p] without running headers, footers and page numbers. */
@@ -594,7 +851,7 @@ class PdfFlow(private val pages: PdfPages) {
                     sb.append(" dir=\"auto\"")
                     source(sb, b)
                     sb.append('>')
-                    escape(sb, b.text)
+                    words(sb, b)
                     sb.append("</").append(tag).append(">\n")
                 }
             }
@@ -605,7 +862,39 @@ class PdfFlow(private val pages: PdfPages) {
 
     private val CSS = "body{font-size:1.1em}p{margin:0 0 .85em}h2{font-size:1.3em;line-height:1.3;margin:1.3em 0 .6em;break-after:avoid;break-inside:avoid}" +
         "body>h2:first-child{margin-top:0}.r{margin:0 0 .35em;font-size:.92em}.c{font-size:.85em;text-align:center;margin:0 0 1.2em}" +
-        ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}"
+        ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}" +
+        // the number stays, unseen, so the count of characters does too; the button is drawn over it
+        ".fn{position:relative;font-size:.5em;line-height:0;vertical-align:.72em;padding:0 .5em;margin:0 .16em;color:transparent !important;text-decoration:none;white-space:nowrap}.fe{padding:0 1em}" +
+        ".fn::after{content:\"?\";position:absolute;left:50%;top:50%;width:1.45em;height:1.45em;margin:-.74em 0 0 -.725em;box-sizing:border-box;border:1px solid;border-radius:50%;" +
+        "color:var(--link);font:600 1.32em/1.4em sans-serif;text-align:center;text-indent:0;pointer-events:none}"
+
+    /** The words of [b], with a small "?" button over the number of each footnote. */
+    private fun words(sb: StringBuilder, b: FlowBlock) {
+        var done = 0
+        val t = b.text
+        for (i in b.runs.indices step 3) {
+            val at = b.runs[i]
+            val p = b.runs[i + 1]
+            val ch = b.runs[i + 2]
+            val end = if (i + 3 < b.runs.size) b.runs[i + 3] else t.length
+            val notes = notesOf(p)
+            for (n in notes.list.filter { it.at >= ch && it.at + it.length <= ch + end - at && it.length > 0 }.sortedBy { it.at }) {
+                val from = at + n.at - ch
+                if (from < done) continue
+                escape(sb, t.subSequence(done, from))
+                done = from + n.length
+                sb.append("<a class=\"fn\" tabindex=\"-1\" href=\"").append(NOTE_LINK).append(p).append('/').append(notes.list.indexOf(n)).append("\">")
+                escape(sb, t.subSequence(from, done))
+                sb.append("</a>")
+            }
+            if (notes.end in ch until ch + end - at) {
+                val upTo = at + notes.end - ch + 1
+                if (upTo > done) { escape(sb, t.subSequence(done, upTo)); done = upTo }
+                sb.append("<a class=\"fn fe\" tabindex=\"-1\" href=\"").append(NOTE_LINK).append(p).append("/-1\"></a>")
+            }
+        }
+        escape(sb, t.subSequence(done, t.length))
+    }
 
     private fun source(sb: StringBuilder, b: FlowBlock) {
         sb.append(" data-m=\"")
@@ -640,6 +929,9 @@ class PdfFlow(private val pages: PdfPages) {
             .append("<path d=\"M1.5 -5.5H5.5V-1.5M5.5 -5.5L1 -1M-1.5 5.5H-5.5V1.5M-5.5 5.5L-1 1\" fill=\"none\" stroke=\"#1E2A22\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></g></svg></a></div>\n")
     }
 }
+
+/** Links from the numbers of footnotes in the flowing text: this, then "page/number of the note there". */
+const val NOTE_LINK = "folio-note:"
 
 /** Links from pictures in the flowing text: this, then "page/l_t_r_b" in tenths of a point. */
 const val PICTURE_LINK = "folio-picture:"

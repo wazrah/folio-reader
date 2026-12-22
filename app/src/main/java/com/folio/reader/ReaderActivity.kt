@@ -13,6 +13,8 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.TextUtils
+import android.text.method.LinkMovementMethod
+import android.text.util.Linkify
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
@@ -27,6 +29,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
@@ -80,6 +83,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     private var markCard: LinearLayout? = null
     private var returnPill: View? = null
     private var viewer: PictureViewer? = null
+    private var noteCard: CalmDialog? = null
 
     private lateinit var notes: BookNotes
     private lateinit var search: BookSearch
@@ -163,6 +167,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         super.onDestroy()
         pwDialog?.dismiss()
         viewer?.dismiss()
+        noteCard?.dismiss()
         pane?.release()
         pane = null
         if (::search.isInitialized) search.release()
@@ -575,8 +580,8 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         font = if (reading.epubFont == 2) 2 else 1
         spacing = reading.epubSpacing
         margins = reading.epubMargins
-        scroll = settings.scrollFor(book)
-        pagesSetting = settings.pagesFor(book)
+        scroll = reading.textScroll
+        pagesSetting = reading.textPages
         rtl = book.rtl
         turnStyle = reading.turnStyle
         paper = look.paper
@@ -706,6 +711,32 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             val bmp = d.renderPart(page, box, scale) ?: return@submit
             runOnUiThread { if (!isDestroyed && viewer === v) v.setPicture(bmp) }
         }
+    }
+
+    override fun onTextNotes(notes: List<Pair<String, String>>) {
+        noteCard?.dismiss()
+        val d = CalmDialog(this, c, sheet = true)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        notes.forEachIndexed { i, (sign, words) ->
+            val title = if (sign.isEmpty()) getString(R.string.footnote) else getString(R.string.footnote_n, sign)
+            list.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = if (i > 0) dp(22) else 0 })
+            list.addView(calmText(words, 16.5f, c.text).apply {
+                setLineSpacing(0f, 1.3f)
+                setPaddingRelative(0, dp(10), 0, 0)
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+                // web addresses open in the browser; the words can be picked
+                autoLinkMask = Linkify.WEB_URLS or Linkify.EMAIL_ADDRESSES
+                setLinkTextColor(c.accent)
+                text = words
+                setTextIsSelectable(true)
+                movementMethod = LinkMovementMethod.getInstance()
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val most = root.height / 2
+        d.add(object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST))
+        }.apply { addView(list) }, 0)
+        noteCard = d.show()
     }
 
     /** The printed page a picture is on, with a button back to the text for a while. */
@@ -1555,11 +1586,6 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(6)
         })
 
-        // the printed pages, or their words laid out again for the screen; kept for this book
-        val asText = pane != null
-        if (doc != null) col.addView(Segmented(this, c, listOf(LineIcon.Kind.PAGE to getString(R.string.view_page), LineIcon.Kind.TEXT to getString(R.string.view_text)), if (asText) 1 else 0) { chooseText(it == 1) },
-            LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
-
         // 01. Page colour
         section(col, getString(R.string.s_page_colour))
         val swatches = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -1583,7 +1609,30 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         col.addView(custom)
         customBox = custom
 
+        // 02. Layout: the printed pages, one under the other, or their words laid out again for the
+        // screen. Kept for this book (the default lives in Settings).
+        section(col, getString(R.string.s_layout))
+        val asText = pane != null
+        col.addView(Segmented(this, c, listOf(
+            LineIcon.Kind.BOOK to getString(R.string.layout_pages),
+            LineIcon.Kind.SCROLL to getString(R.string.layout_continuous),
+            LineIcon.Kind.TEXT to getString(R.string.view_text),
+        ), if (asText) 2 else if (settings.scrollFor(book)) 1 else 0) { chooseLayout(it) })
+
         if (asText) textPanel(col) else pagePanel(col)
+    }
+
+    private fun chooseLayout(i: Int) {
+        if (i == 2) {
+            if (doc == null) rebuildPanelKeepingScroll() else chooseText(true)
+            return
+        }
+        if (settings.scrollFor(book) != (i == 1) || book.scrollOverride == null) {
+            settings.pin(book, scroll = i == 1)
+            Library.save(this, book)
+            reader.setScrollMode(i == 1)
+        }
+        if (pane != null) chooseText(false) else rebuildPanelKeepingScroll()
     }
 
     /** The Custom paper follows its sliders; the text is laid out again once they pause. */
@@ -1595,36 +1644,30 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         if (pane != null) root.postDelayed(restyleSoon, 120)
     }
 
-    /** What Aa offers in Text view: the same as for an EPUB. */
+    /** What Aa offers in Text view: pages as for the printed ones, and the text controls of an EPUB. */
     private fun textPanel(col: LinearLayout) {
-        section(col, getString(R.string.e_s_text))
-        textControls(col, c, reading, publisherFont = false) { restyleText() }
-
-        section(col, getString(R.string.e_s_layout))
-        val columns = LinearLayout(this).apply {
+        // 03. Pages side by side, or no pages at all
+        section(col, getString(R.string.s_side_by_side))
+        val turn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
+            visibility = if (reading.textScroll) View.GONE else View.VISIBLE
         }
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.pages), LineIcon.Kind.SCROLL to getString(R.string.scroll)), if (settings.scrollFor(book)) 1 else 0) {
-            settings.pin(book, scroll = it == 1)
-            Library.save(this, book)
-            reader.setScrollMode(it == 1)
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.scroll)), if (reading.textScroll) 3 else reading.textPages.coerceIn(0, 2)) {
+            reading.textScroll = it == 3
+            if (it < 3) reading.textPages = it
             restyleText()
-            columns.visibility = if (it == 1) View.GONE else View.VISIBLE
+            turn.visibility = if (it == 3) View.GONE else View.VISIBLE
         })
-        col.addView(columns, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        section(columns, getString(R.string.e_s_columns))
-        // Folio (one page with the next peeking in) is for printed pages; the text takes it as Auto
-        val pages = settings.pagesFor(book).let { if (it in 1..2) it else 0 }
-        columns.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two)), pages) {
-            settings.pin(book, pages = it)
-            Library.save(this, book)
-            reader.setPagesSetting(it)
-            restyleText()
-        })
-        columns.addView(note(getString(R.string.columns_note)))
-        section(columns, getString(R.string.e_s_page_turn))
-        columns.addView(turnChoice())
+        col.addView(note(getString(R.string.text_pages_note)))
+
+        // 04. Page turn
+        col.addView(turn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        section(turn, getString(R.string.s_page_turn))
+        turn.addView(turnChoice())
+
+        // 05. Text
+        section(col, getString(R.string.t_s_text))
+        textControls(col, c, reading, publisherFont = false) { restyleText() }
 
         section(col, getString(R.string.e_s_this_book))
         val group = toggleGroup(col)
@@ -1643,20 +1686,11 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     }
 
     private fun pagePanel(col: LinearLayout) {
-        // 02. Layout
-        section(col, getString(R.string.s_layout))
-        // Layout and pages side by side are kept for this book (the default lives in Settings).
         // Pages side by side and the page turn only mean something in Book pages, so they are hidden in continuous scroll.
         val sideBySide = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
         }
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollFor(book)) 1 else 0) {
-            settings.pin(book, scroll = it == 1)
-            Library.save(this, book)
-            reader.setScrollMode(it == 1)
-            sideBySide.visibility = if (it == 1) View.GONE else View.VISIBLE
-        })
 
         // 03. Pages side by side
         col.addView(sideBySide, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

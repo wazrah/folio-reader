@@ -84,6 +84,8 @@ class EpubView(context: Context) : FrameLayout(context) {
         fun onMarkTap(id: String, anchor: RectF) {}
         /** A picture of a PDF's text was tapped: what follows [PICTURE_LINK] in its link. */
         fun onPicture(where: String) {}
+        /** The button of a footnote in a PDF's text was tapped: what follows [NOTE_LINK] in its link. */
+        fun onNote(where: String) {}
         /** Chapter [chapter] takes [screens] screens with the present settings (see [countPages]). */
         fun onCounted(chapter: Int, screens: Int) {}
     }
@@ -152,7 +154,7 @@ window.__folio = (function(){
     var W = c.W, H = c.H;
     st.W = W; st.H = H; st.cols = c.cols; st.scroll = c.scroll; st.paper = c.paper; st.k = false;
     document.documentElement.style.removeProperty('background-color');
-    var s = 'html{background:' + c.paper + ' !important;-webkit-text-size-adjust:100% !important;}';
+    var s = 'html{--link:' + c.link + ';background:' + c.paper + ' !important;-webkit-text-size-adjust:100% !important;}';
     s += 'body{background:transparent !important;}';
     if (!c.fxl) {
       s += 'html,body,*{color:' + c.ink + ' !important;}';
@@ -296,12 +298,13 @@ window.__folio = (function(){
     if (rs) return rs;
     rs = [];
     texts();
-    for (var k = 0; k < tx.n.length; k++) {
+    for (var k = 0, was = null; k < tx.n.length; k++) {
       var e = tx.n[k].parentNode.closest ? tx.n[k].parentNode.closest('[data-m]') : null;
-      if (!e) continue;
-      var m = e.getAttribute('data-m').split(';');
+      if (!e || e === was) continue; // the buttons of footnotes cut a paragraph into several texts
+      was = e;
+      var m = e.getAttribute('data-m').split(';'), len = e.textContent.length;
       for (var i = 0; i < m.length; i++) {
-        var q = m[i].split(','), a = +q[0], z = i + 1 < m.length ? +m[i + 1].split(',')[0] : tx.n[k].data.length;
+        var q = m[i].split(','), a = +q[0], z = i + 1 < m.length ? +m[i + 1].split(',')[0] : len;
         rs.push({o: tx.s[k] + a, n: z - a, p: +q[1], c: +q[2]});
       }
     }
@@ -439,6 +442,16 @@ window.__folio = (function(){
   function linkAt(x, y){
     var e = document.elementFromPoint(x, y);
     while (e && !(e.tagName && e.tagName.toLowerCase() === 'a' && (e.getAttribute('href') || e.getAttribute('xlink:href')))) e = e.parentElement;
+    if (!e) {
+      // the button of a footnote is small, so a tap close by counts too
+      var f = document.querySelectorAll('a.fn'), best = 16;
+      for (var i = 0; i < f.length; i++) {
+        var r = f[i].getClientRects()[0];
+        if (!r) continue;
+        var d = Math.hypot(Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0));
+        if (d < best) { best = d; e = f[i]; }
+      }
+    }
     if (!e) return '';
     if (typeof e.href === 'string') return e.href;
     try { return new URL(e.getAttribute('href') || e.getAttribute('xlink:href'), document.baseURI).href; } catch (x) { return ''; }
@@ -1447,6 +1460,8 @@ window.__folio = (function(){
         val u = Uri.parse(href)
         if (href.startsWith(PICTURE_LINK)) {
             listener?.onPicture(href.removePrefix(PICTURE_LINK))
+        } else if (href.startsWith(NOTE_LINK)) {
+            listener?.onNote(href.removePrefix(NOTE_LINK))
         } else if (u.host == HOST) {
             val path = EpubBook.normalize(u.path ?: "")
             val anchor = u.fragment

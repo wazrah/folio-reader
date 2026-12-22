@@ -4,6 +4,22 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.1 (2026-12-22)
+
+### Added
+- **Footnotes open with a tap in Text.** The small print at the foot of a PDF page no longer runs into
+  the reading. A small **?** stands where the footnote's number was; tap it and the note slides up from
+  the bottom, with its number and working web links. A note that runs on to the next page is put back
+  together, and notes whose number can't be found in the text open from the end of that page's last
+  paragraph. A search result inside a footnote takes you to its **?**.
+
+### Changed
+- **Text sits beside the other layouts.** In **Aa**, Layout now has three choices in one row: **Book
+  pages**, **Continuous** and **Text**. The Page and Text switch at the top is gone.
+- **One or two pages in Text.** Text has the same "Pages side by side" choice as the printed pages:
+  Auto, One or Two, and also Scroll for one long page. Each book remembers it apart from the choice for
+  its printed pages.
+
 ## 1.9.0 (2026-12-21)
 
 ### Added

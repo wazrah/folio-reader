@@ -41,14 +41,15 @@ phone.
 - Even and odd pages are measured separately, so a printed book's gutter doesn't waste space.
 
 ### PDFs as text
-- **Page or Text:** a switch at the top of the "Aa" sheet shows the words of a PDF laid out again for
-  the screen, at your text size, font, spacing and margins: one column folded, two unfolded.
+- **Text,** next to Book pages and Continuous in "Aa", shows the words of a PDF laid out again for the
+  screen, at your text size, font, spacing and margins: one or two pages side by side, or one long page.
 - Paragraphs are put back together, and running headers, footers and page numbers are left out.
 - **Photos and charts** sit in the text, scaled down. The round button on the corner enlarges them.
+- **Footnotes** stay out of the reading. A small **?** stands where the number was; tap it to read the note.
 - **Two page numberings:** the text has its own pages, with the real PDF page beside them. Tap the
   number to switch which one leads. The page selector takes either.
-- Switching between Page and Text stays at the same words, and each book remembers its view.
-- Tables and forms read better in Page, and scanned PDFs have no words to lay out.
+- Switching between Book pages and Text stays at the same words, and each book remembers its view.
+- Tables and forms read better in Book pages, and scanned PDFs have no words to lay out.
 
 ### Locked PDFs open straight away
 - Password-protected PDFs, including AES-256.

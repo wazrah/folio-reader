@@ -480,6 +480,21 @@ class PdfDoc private constructor(
         }
     }
 
+    /** Render thread only. The boxes of single characters of [page]'s text (page points). */
+    fun boxes(page: Int, chars: List<Int>): List<FloatArray?> {
+        if (closing || chars.isEmpty() || page !in 0 until pageCount) return chars.map { null }
+        readyText()
+        return try {
+            renderer.openPage(page).use { pg ->
+                val t = textOf(page, pg)
+                chars.map { if (it in t.text.indices) box(pg, t.number(it)) else null }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "boxes failed p=$page", e)
+            chars.map { null }
+        }
+    }
+
     /** Render thread only. Where the pictures on [page] are (page points), [words] being its lines. */
     fun pictures(page: Int, words: List<PdfLine>): List<FloatArray> {
         val bmp = try { renderWhole(page, 400) } catch (e: Throwable) { null } ?: return emptyList()

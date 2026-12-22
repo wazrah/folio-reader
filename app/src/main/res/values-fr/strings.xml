@@ -337,11 +337,16 @@
     <string name="layouts_reset">Tous les livres suivent les réglages par défaut.</string>
 
     <!-- a PDF as flowing text (Text in Aa): text pages are the screens of the text, PDF pages the printed ones -->
-    <string name="view_page">Page</string>
+    <string name="layout_pages">Pages</string>
+    <string name="layout_continuous">Continu</string>
+    <string name="t_s_text">05.  Texte</string>
+    <string name="footnote">Note de bas de page</string>
+    <string name="footnote_n">Note de bas de page %1$s</string>
+    <string name="text_pages_note">Auto affiche deux pages quand le téléphone est déplié et une quand il est plié. Défiler met le texte sur une seule longue page.</string>
     <string name="view_text">Texte</string>
-    <string name="pdf_text_note">Police, interligne et marges du texte. Les tableaux et les formulaires se lisent mieux en Page.</string>
+    <string name="pdf_text_note">Police, interligne et marges du texte. Les tableaux et les formulaires se lisent mieux en Pages.</string>
     <string name="no_pdf_text_title">Pas de texte dans ce PDF</string>
-    <string name="no_pdf_text_body">Ses pages semblent être des images numérisées : il n’y a pas de mots à remettre en page. Il reste en Page.</string>
+    <string name="no_pdf_text_body">Ses pages semblent être des images numérisées : il n’y a pas de mots à remettre en page. Il reste en pages imprimées.</string>
     <string name="text_page_of">Page de texte %1$,d sur %2$,d</string>
     <string name="text_pages_of">Pages de texte %1$,d–%2$,d sur %3$,d</string>
     <string name="text_page_about">Page de texte %1$,d sur ~%2$,d</string>
