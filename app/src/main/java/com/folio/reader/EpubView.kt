@@ -150,7 +150,8 @@ window.__folio = (function(){
   function apply(c){
     // Size comes from Android: innerWidth/innerHeight inflate once columns overflow sideways.
     var W = c.W, H = c.H;
-    st.W = W; st.H = H; st.cols = c.cols; st.scroll = c.scroll;
+    st.W = W; st.H = H; st.cols = c.cols; st.scroll = c.scroll; st.paper = c.paper; st.k = false;
+    document.documentElement.style.removeProperty('background-color');
     var s = 'html{background:' + c.paper + ' !important;-webkit-text-size-adjust:100% !important;}';
     s += 'body{background:transparent !important;}';
     if (!c.fxl) {
@@ -211,6 +212,14 @@ window.__folio = (function(){
     return [pages, document.getElementsByTagName('parsererror').length, dh, st.H, st.W, st.rtl ? 1 : 0];
   }
   function go(p, o){ scroller().scrollLeft = st.rtl ? -p * st.W : p * st.W; st.p = p; return where(o); }
+  // A change over the whole screen that nobody can see (the paper one step lighter or darker in its
+  // last colour part): makes the engine draw the page anew.
+  function fresh(){
+    st.k = !st.k;
+    var v = parseInt(st.paper.slice(1), 16), n = st.k ? ((v & 255) ? v - 1 : v + 1) : v;
+    document.documentElement.style.setProperty('background-color', '#' + ('00000' + n.toString(16)).slice(-6), 'important');
+    return 1;
+  }
   function scrollFrac(f){ window.scrollTo(0, f * document.documentElement.scrollHeight); return 1; }
   // ---- the place being read: how many characters into the chapter's text the first word on screen is.
   // The same words have the same number however the chapter is laid out, so it survives folding,
@@ -636,7 +645,7 @@ window.__folio = (function(){
     return [textOf(r), rs ? s.right : s.left, s.top, s.bottom, re ? e.left : e.right, e.top, e.bottom];
   }
   return {where: where, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
-    apply: apply, info: info, go: go, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
+    apply: apply, info: info, go: go, fresh: fresh, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
     pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
 """
@@ -1367,6 +1376,11 @@ window.__folio = (function(){
         queuedBack = 0
     }
 
+    /**
+     * The page as it is on screen. Taking it counts for the WebView as having shown its latest
+     * change, which it then never puts on the screen itself: so afterwards the page is made to
+     * draw once more.
+     */
     private fun capture(): Bitmap? {
         val w = web.width
         val h = web.height
@@ -1379,6 +1393,7 @@ window.__folio = (function(){
             web.draw(c)
             c.translate(web.scrollX.toFloat(), web.scrollY.toFloat())
             drawRibbons(c)
+            web.evaluateJavascript("__folio.fresh()", null)
             b
         } catch (e: Throwable) {
             null
