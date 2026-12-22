@@ -85,9 +85,9 @@ class FlowNote(val mark: String, val block: FlowBlock) {
     var length = 0
 }
 
-/** A paragraph, heading, table row, caption or picture of the flowing text. */
+/** A paragraph, heading, table row, line of a table of contents, caption or picture of the flowing text. */
 class FlowBlock(val kind: Kind, val page: Int) {
-    enum class Kind { TEXT, HEAD, ROW, CAPTION, PICTURE }
+    enum class Kind { TEXT, HEAD, ROW, CONTENTS, CAPTION, PICTURE }
 
     val text = StringBuilder()
     /**
@@ -104,6 +104,8 @@ class FlowBlock(val kind: Kind, val page: Int) {
     var indents = false
     /** Room left at the end of the last line, in letter heights. */
     var room = 0f
+    /** A line of a table of contents: how far it is set in, in letter heights. */
+    var level = 0f
 
     fun add(s: String, page: Int, ch: Int) {
         if (s.isEmpty()) return
@@ -113,7 +115,7 @@ class FlowBlock(val kind: Kind, val page: Int) {
 
     fun copyOf(k: Kind = kind): FlowBlock = FlowBlock(k, page).also {
         it.text.append(text); it.runs += runs; it.box = box; it.size = size
-        it.fresh = fresh; it.indents = indents; it.room = room
+        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level
     }
 }
 
@@ -150,6 +152,9 @@ class PdfFlow(private val pages: PdfPages) {
         private val NOTE = Regex("^\\s*[()\\[\\]]?(?:(\\p{Nd}{1,3}(?![\\p{Nd}%])|[$RAISED]{1,3}|[$STARS]{1,4})[()\\[\\].]?(?![\\p{Nd},])\\s*|([a-z])[)\\].]?\\s+)(?=\\S)")
         private val YEAR = setOf(0, 4)
         private val ADDRESS_END = Regex("(https?://|www\\.)\\S+$")
+        private const val DOTS = "[.\u2026\u00B7\u2024\u2027]"
+        /** "Introduction ........ 12": words, a row of dots, and usually a page number. */
+        private val CONTENTS = Regex("^(.*?)\\s*((?:$DOTS\\s{0,2}){3,})\\s*((?:\\p{Lu}{1,3}[-\u2013.]?)?(?:\\p{Nd}{1,5}|[ivxlc]{1,8}|[IVXLC]{1,8})(?:\\s?[-\u2013,]\\s?\\p{Nd}{1,5})*)?\\s*$")
         private const val HYPHENS = "-\u00AD\u2010"
         private const val TALL = "bdfhklt()[]{}|/\\\"'\u201C\u201D\u2018\u2019!?&%$#@"
         private const val ALEFS = "\u0627\u0623\u0625\u0622\u0671\u0644\u0643\u06A9\u0637\u0638"
@@ -312,9 +317,12 @@ class PdfFlow(private val pages: PdfPages) {
             val s = if (rtl) w - x.r else x.l
             val e = if (rtl) w - x.l else x.r
             val q = rows.lastOrNull()
-            // a raised star or number may stand almost clear of its line
-            val near = if (x.text.length <= 3 || q != null && q.line.text.length <= 3) -0.5f else 1f
-            if (q != null && x.t < q.line.b - near && x.b > q.line.t + near && s - q.e > -look.size * 0.5f && s - q.e < look.size * 1.2f) {
+            // a raised star or number may stand almost clear of its line, and so do dots alone
+            val dots = q != null && (dotted(x.text) || dotted(q.text))
+            val near = if (dots) -1.5f else if (x.text.length <= 3 || q != null && q.line.text.length <= 3) -0.5f else 1f
+            val top = if (dots) q!!.top() else q?.line?.t ?: 0f
+            val foot = if (dots) q!!.foot() else q?.line?.b ?: 0f
+            if (q != null && x.t < foot - near && x.b > top + near && s - q.e > -look.size * 0.5f && s - q.e < look.size * (if (dots) 4f else 1.2f)) {
                 q.more += x
                 q.close += s - q.e < look.size * 0.14f
                 q.text += (if (q.close.last()) "" else " ") + x.text
@@ -384,6 +392,7 @@ class PdfFlow(private val pages: PdfPages) {
         val taken = LinkedHashSet<Row>()
         val list = ArrayList<FlowNote>()
         var lead: FlowBlock? = null
+        if (rows.count { contents(it.text, false) } >= 3) return Notes(list, lead, taken)
         fun over(a: Row, b: Row) = min(a.right(), b.right()) - max(a.line.l, b.line.l) > min(a.right() - a.line.l, b.right() - b.line.l) * 0.3f
         fun middle(l: List<Row>): Float {
             val a = l.filter { it.text.length >= 12 }.ifEmpty { l }.map { it.size }.sorted()
@@ -453,6 +462,25 @@ class PdfFlow(private val pages: PdfPages) {
         // a page of notes alone has nothing to open them from
         if (rows.none { it !in taken && it.text.length > 30 }) return Notes(emptyList(), null, emptySet())
         return Notes(list, lead, taken)
+    }
+
+    private fun Row.top() = min(line.t, more.minOfOrNull { it.t } ?: line.t)
+    private fun Row.foot() = max(line.b, more.maxOfOrNull { it.b } ?: line.b)
+
+    /** Begins or ends with a row of dots, as in a table of contents. */
+    private fun dotted(s: String): Boolean = dots(s) >= 4 || dots(s.reversed()) >= 4
+
+    private fun dots(s: String): Int {
+        var n = 0
+        for (c in s) if (c in ".\u00B7\u2024\u2027") n++ else if (c == '\u2026') n += 3 else if (c != ' ') break
+        return n
+    }
+
+    /** Whether [s] is a line of a table of contents, or a line of dots to write on. [many]: there are others on the page. */
+    private fun contents(s: String, many: Boolean): Boolean {
+        val m = CONTENTS.find(s) ?: return false
+        val n = dots(m.groupValues[2])
+        return if (m.groupValues[3].isEmpty()) n >= 8 else n >= (if (many) 3 else 5)
     }
 
     private fun Row.right() = more.maxOfOrNull { it.r }?.let { max(it, line.r) } ?: line.r
@@ -599,7 +627,9 @@ class PdfFlow(private val pages: PdfPages) {
         }
         return here.filter { x ->
             val e = edge(x, h)
-            e == 0 || !(PAGE_NUMBER.matches(x.text) || (seen[e.toString() + plainKey(x.text)] ?: 0) >= 2)
+            // the last lines of a table of contents, and their page numbers
+            val listed = dotted(x.text) || CONTENTS.matches(x.text) || here.any { it !== x && it.b > x.t - 1 && it.t < x.b + 1 && dotted(it.text) }
+            e == 0 || listed || !(PAGE_NUMBER.matches(x.text) || (seen[e.toString() + plainKey(x.text)] ?: 0) >= 2)
         }
     }
 
@@ -641,7 +671,7 @@ class PdfFlow(private val pages: PdfPages) {
     /** The size of the ordinary text around page [p], and which way of measuring it fits this PDF. */
     private fun look(p: Int): Look {
         val near = ArrayList<PdfLine>()
-        for (q in max(0, p - AROUND)..min(pages.count - 1, p + AROUND)) near += lines(q).filter { it.text.length >= 12 }
+        for (q in max(0, p - AROUND)..min(pages.count - 1, p + AROUND)) near += lines(q).filter { it.text.length >= 12 && it.text.count { c -> c.isLetterOrDigit() } * 3 > it.text.length }
         if (near.isEmpty()) near += lines(p)
         if (near.isEmpty()) return Look(10f, true)
         fun mid(tight: Boolean): FloatArray {
@@ -693,10 +723,31 @@ class PdfFlow(private val pages: PdfPages) {
             !(x.text.first().isLowerCase() && (x.text.length > 40 || SENTENCE_END.containsMatchIn(x.text))) ||
             x.size > body * 1.06f && FIRST_HEAD.matches(x.text)
 
+        val many = rows.count { contents(it.text, false) } >= 3
+        val listed = rows.filter { contents(it.text, many) }
+        val edge = listed.minOfOrNull { it.s } ?: 0f
+
         var prev: Row? = null
         var open: FlowBlock? = null // the paragraph the last line went into
         for (x in rows) {
             val q = prev
+            if (x in listed) {
+                // its words may have begun on the line before
+                val d = if (q != null) x.base - q.base else 0f
+                val on = q != null && many && open?.kind == FlowBlock.Kind.TEXT && d > body * 0.4f && d < step * 1.4f && q.e - q.s > w * 0.45f && x.s > q.s - body * 0.5f && alike(x.size, q.size)
+                val b = if (on) out.removeAt(out.size - 1).copyOf(FlowBlock.Kind.CONTENTS) else FlowBlock(FlowBlock.Kind.CONTENTS, p)
+                if (on) put(b, x.line.text, p, x.line.start) else {
+                    b.box = floatArrayOf(x.line.l, x.line.t, x.line.r, x.line.b)
+                    b.size = x.size
+                    b.add(clean(x.line.text), p, x.line.start)
+                }
+                b.level = (((if (on) q!!.s else x.s) - edge) / body).coerceIn(0f, 8f)
+                x.more.forEachIndexed { i, m -> put(b, m.text, p, m.start, x.close[i]) }
+                out += b
+                prev = null
+                open = null
+                continue
+            }
             val row = x.line.gap > x.size * 2.5f
             var join = false
             var tightJoin = false
@@ -843,6 +894,7 @@ class PdfFlow(private val pages: PdfPages) {
         for (b in list) {
             when (b.kind) {
                 FlowBlock.Kind.PICTURE -> picture(sb, b, n++)
+                FlowBlock.Kind.CONTENTS -> contents(sb, b)
                 else -> {
                     val tag = if (b.kind == FlowBlock.Kind.HEAD) "h2" else "p"
                     sb.append('<').append(tag)
@@ -863,6 +915,9 @@ class PdfFlow(private val pages: PdfPages) {
     private val CSS = "body{font-size:1.1em}p{margin:0 0 .85em}h2{font-size:1.3em;line-height:1.3;margin:1.3em 0 .6em;break-after:avoid;break-inside:avoid}" +
         "body>h2:first-child{margin-top:0}.r{margin:0 0 .35em;font-size:.92em}.c{font-size:.85em;text-align:center;margin:0 0 1.2em}" +
         ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}" +
+        ".t{display:flex;align-items:flex-end;margin:0 0 .3em;break-inside:avoid}.t span{min-width:0}.t .n{flex:none;padding-inline-start:.4em}" +
+        ".t .d{flex:1 1 1.6em;min-width:1.6em;position:relative;overflow:hidden;margin-inline-start:.4em}.t i{font-size:0}" +
+        ".t .d::after{content:\"${".".repeat(300)}\";position:absolute;bottom:0;inset-inline-end:0;white-space:nowrap;letter-spacing:.14em;opacity:.55}" +
         // the number stays, unseen, so the count of characters does too; the button is drawn over it
         ".fn{position:relative;font-size:.5em;line-height:0;vertical-align:.72em;padding:0 .5em;margin:0 .16em;color:transparent !important;text-decoration:none;white-space:nowrap}.fe{padding:0 1em}" +
         ".fn::after{content:\"?\";position:absolute;left:50%;top:50%;width:1.45em;height:1.45em;margin:-.74em 0 0 -.725em;box-sizing:border-box;border:1px solid;border-radius:50%;" +
@@ -894,6 +949,26 @@ class PdfFlow(private val pages: PdfPages) {
             }
         }
         escape(sb, t.subSequence(done, t.length))
+    }
+
+    /**
+     * A line of a table of contents: as many dots as fit between the words and the page number.
+     * The dots of the PDF stay in it without a size, so the count of characters stays right.
+     */
+    private fun contents(sb: StringBuilder, b: FlowBlock) {
+        val m = CONTENTS.find(b.text)
+        val dots = m?.groups?.get(2)?.range
+        sb.append("<p class=\"t\" dir=\"auto\"")
+        if (b.level >= 0.5f) sb.append(" style=\"padding-inline-start:").append(Math.round(b.level * 7) / 10f).append("em\"")
+        source(sb, b)
+        sb.append('>')
+        if (dots == null) escape(sb, b.text) else {
+            val end = if (m.groupValues[3].isEmpty()) b.text.length else m.groups[3]!!.range.first
+            if (dots.first > 0) { sb.append("<span>"); escape(sb, b.text.subSequence(0, dots.first)); sb.append("</span>") }
+            sb.append("<span class=\"d\"><i>"); escape(sb, b.text.subSequence(dots.first, end)); sb.append("</i></span>")
+            if (end < b.text.length) { sb.append("<span class=\"n\">"); escape(sb, b.text.subSequence(end, b.text.length)); sb.append("</span>") }
+        }
+        sb.append("</p>\n")
     }
 
     private fun source(sb: StringBuilder, b: FlowBlock) {

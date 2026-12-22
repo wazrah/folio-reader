@@ -46,6 +46,7 @@ phone.
 - Paragraphs are put back together, and running headers, footers and page numbers are left out.
 - **Photos and charts** sit in the text, scaled down. The round button on the corner enlarges them.
 - **Footnotes** stay out of the reading. A small **?** stands where the number was; tap it to read the note.
+- **Contents pages** keep one entry to a line, with the dots cut to fit and the page number at the end.
 - **Two page numberings:** the text has its own pages, with the real PDF page beside them. Tap the
   number to switch which one leads. The page selector takes either.
 - Switching between Book pages and Text stays at the same words, and each book remembers its view.

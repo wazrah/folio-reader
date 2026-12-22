@@ -4,6 +4,13 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.2 (2026-12-22)
+
+### Fixed
+- **Contents and index pages in Text.** Each entry now has its words on the left, as many dots as fit,
+  and its page number at the end of the line. The long rows of dots used to spill over two or three
+  lines. Entries under a chapter stay set in, and a title printed on two lines is put back together.
+
 ## 1.9.1 (2026-12-22)
 
 ### Added
