@@ -324,6 +324,12 @@ class PdfFlow(private val pages: PdfPages) {
         var all = lines(p).map { apart(p, it, look.size, 1.1f, 0.8f) }
         // on a page with such lines, those with smaller gaps are worth a look too
         if (all.indices.count { all[it] !== lines(p)[it] } >= 2) all = all.map { apart(p, it, look.size, 0.92f, -2f) }
+        // a long line hides its gap: look where two others of the same column have theirs
+        val gaps = all.indices.filter { all[it] !== lines(p)[it] }.map { all[it].rects }
+        all = all.map { x ->
+            val at = x.rects.singleOrNull()
+            if (at != null && gaps.count { abs(it[0][0] - at[0]) < 2.6f && it[0][2] < it[1][0] && it[1][0] < at[2] && it[1][0] - it[0][2] < w * 0.2f } >= 2) apart(p, x, look.size, 0f, -1000f) else x
+        }
         val pictures = if (withPictures) pages.pictures(p, all).map { if (it.size > 4) whole(it, all, look.size, h) else it } else emptyList()
         val held = body(p).mapTo(HashSet()) { it.start }
         val kept = rightFirst(all.filter { it.start in held }.filter { x -> pictures.none { inside(x, it) } }, look.size)
@@ -643,9 +649,15 @@ class PdfFlow(private val pages: PdfPages) {
         val here = lines(p)
         if (here.none { edge(it, h) != 0 }) return here
         val seen = HashMap<String, Int>()
+        // a longer line at the very same place, such as who the copy was sold to: once more is enough
+        val same = HashSet<PdfLine>()
         for (q in max(0, p - AROUND)..min(pages.count - 1, p + AROUND)) {
             if (q == p) continue
             val hq = pages.height(q)
+            for (x in here) if (edge(x, h) != 0 && x !in same) {
+                val key = plainKey(x.text)
+                if (key.length >= 8 && lines(q).any { edge(it, hq) == edge(x, h) && abs(it.t - x.t) < 1.5f && abs(it.b - x.b) < 1.5f && plainKey(it.text) == key }) same += x
+            }
             lines(q).mapNotNull { x -> edge(x, hq).takeIf { it != 0 }?.let { it.toString() + plainKey(x.text) } }
                 .toSet().forEach { seen[it] = (seen[it] ?: 0) + 1 }
         }
@@ -653,7 +665,7 @@ class PdfFlow(private val pages: PdfPages) {
             val e = edge(x, h)
             // the last lines of a table of contents, and their page numbers
             val listed = dotted(x.text) || CONTENTS.matches(x.text) || here.any { it !== x && it.b > x.t - 1 && it.t < x.b + 1 && dotted(it.text) }
-            e == 0 || listed || !(PAGE_NUMBER.matches(x.text) || (seen[e.toString() + plainKey(x.text)] ?: 0) >= 2)
+            e == 0 || listed || !(PAGE_NUMBER.matches(x.text) || x in same || (seen[e.toString() + plainKey(x.text)] ?: 0) >= 2)
         }
     }
 
@@ -797,10 +809,11 @@ class PdfFlow(private val pages: PdfPages) {
         val hanging = inside > rows.size / 2 && b > a
         val indents = !hanging && a > 0
         fun begins(x: Row) = if (hanging) !setIn(x) else setIn(x)
+        val titles = titles(rows, body, step)
         fun head(x: Row) = x.size > body * 1.18f && x.text.any { it.isLetter() } &&
             // the end of a sentence that only looks larger: boxes in whole points are that rough
             !(x.text.first().isLowerCase() && (x.text.length > 40 || SENTENCE_END.containsMatchIn(x.text))) ||
-            x.size > body * 1.06f && FIRST_HEAD.matches(x.text)
+            x.size > body * 1.06f && FIRST_HEAD.matches(x.text) || x in titles
 
         val numbered = plainContents(rows)
         val pairs = glossaries(p, rows, w, body, step) { it in numbered || contents(it.text, true) || head(it) && it.line.gap < body }
@@ -976,6 +989,26 @@ class PdfFlow(private val pages: PdfPages) {
         return out
     }
 
+    /**
+     * Titles only a little larger than the text. A letter's height, in whole points, can't tell
+     * them for sure, but such a line stands alone and is also wider than its words need in the text.
+     */
+    private fun titles(rows: List<Row>, body: Float, step: Float): Set<Row> {
+        fun room(x: Row) = (x.right() - x.line.l) / x.text.fold(0f) { a, c -> a + if (c in SLIM) 0.27f else if (c in "MWmw") 0.8f else if (c.isUpperCase()) 0.66f else 0.47f }
+        val full = rows.filter { it.text.length >= 25 && it.line.gap < body }.map { room(it) }.sorted()
+        if (full.size < 3) return emptySet()
+        val usual = full[full.size / 2]
+        return rows.indices.filter { i ->
+            val x = rows[i]
+            val t = x.text
+            val below = rows.getOrNull(i + 1)?.let { it.base - x.base } ?: 0f
+            val above = if (i == 0) step * 2 else x.base - rows[i - 1].base
+            t.length in 3..60 && t.count { it.isLetter() } * 3 > t.length * 2 && (t[0].isUpperCase() || t[0].isDigit()) && t.last() !in ".,;:-\u2010" &&
+                x.line.gap < body && below > step * 1.15f && (above > step * 1.35f || above < -body) &&
+                x.size > body * 1.04f && room(x) > usual * 1.1f
+        }.mapTo(HashSet()) { rows[it] }
+    }
+
     /** The parts of a line with wide gaps in it, such as a row of a table: where each begins and ends. */
     private fun cells(p: Int, x: Row, gap: Float = x.size * 1.6f): List<IntRange> {
         val t = x.line.text
@@ -1049,7 +1082,8 @@ class PdfFlow(private val pages: PdfPages) {
         val shapes = ArrayList<Float>()
         var i = 0
         while (i < rows.size) {
-            val two = all[i]
+            // (the meaning may come before its word)
+            val two = all[i].sortedBy { it.l }
             if (two.size != 2 || two[1].l < two[0].r) { i++; continue }
             val a = two[0].l
             val b = two[1].l
@@ -1098,9 +1132,14 @@ class PdfFlow(private val pages: PdfPages) {
         for (k in 0 until out.size - 1) {
             val f = out[k + 1]
             val at = f.words.firstOrNull() ?: continue
-            val n = out[k].meaning.indexOfFirst { it.mid > at.mid - step * 0.3f }
+            val told = out[k].meaning
+            var n = told.indexOfFirst { it.mid > at.mid - step * 0.3f }
             if (n < 0 || at.t < (out[k].words.firstOrNull()?.t ?: 0f)) continue
-            val move = out[k].meaning.subList(n, out[k].meaning.size).toList()
+            // the word may stand halfway down: then more lines above it are its own, up to a wider gap
+            fun off(m: Int) = abs((told[m].t + told.last().b) / 2 - at.mid)
+            val top = (min(n, if (out[k].words.isEmpty()) 0 else 1)..n).minBy { off(it) }
+            if (top < n && off(top) < off(n) - step * 0.2f && (top == 0 || told[top].mid - told[top - 1].mid > (told[n].mid - told[top].mid) / (n - top) * 1.12f)) n = top
+            val move = told.subList(n, told.size).toList()
             repeat(move.size) { out[k].meaning.removeAt(out[k].meaning.size - 1) }
             f.meaning.addAll(0, move)
         }

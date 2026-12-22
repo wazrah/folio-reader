@@ -4,6 +4,16 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.6 (2026-12-22)
+
+### Fixed
+- **Glossaries with long meanings in Text.** A word whose meaning fills the whole line no longer falls
+  out of its list, and the first line of a long meaning no longer lands with the word above it. The first entries of a list no longer turn into headings.
+- **Titles only a little larger than the text** show as headings, also where they stand over a list of
+  names or a short section.
+- **Lines repeated at the edge of a page,** such as who a copy was sold to, are left out of Text also in
+  short PDFs and where only some pages carry them.
+
 ## 1.9.5 (2026-12-22)
 
 ### Fixed
