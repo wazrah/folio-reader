@@ -4,6 +4,22 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.3 (2026-12-22)
+
+### Added
+- **Tables in Text look as they do on the page.** A table is shown whole, as printed, scaled down to the
+  width of the text. The round button under it opens it on the whole screen, where you can pinch to look
+  closer. It takes the colour of your paper, and on dark paper its words turn light. Tables are found
+  with or without lines around their cells. A search result or bookmark inside one takes you to it.
+
+### Fixed
+- **Lists printed in columns stay in columns in Text.** Names or words printed side by side used to come
+  out one to a line, or run together as a paragraph. They now stand in as many columns as fit, in the
+  order they are read on the page.
+- **Contents pages without dots** keep each entry on its own line too, with its page number at the end.
+- **The three dots on the picked-text card** opened a sheet that showed only the words you picked. Share,
+  Search the web and the actions of your other apps were pushed off the screen.
+
 ## 1.9.2 (2026-12-22)
 
 ### Fixed

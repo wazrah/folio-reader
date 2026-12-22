@@ -50,7 +50,9 @@ phone.
 - **Two page numberings:** the text has its own pages, with the real PDF page beside them. Tap the
   number to switch which one leads. The page selector takes either.
 - Switching between Book pages and Text stays at the same words, and each book remembers its view.
-- Tables and forms read better in Book pages, and scanned PDFs have no words to lay out.
+- **Tables** show as printed, scaled to the width of the text and in the colour of your paper; the
+  round button under one opens it on the whole screen. Lists printed in columns stay in columns.
+- Forms read better in Book pages, and scanned PDFs have no words to lay out.
 
 ### Locked PDFs open straight away
 - Password-protected PDFs, including AES-256.

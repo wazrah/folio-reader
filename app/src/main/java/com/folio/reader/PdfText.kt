@@ -57,7 +57,7 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
     private fun picture(where: String): InputStream? {
         val (page, box) = parse(where) ?: return null
         // sharp at the size it has in the text, on any phone
-        val scale = min(4f, 800f / max(box[2] - box[0], box[3] - box[1]))
+        val scale = min(4f, 1200f / max(box[2] - box[0], box[3] - box[1]))
         val bmp = doc.call { doc.renderPart(page, box, scale) } ?: return null
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
@@ -99,7 +99,7 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
 object PageCounts {
     private const val KEEP = 6
     /** Goes up when [PdfFlow] or the page's styles change enough to move words to other pages. */
-    private const val VERSION = 3
+    private const val VERSION = 4
 
     private fun file(c: Context, id: String) = File(File(c.filesDir, "flow").apply { mkdirs() }, "$id.json")
 

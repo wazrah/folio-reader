@@ -191,7 +191,9 @@ class PickedText(
             ellipsize = android.text.TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         }, topMarginDp = 0)
-        d.add(View(activity), topMarginDp = 4)
+        // a fixed height: a plain View left to choose takes the whole screen and pushes the rows off it
+        d.body.addView(View(activity), LinearLayout.LayoutParams(1, activity.dp(4)))
+        val first = d.body.childCount
         d.row(LineIcon.Kind.SHARE, activity.getString(R.string.pick_share)) { share(text) }
         d.row(LineIcon.Kind.GLOBE, activity.getString(R.string.pick_web)) { searchWeb(text) }
         val probe = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")
@@ -211,6 +213,14 @@ class PickedText(
                     try { activity.startActivity(i) } catch (_: Exception) {}
                 }
             }
+        // many apps, or a phone held sideways: the rows scroll
+        val rows = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+        while (d.body.childCount > first) {
+            val v = d.body.getChildAt(first)
+            d.body.removeViewAt(first)
+            rows.addView(v)
+        }
+        d.body.addView(android.widget.ScrollView(activity).apply { addView(rows) }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         d.show()
     }
 

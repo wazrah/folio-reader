@@ -69,7 +69,7 @@ interface PdfPages {
     fun width(page: Int): Float
     fun height(page: Int): Float
     fun lines(page: Int): List<PdfLine>
-    /** [words]: the page's lines. */
+    /** [words]: the page's lines. A box with a fifth number is that of a ruled table. */
     fun pictures(page: Int, words: List<PdfLine>): List<FloatArray>
     /** The boxes of single characters of the page's text; null where the engine has none. */
     fun boxes(page: Int, chars: List<Int>): List<FloatArray?>
@@ -87,7 +87,7 @@ class FlowNote(val mark: String, val block: FlowBlock) {
 
 /** A paragraph, heading, table row, line of a table of contents, caption or picture of the flowing text. */
 class FlowBlock(val kind: Kind, val page: Int) {
-    enum class Kind { TEXT, HEAD, ROW, CONTENTS, CAPTION, PICTURE }
+    enum class Kind { TEXT, HEAD, ROW, CONTENTS, CELL, CAPTION, PICTURE }
 
     val text = StringBuilder()
     /**
@@ -104,6 +104,16 @@ class FlowBlock(val kind: Kind, val page: Int) {
     var indents = false
     /** Room left at the end of the last line, in letter heights. */
     var room = 0f
+    /**
+     * A cell stands beside the others with the same number on its page: items of a list printed in
+     * columns, or ([across]) the parts of one line of a table.
+     */
+    var set = 0
+    var across = false
+    /** A picture that shows a table as it is printed. */
+    var table = false
+    /** A line of a table of contents printed without dots: where its page number begins. */
+    var cut = 0
     /** A line of a table of contents: how far it is set in, in letter heights. */
     var level = 0f
 
@@ -115,7 +125,7 @@ class FlowBlock(val kind: Kind, val page: Int) {
 
     fun copyOf(k: Kind = kind): FlowBlock = FlowBlock(k, page).also {
         it.text.append(text); it.runs += runs; it.box = box; it.size = size
-        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level
+        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.table = table; it.cut = cut
     }
 }
 
@@ -155,6 +165,7 @@ class PdfFlow(private val pages: PdfPages) {
         private const val DOTS = "[.\u2026\u00B7\u2024\u2027]"
         /** "Introduction ........ 12": words, a row of dots, and usually a page number. */
         private val CONTENTS = Regex("^(.*?)\\s*((?:$DOTS\\s{0,2}){3,})\\s*((?:\\p{Lu}{1,3}[-\u2013.]?)?(?:\\p{Nd}{1,5}|[ivxlc]{1,8}|[IVXLC]{1,8})(?:\\s?[-\u2013,]\\s?\\p{Nd}{1,5})*)?\\s*$")
+        private val LAST_NUMBER = Regex("\\s(\\p{Nd}{1,4})$")
         private const val HYPHENS = "-\u00AD\u2010"
         private const val TALL = "bdfhklt()[]{}|/\\\"'\u201C\u201D\u2018\u2019!?&%$#@"
         private const val ALEFS = "\u0627\u0623\u0625\u0622\u0671\u0644\u0643\u06A9\u0637\u0638"
@@ -307,8 +318,8 @@ class PdfFlow(private val pages: PdfPages) {
         val w = pages.width(p)
         val h = pages.height(p)
         val all = lines(p)
-        val pictures = if (withPictures) pages.pictures(p, all) else emptyList()
         val look = look(p)
+        val pictures = if (withPictures) pages.pictures(p, all).map { if (it.size > 4) whole(it, all, look.size, h) else it } else emptyList()
         val kept = rightFirst(body(p).filter { x -> pictures.none { inside(x, it) } }, look.size)
         var rows = ArrayList<Row>()
         for (x in kept) {
@@ -599,6 +610,10 @@ class PdfFlow(private val pages: PdfPages) {
     /** The place in the flowing text for character [ch] of [p]: itself, or the button of the note it is in. */
     fun shown(p: Int, ch: Int): Pair<Int, Int> {
         if (p !in 0 until pages.count || ch <= 0) return p to ch
+        // words in a table shown as a picture: the picture
+        lines(p).lastOrNull { it.start <= ch }?.let { x ->
+            blocks(p).firstOrNull { it.table && inside(x, it.box) }?.let { return p to it.runs[2] }
+        }
         fun has(b: FlowBlock) = (b.runs.indices step 3).any { i ->
             val end = if (i + 3 < b.runs.size) b.runs[i + 3] else b.text.length
             b.runs[i + 1] == p && ch >= b.runs[i + 2] - (if (i == 0) 6 else 0) && ch < b.runs[i + 2] + end - b.runs[i]
@@ -723,6 +738,12 @@ class PdfFlow(private val pages: PdfPages) {
             !(x.text.first().isLowerCase() && (x.text.length > 40 || SENTENCE_END.containsMatchIn(x.text))) ||
             x.size > body * 1.06f && FIRST_HEAD.matches(x.text)
 
+        val sets = sideBySide(rows, w, body, step, ::head)
+        var setAt = 0
+        val numbered = plainContents(rows)
+        val tables = tables(rows.filter { it !in numbered && sets[it]?.table != false && !contents(it.text, true) }, w, body, step)
+        val shownTables = HashSet<FloatArray>()
+
         val many = rows.count { contents(it.text, false) } >= 3
         val listed = rows.filter { contents(it.text, many) }
         val edge = listed.minOfOrNull { it.s } ?: 0f
@@ -731,6 +752,57 @@ class PdfFlow(private val pages: PdfPages) {
         var open: FlowBlock? = null // the paragraph the last line went into
         for (x in rows) {
             val q = prev
+            val table = tables.firstOrNull { inside(x.line, it) }
+            if (table != null) {
+                if (shownTables.add(table)) {
+                    val b = FlowBlock(FlowBlock.Kind.PICTURE, p)
+                    b.box = table
+                    b.table = true
+                    b.runs += 0; b.runs += p; b.runs += x.line.start
+                    out += b
+                }
+                prev = null
+                open = null
+                continue
+            }
+            if (x in numbered) {
+                val b = FlowBlock(FlowBlock.Kind.CONTENTS, p)
+                b.box = floatArrayOf(x.line.l, x.line.t, x.line.r, x.line.b)
+                b.size = x.size
+                b.level = ((x.s - numbered.minOf { it.s }) / body).coerceIn(0f, 8f)
+                b.add(clean(x.line.text), p, x.line.start)
+                x.more.forEachIndexed { i, m -> put(b, m.text, p, m.start, x.close[i]) }
+                b.cut = b.text.length - LAST_NUMBER.find(b.text)!!.groupValues[1].length
+                out += b
+                prev = null
+                open = null
+                continue
+            }
+            val set = sets[x]
+            if (set != null) {
+                // the whole list or table goes in where its first line stands
+                if (!set.done) {
+                    set.done = true
+                    for (line in set.lines) {
+                        setAt++
+                        for (cell in line) {
+                            val b = FlowBlock(FlowBlock.Kind.CELL, p)
+                            b.box = cell[0].line.let { floatArrayOf(it.l, it.t, it.r, it.b) }
+                            b.size = cell[0].size
+                            b.set = setAt
+                            b.across = set.table
+                            for (r in cell) {
+                                if (b.text.isEmpty()) b.add(clean(r.line.text), p, r.line.start) else put(b, r.line.text, p, r.line.start)
+                                r.more.forEachIndexed { i, m -> put(b, m.text, p, m.start, r.close[i]) }
+                            }
+                            out += b
+                        }
+                    }
+                }
+                prev = null
+                open = null
+                continue
+            }
             if (x in listed) {
                 // its words may have begun on the line before
                 val d = if (q != null) x.base - q.base else 0f
@@ -749,6 +821,22 @@ class PdfFlow(private val pages: PdfPages) {
                 continue
             }
             val row = x.line.gap > x.size * 2.5f
+            val parts = if (row && x.more.isEmpty()) cells(p, x) else emptyList()
+            if (parts.size >= 2) {
+                setAt++
+                for (r in parts) {
+                    val b = FlowBlock(FlowBlock.Kind.CELL, p)
+                    b.box = floatArrayOf(x.line.l, x.line.t, x.line.r, x.line.b)
+                    b.size = x.size
+                    b.set = setAt
+                    b.across = true
+                    b.add(clean(x.line.text.substring(r.first, r.last + 1)), p, x.line.start + r.first)
+                    out += b
+                }
+                prev = null
+                open = null
+                continue
+            }
             var join = false
             var tightJoin = false
             var into: FlowBlock? = null
@@ -799,6 +887,219 @@ class PdfFlow(private val pages: PdfPages) {
         }
         for (i in out.indices) if (out[i].kind == FlowBlock.Kind.HEAD && out[i].text.length > 180) out[i] = out[i].copyOf(FlowBlock.Kind.TEXT)
         return out
+    }
+
+    /** The parts of a line with wide gaps in it, such as a row of a table: where each begins and ends. */
+    private fun cells(p: Int, x: Row): List<IntRange> {
+        val t = x.line.text
+        val spaces = t.indices.filter { it > 0 && it < t.length - 1 && t[it].isWhitespace() && !t[it - 1].isWhitespace() }
+        val next = spaces.map { i -> (i until t.length).first { !t[it].isWhitespace() } }
+        val before = pages.boxes(p, spaces.map { x.line.start + it - 1 })
+        val after = pages.boxes(p, next.map { x.line.start + it })
+        val out = ArrayList<IntRange>()
+        var from = 0
+        for (k in spaces.indices) {
+            val a = before[k] ?: continue
+            val b = after[k] ?: continue
+            if (max(b[0] - a[2], a[0] - b[2]) < x.size * 1.6f) continue
+            out += from until spaces[k]
+            from = next[k]
+        }
+        if (out.isNotEmpty()) out += from until t.length
+        return out
+    }
+
+    /** The stretches of a printed line with wide gaps between them: left and right edges. */
+    private fun stretches(lines: List<PdfLine>, body: Float): List<FloatArray> {
+        val out = ArrayList<FloatArray>()
+        for (r in lines.flatMap { it.rects }.sortedBy { it[0] }) {
+            val q = out.lastOrNull()
+            if (q != null && r[0] - q[1] < body * 1.2f) q[1] = max(q[1], r[2]) else out += floatArrayOf(r[0], r[2])
+        }
+        return out
+    }
+
+    private fun stretches(x: Row, body: Float) = stretches(x.more + x.line, body)
+
+    /** A ruled table [f] with the lines of cells that stand right above its first rule or below its last. */
+    private fun whole(f: FloatArray, all: List<PdfLine>, body: Float, h: Float): FloatArray {
+        val out = f.copyOf()
+        val near = all.filter { it.l > f[0] - body && it.r < f[2] + body }
+        for (up in listOf(true, false)) for (n in 0 until 4) {
+            val next = near.filter { x -> !inside(x, out) && if (up) x.b < out[1] + body * 0.5f && x.b > out[1] - body * 0.9f else x.t > out[3] - body * 0.5f && x.t < out[3] + body * 0.9f }
+            if (stretches(next, body).size < 2) break
+            if (up) out[1] = max(0f, next.minOf { it.t } - 5) else out[3] = min(h, next.maxOf { it.b } + 5)
+        }
+        return out
+    }
+
+    /** A table of contents without dots: at least three lines that end in a page number standing apart, none lower than the one before. */
+    private fun plainContents(rows: List<Row>): Set<Row> {
+        val out = LinkedHashSet<Row>()
+        val run = ArrayList<Row>()
+        var last = -1
+        fun close() { if (run.size >= 3) out += run; run.clear(); last = -1 }
+        for (x in rows) {
+            val n = if (stretches(x, x.size).size == 2) LAST_NUMBER.find(x.text)?.groupValues?.get(1) else null
+            val v = n?.fold(0) { a, c -> a * 10 + max(0, digit(c)) } ?: -1
+            val words = x.text.length - (n?.length ?: 0)
+            if (n != null && words > 4 && x.text.first().isLetterOrDigit() && v < pages.count + 60 + max(last, 0) && x.line.r - x.line.l > x.size * 14) {
+                if (v < last) close()
+                run += x
+                last = v
+            } else if (n != null || x.text.length > 90) close()
+        }
+        close()
+        return if (out.map { it.line.r }.let { r -> r.isNotEmpty() && r.max() - r.min() > 3f * out.first().size }) emptySet() else out
+    }
+
+    /**
+     * The tables among [rows], as boxes on the page: three lines or more with cells that stand under
+     * each other. They are shown as printed, since their cells mean little without the lines and columns.
+     */
+    private fun tables(rows: List<Row>, w: Float, body: Float, step: Float): List<FloatArray> {
+        class Line(val parts: ArrayList<Row>, var t: Float, var b: Float) {
+            fun cells() = parts.flatMap { stretches(it, body) }.sortedBy { it[0] }
+        }
+        val out = ArrayList<FloatArray>()
+        var i = 0
+        while (i < rows.size) {
+            val lines = ArrayList<Line>()
+            var k = i
+            while (k < rows.size) {
+                val x = rows[k]
+                val t = x.top()
+                val b = x.foot()
+                val on = lines.takeLast(8).lastOrNull { min(it.b, b) - max(it.t, t) > min(it.b - it.t, b - t) * 0.5f }
+                if (on != null) {
+                    // beside what is on that line already, not over it
+                    if (on.parts.any { it.line.l < x.right() - 1 && it.right() > x.line.l + 1 }) break
+                    on.parts += x; on.t = min(on.t, t); on.b = max(on.b, b)
+                } else {
+                    val q = lines.lastOrNull()
+                    if (q != null && (t < q.t || t - q.b > step * 1.7f)) break
+                    if (stretches(x, body).size == 1 && x.right() - x.line.l > w * 0.5f) break
+                    lines += Line(arrayListOf(x), t, b)
+                }
+                k++
+            }
+            // from the first line with cells to the last
+            // (and the rest of a cell there that takes more lines)
+            val starts = lines.flatMap { it.cells().drop(1) }.map { it[0] }
+            fun rest(n: Int) = n > 0 && lines[n].t - lines[n - 1].b < step * 0.6f && lines[n].cells().all { c -> starts.count { abs(it - c[0]) < 2.5f } >= 2 }
+            while (lines.isNotEmpty() && lines.last().cells().size < 2 && !rest(lines.size - 1)) lines.removeAt(lines.size - 1)
+            while (lines.isNotEmpty() && lines.first().cells().size < 2) lines.removeAt(0)
+            val full = lines.map { it.cells() }.filter { it.size >= 2 }
+            if (full.size >= 3 && full.size * 2 > lines.size && !prose(full, w, body) && !names(lines.flatMap { it.parts }, full, body) && aligned(full, body)) {
+                val all = lines.flatMap { it.parts }
+                out += floatArrayOf(max(0f, all.minOf { it.line.l } - 5), max(0f, lines.minOf { it.t } - 5), min(w, all.maxOf { it.right() } + 5), lines.maxOf { it.b } + 5)
+                i = rows.indexOfLast { it in all } + 1
+            } else i++
+        }
+        return out
+    }
+
+    /** Ordinary text in columns: every column wide, with lines that fill it. */
+    private fun prose(lines: List<List<FloatArray>>, w: Float, body: Float): Boolean {
+        val n = lines.groupBy { it.size }.maxBy { it.value.size }.key
+        val same = lines.filter { it.size == n }
+        return (0 until n).all { c ->
+            val a = same.map { it[c][1] - it[c][0] }.sorted()
+            a[a.size / 2] > a.last() * 0.85f && a.last() > max(body * 11, w * 0.15f)
+        }
+    }
+
+    /** Names or words listed in columns equally far apart: no table, they are read as text. */
+    private fun names(rows: List<Row>, lines: List<List<FloatArray>>, body: Float): Boolean {
+        val n = lines.maxOf { it.size }
+        if (n < 3 || rows.any { x -> x.text.any { it.isDigit() } }) return false
+        val at = (0 until n).map { c -> lines.filter { it.size == n }.map { it[c][0] }.sorted().let { it[it.size / 2] } }
+        val apart = at.zipWithNext { a, b -> b - a }
+        return apart.max() - apart.min() < body * 0.7f
+    }
+
+    /** Whether the cells after the first stand in columns: many begin, end or are centred at the same place. */
+    private fun aligned(lines: List<List<FloatArray>>, body: Float): Boolean {
+        val cells = lines.flatMap { it.drop(1) }
+        fun shared(at: (FloatArray) -> Float) = cells.count { c -> lines.count { l -> l.drop(1).any { abs(at(it) - at(c)) < body * 0.5f } } >= max(3f, lines.size * 0.5f) }
+        return maxOf(shared { it[0] }, shared { it[1] }, shared { (it[0] + it[1]) / 2 }) >= cells.size * 0.6f
+    }
+
+    /** Short items printed side by side. [lines]: what goes together, cell by cell; a cell can have several rows. */
+    private class SideBySide(val lines: List<List<List<Row>>>, val table: Boolean) { var done = false }
+
+    /**
+     * Finds lists printed in columns (names, say) and small tables, whose items the PDF holds one
+     * column after the other or line by line. Ordinary text in columns has long, full lines and
+     * sentences that run from one to the next, so it is left alone.
+     */
+    private fun sideBySide(rows: List<Row>, w: Float, body: Float, step: Float, head: (Row) -> Boolean): Map<Row, SideBySide> {
+        val out = HashMap<Row, SideBySide>()
+        fun short(x: Row) = x.e - x.s < w * 0.4f && x.text.length <= 48 && x.line.gap < x.size * 2.5f && !head(x) && !dotted(x.text) && !CONTENTS.matches(x.text)
+        var i = 0
+        while (i < rows.size) {
+            if (!short(rows[i])) { i++; continue }
+            val n = down(rows, i, ::short, body, step)
+            if (n != null) {
+                n.first.lines.forEach { l -> l.forEach { c -> c.forEach { out[it] = n.first } } }
+                i = n.second
+                continue
+            }
+            // line by line: the parts of a line follow each other from left to right
+            val line = ArrayList<Row>()
+            line += rows[i]
+            var k = i + 1
+            while (k < rows.size && short(rows[k]) && abs(rows[k].base - line.last().base) < body * 0.4f && rows[k].s > line.last().e + body) line += rows[k++]
+            if (line.size >= 2) {
+                val s = SideBySide(listOf(line.map { listOf(it) }), true)
+                line.forEach { out[it] = s }
+            }
+            i = k
+        }
+        return out
+    }
+
+    /** A list that begins at row [i] and is held column by column, and the row after it. */
+    private fun down(rows: List<Row>, i: Int, short: (Row) -> Boolean, body: Float, step: Float): Pair<SideBySide, Int>? {
+        val cols = ArrayList<ArrayList<ArrayList<Row>>>()
+        cols += arrayListOf(arrayListOf(rows[i]))
+        var k = i + 1
+        while (k < rows.size && short(rows[k])) {
+            val x = rows[k]
+            val q = rows[k - 1]
+            val col = cols.last()
+            val left = col[0][0].s
+            val d = x.base - q.base
+            if (d > body * 0.4f && d < step * 2.1f && abs(x.s - left) < body * 0.6f) col += arrayListOf(x)
+            // set in under an item: the rest of it
+            else if (d > body * 0.4f && d < step * 1.4f && x.s > left && x.s < left + body * 7) col.last() += x
+            else if (d < -body * 0.4f && x.s > left + body * 3 && x.s > col.maxOf { c -> c.maxOf { it.e } }) cols += arrayListOf(arrayListOf(x))
+            else break
+            k++
+        }
+        if (cols.size < 2) return null
+        // lines above the list that only happened to be short
+        val top = cols.drop(1).minOf { it[0][0].base }
+        if (cols[0].any { it[0].base < top - step * 0.7f }) return null
+        val items = cols.flatten()
+        val texts = items.map { c -> c.joinToString(" ") { it.text } }
+        if (cols.dropLast(1).any { it.size < 2 } || items.size < 5) return null
+        if (texts.count { it.first().isLowerCase() } > texts.size * 0.2f || texts.count { SENTENCE_END.containsMatchIn(it) } > texts.size * 0.3f) return null
+        // lines that fill their column are running text
+        val pitch = cols.zipWithNext { a, b -> b[0][0].s - a[0][0].s }
+        val fill = cols.flatMapIndexed { c, l -> l.map { (it[0].e - it[0].s) / pitch[min(c, pitch.size - 1)] } }.sorted()
+        if (fill[fill.size / 2] > 0.8f) return null
+        // a column of figures belongs to the words on the same lines: keep those together
+        val figures = cols.any { l -> l.count { c -> c[0].text.count { it.isDigit() } * 2 > c[0].text.length } > l.size * 0.6f }
+        if (figures) {
+            val lines = ArrayList<ArrayList<List<Row>>>()
+            for (c in items.sortedBy { it[0].base }) {
+                val l = lines.lastOrNull()
+                if (l != null && abs(l[0][0].base - c[0].base) < body * 0.4f) l += c else lines += arrayListOf<List<Row>>(c)
+            }
+            return SideBySide(lines.map { l -> l.sortedBy { it[0].s } }, true) to k
+        }
+        return SideBySide(listOf(items), false) to k
     }
 
     /**
@@ -852,8 +1153,11 @@ class PdfFlow(private val pages: PdfPages) {
     private fun place(out: ArrayList<FlowBlock>, pictures: List<FloatArray>, p: Int, h: Float, look: Look, noText: Boolean) {
         for (f in pictures.sortedBy { it[1] }) {
             val pic = FlowBlock(FlowBlock.Kind.PICTURE, p)
-            pic.box = f
-            pic.runs += 0; pic.runs += p; pic.runs += 0
+            pic.box = f.copyOf(4)
+            pic.table = f.size > 4
+            // a table stands for the words in it
+            val first = if (pic.table) lines(p).filter { inside(it, f) }.minOfOrNull { it.start } ?: 0 else 0
+            pic.runs += 0; pic.runs += p; pic.runs += first
             fun across(b: FlowBlock) = b.box[0] < f[2] && b.box[2] > f[0]
             // the last paragraph that begins above it, in its own column
             var at = out.indexOfLast { it.kind != FlowBlock.Kind.CAPTION && across(it) && it.box[1] < f[1] + 2 } + 1
@@ -891,10 +1195,27 @@ class PdfFlow(private val pages: PdfPages) {
         sb.append("<!DOCTYPE html><html dir=\"").append(if (rtl) "rtl" else "ltr").append("\"><head><meta charset=\"utf-8\"><title></title><style>").append(CSS).append("</style></head><body>\n")
         val list = section(k)
         var n = 0
-        for (b in list) {
+        for ((i, b) in list.withIndex()) {
             when (b.kind) {
                 FlowBlock.Kind.PICTURE -> picture(sb, b, n++)
                 FlowBlock.Kind.CONTENTS -> contents(sb, b)
+                FlowBlock.Kind.CELL -> {
+                    fun with(o: FlowBlock?) = o != null && o.kind == FlowBlock.Kind.CELL && o.page == b.page && o.set == b.set
+                    if (!with(list.getOrNull(i - 1))) {
+                        // as many columns as fit the usual item (two even on a folded phone); a longer one takes two lines
+                        val all = list.subList(i, list.size).takeWhile { with(it) }.map { it.text.length }.sorted()
+                        val usual = all[(all.size - 1) * 3 / 4] * 0.47f + 0.5f
+                        val em = if (usual < 8.5f) usual.coerceIn(5.8f, 6.9f) else min(usual, 24f)
+                        if (b.across) sb.append("<div class=\"w\">")
+                        else sb.append("<div class=\"g\" style=\"grid-template-columns:repeat(auto-fill,minmax(min(100%,").append(Math.round(em * 10) / 10f).append("em),1fr))\">")
+                    }
+                    sb.append("<p dir=\"auto\"")
+                    source(sb, b)
+                    sb.append('>')
+                    words(sb, b)
+                    sb.append("</p>")
+                    if (!with(list.getOrNull(i + 1))) sb.append("</div>\n")
+                }
                 else -> {
                     val tag = if (b.kind == FlowBlock.Kind.HEAD) "h2" else "p"
                     sb.append('<').append(tag)
@@ -914,7 +1235,8 @@ class PdfFlow(private val pages: PdfPages) {
 
     private val CSS = "body{font-size:1.1em}p{margin:0 0 .85em}h2{font-size:1.3em;line-height:1.3;margin:1.3em 0 .6em;break-after:avoid;break-inside:avoid}" +
         "body>h2:first-child{margin-top:0}.r{margin:0 0 .35em;font-size:.92em}.c{font-size:.85em;text-align:center;margin:0 0 1.2em}" +
-        ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}" +
+        ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}.$TABLE_CLASS{margin-bottom:.9em;break-after:auto}.$TABLE_CLASS .t{max-height:calc(100vh - 7em) !important}.$TABLE_CLASS .b{display:block;margin:4px 0 0;margin-inline-start:auto}" +
+        ".g{display:grid;column-gap:1em;margin:0 0 .85em}.g p{margin:0 0 .25em;padding-inline-start:.8em;text-indent:-.8em}.w{display:flex;flex-wrap:wrap;column-gap:.8em;margin:0 0 .35em;break-inside:avoid}.w p{flex:1 1 4em;min-width:0;margin:0}" +
         ".t{display:flex;align-items:flex-end;margin:0 0 .3em;break-inside:avoid}.t span{min-width:0}.t .n{flex:none;padding-inline-start:.4em}" +
         ".t .d{flex:1 1 1.6em;min-width:1.6em;position:relative;overflow:hidden;margin-inline-start:.4em}.t i{font-size:0}" +
         ".t .d::after{content:\"${".".repeat(300)}\";position:absolute;bottom:0;inset-inline-end:0;white-space:nowrap;letter-spacing:.14em;opacity:.55}" +
@@ -956,14 +1278,14 @@ class PdfFlow(private val pages: PdfPages) {
      * The dots of the PDF stay in it without a size, so the count of characters stays right.
      */
     private fun contents(sb: StringBuilder, b: FlowBlock) {
-        val m = CONTENTS.find(b.text)
-        val dots = m?.groups?.get(2)?.range
+        val m = if (b.cut > 0) null else CONTENTS.find(b.text)
+        val dots = if (b.cut > 0) b.cut - 1 until b.cut else m?.groups?.get(2)?.range
         sb.append("<p class=\"t\" dir=\"auto\"")
         if (b.level >= 0.5f) sb.append(" style=\"padding-inline-start:").append(Math.round(b.level * 7) / 10f).append("em\"")
         source(sb, b)
         sb.append('>')
         if (dots == null) escape(sb, b.text) else {
-            val end = if (m.groupValues[3].isEmpty()) b.text.length else m.groups[3]!!.range.first
+            val end = if (m == null) b.cut else if (m.groupValues[3].isEmpty()) b.text.length else m.groups[3]!!.range.first
             if (dots.first > 0) { sb.append("<span>"); escape(sb, b.text.subSequence(0, dots.first)); sb.append("</span>") }
             sb.append("<span class=\"d\"><i>"); escape(sb, b.text.subSequence(dots.first, end)); sb.append("</i></span>")
             if (end < b.text.length) { sb.append("<span class=\"n\">"); escape(sb, b.text.subSequence(end, b.text.length)); sb.append("</span>") }
@@ -989,24 +1311,46 @@ class PdfFlow(private val pages: PdfPages) {
         val f = b.box
         val bw = max(1f, f[2] - f[0])
         val bh = max(1f, f[3] - f[1])
+        val where = b.page.toString() + "/" + f.joinToString("_") { Math.round(it * 10).toString() }
+        val link = "<a tabindex=\"-1\" href=\"$PICTURE_LINK$where\">"
+        if (b.table) {
+            // as wide as there is room for, up to a little over its printed size, with the button under it, clear of the cells
+            val iw = Math.round(max(bw * 1.4f, 160f))
+            val ih = max(1, Math.round(iw * bh / bw))
+            sb.append("<div class=\"ph $TABLE_CLASS\"")
+            source(sb, b)
+            sb.append(">\u200B").append(link).append("<svg class=\"t\" style=\"width:min(100%,${iw}px);height:auto\" viewBox=\"0 0 $iw $ih\">")
+                .append("<image width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" href=\"/photo/").append(where).append(".jpg\"/></svg>")
+                .append("<svg class=\"b\" width=\"34\" height=\"34\" viewBox=\"0 0 34 34\">")
+            enlarge(sb, 17, 17)
+            sb.append("</svg></a></div>\n")
+            return
+        }
         var w = min(if (bw > bh * 1.8f) 260f else 200f, bw * 1.34f)
         if (w * bh / bw > 250f) w = 250f * bw / bh
         w = max(w, 72f)
         val h = max(48f, w * bh / bw)
         val iw = Math.round(w); val ih = Math.round(h)
-        val where = b.page.toString() + "/" + f.joinToString("_") { Math.round(it * 10).toString() }
         sb.append("<div class=\"ph\"")
         source(sb, b)
-        sb.append(">\u200B<a tabindex=\"-1\" href=\"").append(PICTURE_LINK).append(where).append("\"><svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
+        sb.append(">\u200B").append(link).append("<svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
             .append("<clipPath id=\"k$n\"><rect width=\"$iw\" height=\"$ih\" rx=\"10\"/></clipPath>")
             .append("<image clip-path=\"url(#k$n)\" width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" href=\"/photo/").append(where).append(".jpg\"/>")
-            .append("<g transform=\"translate(${iw - 21} ${ih - 21})\"><circle r=\"15\" fill=\"#F9F6F1\" fill-opacity=\".94\" stroke=\"#1E2A22\" stroke-opacity=\".14\"/>")
-            .append("<path d=\"M1.5 -5.5H5.5V-1.5M5.5 -5.5L1 -1M-1.5 5.5H-5.5V1.5M-5.5 5.5L-1 1\" fill=\"none\" stroke=\"#1E2A22\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></g></svg></a></div>\n")
+        enlarge(sb, iw - 21, ih - 21)
+        sb.append("</svg></a></div>\n")
+    }
+
+    private fun enlarge(sb: StringBuilder, x: Int, y: Int) {
+        sb.append("<g transform=\"translate($x $y)\"><circle r=\"15\" fill=\"#F9F6F1\" fill-opacity=\".94\" stroke=\"#1E2A22\" stroke-opacity=\".14\"/>")
+            .append("<path d=\"M1.5 -5.5H5.5V-1.5M5.5 -5.5L1 -1M-1.5 5.5H-5.5V1.5M-5.5 5.5L-1 1\" fill=\"none\" stroke=\"#1E2A22\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></g>")
     }
 }
 
 /** Links from the numbers of footnotes in the flowing text: this, then "page/number of the note there". */
 const val NOTE_LINK = "folio-note:"
+
+/** The class of tables shown as pictures: they take the colour of the paper. */
+const val TABLE_CLASS = "folio-table"
 
 /** Links from pictures in the flowing text: this, then "page/l_t_r_b" in tenths of a point. */
 const val PICTURE_LINK = "folio-picture:"
@@ -1037,6 +1381,8 @@ object PictureFinder {
             val x1 = min(w, (q[2] * k).toInt() + 3)
             for (y in max(0, (q[1] * k).toInt() - 2) until min(h, (q[3] * k).toInt() + 3)) for (c in max(0, (q[0] * k).toInt() - 2) until x1) ink[y * w + c] = false
         }
+        val tables = tables(ink, w, h, k, words)
+        for (f in tables) for (y in max(0, (f[1] * k).toInt() - 2) until min(h, (f[3] * k).toInt() + 3)) for (c in max(0, (f[0] * k).toInt() - 2) until min(w, (f[2] * k).toInt() + 3)) ink[y * w + c] = false
         // connected pieces of a coarse grid, then pieces close together count as one
         val gw = (w + CELL - 1) / CELL
         val gh = (h + CELL - 1) / CELL
@@ -1083,7 +1429,71 @@ object PictureFinder {
             }
             out += floatArrayOf(max(0f, edge[0] - 1), max(0f, edge[1] - 1), min(w / k, edge[2] + 1), min(h / k, edge[3] + 1))
         }
-        return merge(out, 0f)
+        return merge(out, 0f) + tables
+    }
+
+    /**
+     * Ruled tables: lines across of the same length under each other, with lines down between them
+     * or words that stand in cells. Boxes with a fifth number, to tell them from pictures.
+     */
+    private fun tables(ink: BooleanArray, w: Int, h: Int, k: Float, words: List<PdfLine>): List<FloatArray> {
+        // [left, right, y] of each line across
+        val rules = ArrayList<IntArray>()
+        for (y in 0 until h) {
+            var x = 0
+            while (x < w) {
+                if (!ink[y * w + x]) { x++; continue }
+                val a = x
+                var end = x
+                var n = 0
+                while (x < w && x - end <= 2) { if (ink[y * w + x]) { end = x; n++ }; x++ }
+                // a line of small print has gaps, a rule has none to speak of
+                if (end - a > w * 0.2f && n > (end - a) * 0.93f) {
+                    val q = rules.lastOrNull { y - it[2] <= 3 && abs(it[0] - a) < 8 && abs(it[1] - end) < 8 }
+                    if (q != null) { q[0] = min(q[0], a); q[1] = max(q[1], end); q[2] = y } else rules += intArrayOf(a, end, y)
+                }
+            }
+        }
+        fun cells(x0: Int, x1: Int, y0: Int, y1: Int): Boolean {
+            val high = y1 - y0 - 3
+            if (high < 4) return false
+            for (x in x0 + 8 until x1 - 8) {
+                var n = 0
+                for (y in y0 + 2 until y1 - 1) if (ink[y * w + x] || ink[y * w + x + 1]) n++
+                if (n >= high * 0.8f) return true
+            }
+            val within = words.filter { (it.t + it.b) / 2 * k > y0 && (it.t + it.b) / 2 * k < y1 && it.r * k > x0 && it.l * k < x1 }
+            if (within.isEmpty()) return false
+            val split = within.count { a -> a.gap > (a.b - a.t) * 1.6f || within.any { b -> b !== a && min(a.b, b.b) - max(a.t, b.t) > (a.b - a.t) * 0.5f && (b.l > a.r + 6 || b.r < a.l - 6) } }
+            return split * 2 > within.size
+        }
+        val out = ArrayList<FloatArray>()
+        val used = HashSet<IntArray>()
+        for (r in rules) {
+            if (r in used) continue
+            val alike = rules.filter { it !in used && abs(it[0] - r[0]) < 8 && abs(it[1] - r[1]) < 8 }
+            var from = 0
+            while (from < alike.size - 1) {
+                var to = from
+                while (to < alike.size - 1 && cells(alike[to][0], alike[to][1], alike[to][2], alike[to + 1][2])) to++
+                val a = alike[from]
+                val z = alike[to]
+                // lines in a photo or a chart have few words between them
+                val filled = (from until to).count { n -> words.any { x -> val y = (x.t + x.b) / 2 * k; y > alike[n][2] && y < alike[n + 1][2] && x.r * k > a[0] && x.l * k < a[1] } }
+                if (to - from >= 2 && filled >= 2 && filled * 2 >= to - from) {
+                    val f = floatArrayOf(max(0f, (a[0] - 3) / k), max(0f, (a[2] - 4) / k), min(w.toFloat(), a[1] + 4f) / k, min(h.toFloat(), z[2] + 4f) / k, 1f)
+                    // rules that reach only part of the way across belong to the table around them
+                    for (o in out.filter { it[0] < f[2] && it[2] > f[0] && it[1] < f[3] - 8 && it[3] > f[1] + 8 }) {
+                        out.remove(o)
+                        f[0] = min(f[0], o[0]); f[1] = min(f[1], o[1]); f[2] = max(f[2], o[2]); f[3] = max(f[3], o[3])
+                    }
+                    out += f
+                }
+                from = max(to, from + 1)
+            }
+            used += alike
+        }
+        return out
     }
 
     private fun differs(c: Int, bg: Int): Boolean {

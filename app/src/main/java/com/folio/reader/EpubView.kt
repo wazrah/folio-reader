@@ -171,6 +171,9 @@ window.__folio = (function(){
       if (c.gray) f.push('grayscale(1)');
       if (c.dim) f.push('brightness(.85)');
       if (f.length) s += 'img,svg,video{filter:' + f.join(' ') + ' !important;}';
+      // the tables of a PDF: their white takes the colour of the paper, on dark paper their ink turns light
+      if (c.dim) f.unshift('invert(1) hue-rotate(180deg)');
+      s += '.folio-table svg{filter:' + (f.join(' ') || 'none') + ' !important;mix-blend-mode:' + (c.dim ? 'screen' : 'multiply') + ';}';
       if (!c.scroll) {
         var cw = W / c.cols - 2 * c.mx;
         // The page never gets wider than the screen: html clips, and body is its own scroller,
