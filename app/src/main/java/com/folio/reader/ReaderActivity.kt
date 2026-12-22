@@ -464,8 +464,12 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val room = ((box.parent as? View)?.width ?: 0) - box.paddingStart - box.paddingEnd + dp(10)
         v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
         if (room > dp(60)) {
-            val wide = v.paint.measureText(words) + 1
-            if (wide > room) v.setTextSize(TypedValue.COMPLEX_UNIT_SP, max(11.5f, 15f * room / wide))
+            // letters don't shrink quite evenly, so measure again at each size
+            var size = 15f
+            while (size > 11f && v.paint.measureText(words) > room - dp(4)) {
+                size -= 0.25f
+                v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            }
         }
         v.text = words
     }
