@@ -252,7 +252,7 @@ class PdfFlow(private val pages: PdfPages) {
     }
 
     /** Two letter sizes that are one and the same (some engines give boxes in whole points). */
-    private fun alike(a: Float, b: Float) = a <= 0 || b <= 0 || a / b < 1.09f && b / a < 1.09f || abs(a - b) <= 1.01f && a / b < 1.16f && b / a < 1.16f
+    private fun alike(a: Float, b: Float) = a <= 0 || b <= 0 || a / b < 1.09f && b / a < 1.09f || abs(a - b) <= 1.45f && a / b < 1.2f && b / a < 1.2f
 
     // =====================================================================
     // One page
@@ -633,7 +633,7 @@ class PdfFlow(private val pages: PdfPages) {
         val where = b.page.toString() + "/" + f.joinToString("_") { Math.round(it * 10).toString() }
         sb.append("<div class=\"ph\"")
         source(sb, b)
-        sb.append(">\u200B<a href=\"").append(PICTURE_LINK).append(where).append("\"><svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
+        sb.append(">\u200B<a tabindex=\"-1\" href=\"").append(PICTURE_LINK).append(where).append("\"><svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
             .append("<clipPath id=\"k$n\"><rect width=\"$iw\" height=\"$ih\" rx=\"10\"/></clipPath>")
             .append("<image clip-path=\"url(#k$n)\" width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" href=\"/photo/").append(where).append(".jpg\"/>")
             .append("<g transform=\"translate(${iw - 21} ${ih - 21})\"><circle r=\"15\" fill=\"#F9F6F1\" fill-opacity=\".94\" stroke=\"#1E2A22\" stroke-opacity=\".14\"/>")

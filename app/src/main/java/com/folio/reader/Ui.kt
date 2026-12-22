@@ -3,6 +3,7 @@ package com.folio.reader
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
@@ -10,6 +11,8 @@ import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ScrollView
 import kotlin.math.abs
@@ -17,6 +20,13 @@ import kotlin.math.roundToInt
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
 fun Context.dpf(v: Float): Float = v * resources.displayMetrics.density
+
+/** Runs [run] for the keyboard's action button [id], and for Enter on a real keyboard (which would otherwise move on to the page behind). */
+fun EditText.onAction(id: Int, run: () -> Unit) = setOnEditorActionListener { _, action, key ->
+    val enter = action == EditorInfo.IME_NULL && key != null && (key.keyCode == KeyEvent.KEYCODE_ENTER || key.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER)
+    if (action == id || enter && key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) run()
+    action == id || enter
+}
 
 /** FrameLayout whose height is width * ratio (book-cover shape). */
 class AspectFrame(context: Context, private val ratio: Float) : FrameLayout(context) {

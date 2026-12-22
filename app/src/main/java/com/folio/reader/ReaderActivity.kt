@@ -343,9 +343,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         dlg.actions(getString(R.string.cancel), { finish() }, primary = getString(R.string.open), autoDismiss = false) { submit() }
         dlg.dialog.setCanceledOnTouchOutside(false)
         dlg.dialog.setOnCancelListener { finish() }
-        pill.edit.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_DONE) { submit(); true } else false
-        }
+        pill.edit.onAction(EditorInfo.IME_ACTION_DONE) { submit() }
         dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         dlg.show()
         pill.edit.requestFocus()
@@ -1198,9 +1196,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun afterTextChanged(s: Editable?) { refresh() }
         })
-        edit.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_GO) { typed()?.takeIf { it in 1..total() }?.let { jump(it - 1) }; true } else false
-        }
+        edit.onAction(EditorInfo.IME_ACTION_GO) { typed()?.takeIf { it in 1..total() }?.let { jump(it - 1) } }
         fill = {
             val n = total()
             range.text = getString(R.string.pages_range, 1, n)
