@@ -4,6 +4,17 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.5 (2026-12-22)
+
+### Fixed
+- **No words go missing at the foot of a page in Text.** Where a footnote ran on from the page before, a
+  short last line of the page itself could end up inside the note.
+- **Footnotes with numbers printed very high or large** are found too, and the lines that hold them no
+  longer turn into headings.
+- **The dots in contents and index pages are back.** 1.9.4 hid them.
+- **Glossaries:** a short form is never broken in two, short lists are kept together, and a meaning
+  stays with its own word whichever of the two the PDF holds first.
+
 ## 1.9.4 (2026-12-22)
 
 ### Fixed

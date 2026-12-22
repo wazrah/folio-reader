@@ -330,7 +330,7 @@ class PdfFlow(private val pages: PdfPages) {
         var rows = ArrayList<Row>()
         for (x in kept) {
             val rtl = TextDir.first(x.text) == true
-            val m = measure(x, look.tight)
+            val m = measure(level(p, x), look.tight)
             val s = if (rtl) w - x.r else x.l
             val e = if (rtl) w - x.l else x.r
             val q = rows.lastOrNull()
@@ -468,6 +468,9 @@ class PdfFlow(private val pages: PdfPages) {
                 val under = rows.filter { it in taken && over(it, x) }.minOfOrNull { it.line.t }
                 if (under != null && under - x.line.b > x.size * 1.6f) break
                 if (from(x, 0.9f) == null) break
+                // the last line of the text itself, too short to count there
+                val text = rows.filter { it !in taken && it.line.t < x.line.t - 1 && over(it, x) && it.text.length >= 12 }.sortedBy { it.line.t }
+                if (x.text.length > 3 && x.size > middle(text.takeLast(12)) * 0.92f) break
                 cut = x
             }
             val run = cut?.let { c -> rows.filter { it !in taken && it.line.t >= c.line.t - 1 && over(it, c) } }
@@ -586,7 +589,7 @@ class PdfFlow(private val pages: PdfPages) {
         // the foot of the line itself: a raised number alone on a piece has another
         val base = if (x.line.text.length > 3) x.base else x.more.maxOfOrNull { it.b }?.let { max(it, x.base) } ?: x.base
         return pages.boxes(p, at.map { piece.start + it }).map { b ->
-            b != null && b[3] <= base - max(1f, look.size * 0.13f) && b[3] - b[1] < look.size * 0.68f
+            b != null && b[3] <= base - max(1f, look.size * 0.13f) && b[3] - b[1] < look.size * (if (b[3] <= base - look.size * 0.3f) 0.9f else 0.68f)
         }
     }
 
@@ -670,7 +673,7 @@ class PdfFlow(private val pages: PdfPages) {
         var wide = 0f
         for (r in x.rects) wide += r[2] - r[0]
         // or it is two lines with a word halfway down between them
-        val tall = x.rects.any { it[3] - it[1] > size * 1.6f } && x.rects.size == 1 && t.length > 8
+        val tall = t.length > 8 && x.rects.any { it[3] - it[1] > size * 1.6f }
         if (!tall && (wide < need * loose || wide - need < size * spare)) return x
         val spaces = t.indices.filter { it > 0 && it < t.length - 1 && t[it].isWhitespace() && !t[it - 1].isWhitespace() }
         val next = spaces.map { i -> (i until t.length).first { !t[it].isWhitespace() } }
@@ -691,6 +694,27 @@ class PdfFlow(private val pages: PdfPages) {
     }
 
     // ---- letter size: boxes hug the ink, so "aces" is less tall than "Apply" in the same type ----
+
+    /**
+     * Line [x] as high as its words alone: a raised number, of a footnote say, makes its box
+     * taller, and the line would pass for larger print than it is.
+     */
+    private fun level(p: Int, x: PdfLine): PdfLine {
+        val t = x.text
+        fun sign(c: Char) = digit(c) >= 0 || c in STARS
+        if (t.length < 5 || t.indices.none { sign(t[it]) && (it == 0 || !t[it - 1].isWhitespace() && !sign(t[it - 1])) }) return x
+        val letters = t.indices.filter { t[it].isLetter() && t[it].code < 0x250 }
+        if (letters.size < 3) return x
+        val tall = letters.filter { t[it].isUpperCase() || t[it] in TALL }.take(3)
+        val deep = letters.filter { t[it] in DEEP }.take(3)
+        val own = pages.boxes(p, (tall + deep + letters.take(2)).map { x.start + it }).filterNotNull()
+        if (own.size < 2) return x
+        val top = own.minOf { it[1] }
+        val foot = own.maxOf { it[3] }
+        if (tall.isEmpty() || top < x.t + 0.6f || foot <= top) return x
+        // letters alone, so that the number doesn't count as a tall character of the line
+        return PdfLine(String(CharArray(t.length) { if (sign(t[it])) '-' else t[it] }), x.start, x.l, top, x.r, max(foot, if (deep.isEmpty()) foot else x.b), x.gap, x.rects)
+    }
 
     private fun measure(x: PdfLine, tight: Boolean): FloatArray {
         val h = x.b - x.t
@@ -985,7 +1009,7 @@ class PdfFlow(private val pages: PdfPages) {
 
     /** Room the words need beside their meaning, in letter heights. */
     private fun width(words: List<Piece>): Float =
-        words.maxOfOrNull { c -> c.text().fold(0f) { a, ch -> a + if (ch.isUpperCase() || ch.isDigit()) 0.7f else if (ch.isLetter()) 0.55f else 0.4f } } ?: 0f
+        words.maxOfOrNull { c -> c.text().fold(0f) { a, ch -> a + if (ch in "MW") 0.95f else if (ch.isUpperCase()) 0.76f else if (ch.isLetterOrDigit()) 0.58f else 0.4f } } ?: 0f
 
     private fun pieces(p: Int, x: Row, body: Float): List<Piece> {
         // a line with words halfway down two others looks twice as tall
@@ -1020,7 +1044,7 @@ class PdfFlow(private val pages: PdfPages) {
      */
     private fun glossaries(p: Int, rows: List<Row>, w: Float, body: Float, step: Float, not: (Row) -> Boolean): Map<Row, List<Meaning>> {
         val out = HashMap<Row, List<Meaning>>()
-        if (rows.count { it.line.gap > body || it.more.isNotEmpty() } < 4) return out
+        if (rows.count { it.line.gap > body || it.more.isNotEmpty() } < 3) return out
         val all = rows.map { x -> if (not(x) || TextDir.first(x.text) == true) emptyList() else pieces(p, x, body) }
         val shapes = ArrayList<Float>()
         var i = 0
@@ -1048,7 +1072,7 @@ class PdfFlow(private val pages: PdfPages) {
             // something further along the same lines: a table
             val more = full.count { n -> (max(0, n - 4)..min(rows.size - 1, n + 4)).any { m -> m !in part && abs(rows[m].base - rows[n].base) < body * 0.3f && rows[m].line.l > all[n].maxOf { it.r } && rows[m].line.l < all[n].maxOf { it.r } + w * 0.2f && all[m].size == 1 } }
             fun figures(l: List<Piece>) = l.count { c -> c.text().let { t -> t.count { it.isDigit() } * 2 > t.length } }
-            val fine = b - a > body * 2 && b - a < w * 0.36f && full.size >= (if (known) 1 else 4) && full.size * 4 > part.size && more * 4 < full.size &&
+            val fine = b - a > body * 2 && b - a < w * 0.36f && full.size >= (if (known) 1 else 3) && full.size * 4 > part.size && more * 4 < full.size &&
                 figures(told) * 4 < told.size && (known || words.count { c -> c.text().count { it.isLetter() } >= 2 } * 2 >= words.size)
             if (!fine) { i++; continue }
             shapes += b - a
@@ -1069,6 +1093,16 @@ class PdfFlow(private val pages: PdfPages) {
             if (word) { if (on) q!!.words += c else out += Meaning(arrayListOf(c)) }
             else if (q == null) out += Meaning(meaning = arrayListOf(c))
             else q.meaning += c
+        }
+        // a PDF may hold the meaning before its word: a line beside or under a word is not of the word before
+        for (k in 0 until out.size - 1) {
+            val f = out[k + 1]
+            val at = f.words.firstOrNull() ?: continue
+            val n = out[k].meaning.indexOfFirst { it.mid > at.mid - step * 0.3f }
+            if (n < 0 || at.t < (out[k].words.firstOrNull()?.t ?: 0f)) continue
+            val move = out[k].meaning.subList(n, out[k].meaning.size).toList()
+            repeat(move.size) { out[k].meaning.removeAt(out[k].meaning.size - 1) }
+            f.meaning.addAll(0, move)
         }
         // a word broken by a hyphen, each half on a line with a part of the meaning
         for (k in out.size - 2 downTo 0) {
@@ -1146,7 +1180,7 @@ class PdfFlow(private val pages: PdfPages) {
             val n = if (stretches(x, x.size).size == 2) LAST_NUMBER.find(x.text)?.groupValues?.get(1) else null
             val v = n?.fold(0) { a, c -> a * 10 + max(0, digit(c)) } ?: -1
             val words = x.text.length - (n?.length ?: 0)
-            if (n != null && words > 4 && x.text.first().isLetterOrDigit() && v < pages.count + 60 + max(last, 0) && x.line.r - x.line.l > x.size * 14) {
+            if (n != null && words > 4 && x.text.first().isLetterOrDigit() && (run.size >= 3 || v < pages.count + 60 + max(last, 0)) && x.line.r - x.line.l > x.size * 14) {
                 if (v < last) close()
                 run += x
                 last = v
@@ -1410,7 +1444,7 @@ class PdfFlow(private val pages: PdfPages) {
                         val all = list.subList(i, list.size).takeWhile { with(it) }.map { it.text.length }.sorted()
                         val usual = all[(all.size - 1) * 3 / 4] * 0.47f + 0.5f
                         val em = if (usual < 8.5f) usual.coerceIn(5.8f, 6.9f) else min(usual, 24f)
-                        if (b.pair > 0) sb.append("<div class=\"d\" style=\"grid-template-columns:minmax(0,min(").append(Math.round((b.level + 0.2f).coerceIn(2.5f, 9f) * 10) / 10f).append("em,42%)) minmax(0,1fr)\">")
+                        if (b.pair > 0) sb.append("<div class=\"gl\" style=\"grid-template-columns:minmax(min-content,min(").append(Math.round((b.level + 0.2f).coerceIn(2.5f, 9f) * 10) / 10f).append("em,42%)) minmax(0,1fr)\">")
                         else if (b.across) sb.append("<div class=\"w\">")
                         else sb.append("<div class=\"g\" style=\"grid-template-columns:repeat(auto-fill,minmax(min(100%,").append(Math.round(em * 10) / 10f).append("em),1fr))\">")
                     }
@@ -1442,7 +1476,7 @@ class PdfFlow(private val pages: PdfPages) {
         "body>h2:first-child{margin-top:0}.r{margin:0 0 .35em;font-size:.92em}.c{font-size:.85em;text-align:center;margin:0 0 1.2em}" +
         ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}.$TABLE_CLASS{margin-bottom:.9em;break-after:auto}.$TABLE_CLASS .t{max-height:calc(100vh - 7em) !important}.$TABLE_CLASS .b{display:block;margin:4px 0 0;margin-inline-start:auto}" +
         ".g{display:grid;column-gap:1em;margin:0 0 .85em}.g p{margin:0 0 .25em;padding-inline-start:.8em;text-indent:-.8em}.w{display:flex;flex-wrap:wrap;column-gap:.8em;margin:0 0 .35em;break-inside:avoid}.w p{flex:1 1 4em;min-width:0;margin:0}" +
-        ".d{display:grid;column-gap:.9em;margin:0 0 .4em;break-inside:avoid}.d p{margin:0}.d .m{grid-column:2}.d+p{margin-top:.85em}" +
+        ".gl{display:grid;column-gap:.9em;margin:0 0 .4em;break-inside:avoid}.gl p{margin:0}.gl .m{grid-column:2}.gl+p{margin-top:.85em}" +
         ".t{display:flex;align-items:flex-end;margin:0 0 .3em;break-inside:avoid}.t span{min-width:0}.t .n{flex:none;padding-inline-start:.4em}" +
         ".t .d{flex:1 1 1.6em;min-width:1.6em;position:relative;overflow:hidden;margin-inline-start:.4em}.t i{font-size:0}" +
         ".t .d::after{content:\"${".".repeat(300)}\";position:absolute;bottom:0;inset-inline-end:0;white-space:nowrap;letter-spacing:.14em;opacity:.55}" +
