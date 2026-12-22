@@ -4,6 +4,16 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.4 (2026-12-22)
+
+### Fixed
+- **Glossaries and lists of short forms read properly in Text.** Each word or short form stands on the
+  left with its meaning beside it, also when the page has two such lists side by side, or the word is
+  printed halfway down a meaning of two or three lines. Some of them used to turn into headings and run
+  into the next one.
+- **Tables and lists with wide gaps are found in more PDFs,** also where Android reports a whole line of
+  a table as one piece.
+
 ## 1.9.3 (2026-12-22)
 
 ### Added

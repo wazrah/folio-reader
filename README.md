@@ -52,6 +52,7 @@ phone.
 - Switching between Book pages and Text stays at the same words, and each book remembers its view.
 - **Tables** show as printed, scaled to the width of the text and in the colour of your paper; the
   round button under one opens it on the whole screen. Lists printed in columns stay in columns.
+- **Glossaries** keep each word beside its meaning.
 - Forms read better in Book pages, and scanned PDFs have no words to lay out.
 
 ### Locked PDFs open straight away

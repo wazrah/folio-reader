@@ -110,6 +110,8 @@ class FlowBlock(val kind: Kind, val page: Int) {
      */
     var set = 0
     var across = false
+    /** A line of a glossary: 1 is the word (or short form), 2 its meaning. [level] is the room words need, in letter heights. */
+    var pair = 0
     /** A picture that shows a table as it is printed. */
     var table = false
     /** A line of a table of contents printed without dots: where its page number begins. */
@@ -125,7 +127,7 @@ class FlowBlock(val kind: Kind, val page: Int) {
 
     fun copyOf(k: Kind = kind): FlowBlock = FlowBlock(k, page).also {
         it.text.append(text); it.runs += runs; it.box = box; it.size = size
-        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.table = table; it.cut = cut
+        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.pair = pair; it.table = table; it.cut = cut
     }
 }
 
@@ -166,6 +168,7 @@ class PdfFlow(private val pages: PdfPages) {
         /** "Introduction ........ 12": words, a row of dots, and usually a page number. */
         private val CONTENTS = Regex("^(.*?)\\s*((?:$DOTS\\s{0,2}){3,})\\s*((?:\\p{Lu}{1,3}[-\u2013.]?)?(?:\\p{Nd}{1,5}|[ivxlc]{1,8}|[IVXLC]{1,8})(?:\\s?[-\u2013,]\\s?\\p{Nd}{1,5})*)?\\s*$")
         private val LAST_NUMBER = Regex("\\s(\\p{Nd}{1,4})$")
+        private const val SLIM = " iljftIr.,;:'’!|()[]-\u2003"
         private const val HYPHENS = "-\u00AD\u2010"
         private const val TALL = "bdfhklt()[]{}|/\\\"'\u201C\u201D\u2018\u2019!?&%$#@"
         private const val ALEFS = "\u0627\u0623\u0625\u0622\u0671\u0644\u0643\u06A9\u0637\u0638"
@@ -317,10 +320,13 @@ class PdfFlow(private val pages: PdfPages) {
     private fun page(p: Int, withPictures: Boolean): List<FlowBlock> {
         val w = pages.width(p)
         val h = pages.height(p)
-        val all = lines(p)
         val look = look(p)
+        var all = lines(p).map { apart(p, it, look.size, 1.1f, 0.8f) }
+        // on a page with such lines, those with smaller gaps are worth a look too
+        if (all.indices.count { all[it] !== lines(p)[it] } >= 2) all = all.map { apart(p, it, look.size, 0.92f, -2f) }
         val pictures = if (withPictures) pages.pictures(p, all).map { if (it.size > 4) whole(it, all, look.size, h) else it } else emptyList()
-        val kept = rightFirst(body(p).filter { x -> pictures.none { inside(x, it) } }, look.size)
+        val held = body(p).mapTo(HashSet()) { it.start }
+        val kept = rightFirst(all.filter { it.start in held }.filter { x -> pictures.none { inside(x, it) } }, look.size)
         var rows = ArrayList<Row>()
         for (x in kept) {
             val rtl = TextDir.first(x.text) == true
@@ -650,6 +656,40 @@ class PdfFlow(private val pages: PdfPages) {
 
     private fun plainKey(s: String) = DIGITS.replace(s, "#").filter { !it.isWhitespace() }.lowercase()
 
+    /**
+     * The engine may give one box for a line that has wide gaps in it, as the lines of a table do.
+     * Where [x] is much wider than its letters need, its characters tell where the gaps are, and
+     * each part gets a box of its own. [size]: of the ordinary text. [loose], [spare]: how much
+     * wider, as a share of the room needed and in letter heights. Asking for every character's
+     * place would take too long.
+     */
+    private fun apart(p: Int, x: PdfLine, size: Float, loose: Float, spare: Float): PdfLine {
+        val t = x.text
+        if (t.length < 3 || t.none { it.isWhitespace() }) return x
+        val need = t.fold(0f) { a, c -> a + if (c in SLIM) 0.27f else if (c.isUpperCase()) 0.66f else 0.47f } * size
+        var wide = 0f
+        for (r in x.rects) wide += r[2] - r[0]
+        // or it is two lines with a word halfway down between them
+        val tall = x.rects.any { it[3] - it[1] > size * 1.6f } && x.rects.size == 1 && t.length > 8
+        if (!tall && (wide < need * loose || wide - need < size * spare)) return x
+        val spaces = t.indices.filter { it > 0 && it < t.length - 1 && t[it].isWhitespace() && !t[it - 1].isWhitespace() }
+        val next = spaces.map { i -> (i until t.length).first { !t[it].isWhitespace() } }
+        val at = listOf(0) + spaces.map { it - 1 } + next + (t.length - 1)
+        val box = at.zip(pages.boxes(p, at.map { x.start + it })).toMap()
+        val out = ArrayList<FloatArray>()
+        var cut = false
+        fun add(i: Int) { box[i]?.let { b -> out.last().let { o -> o[0] = min(o[0], b[0]); o[1] = min(o[1], b[1]); o[2] = max(o[2], b[2]); o[3] = max(o[3], b[3]) } } }
+        out += box[0]?.copyOf() ?: return x
+        for (k in spaces.indices) {
+            val a = box[spaces[k] - 1] ?: return x
+            val b = box[next[k]] ?: return x
+            add(spaces[k] - 1)
+            if (max(b[0] - a[2], a[0] - b[2]) > size * 0.9f) { out += b.copyOf(); cut = true } else add(next[k])
+        }
+        add(t.length - 1)
+        return if (cut) PdfLine.of(t, x.start, out) ?: x else x
+    }
+
     // ---- letter size: boxes hug the ink, so "aces" is less tall than "Apply" in the same type ----
 
     private fun measure(x: PdfLine, tight: Boolean): FloatArray {
@@ -738,10 +778,13 @@ class PdfFlow(private val pages: PdfPages) {
             !(x.text.first().isLowerCase() && (x.text.length > 40 || SENTENCE_END.containsMatchIn(x.text))) ||
             x.size > body * 1.06f && FIRST_HEAD.matches(x.text)
 
-        val sets = sideBySide(rows, w, body, step, ::head)
-        var setAt = 0
         val numbered = plainContents(rows)
-        val tables = tables(rows.filter { it !in numbered && sets[it]?.table != false && !contents(it.text, true) }, w, body, step)
+        val pairs = glossaries(p, rows, w, body, step) { it in numbered || contents(it.text, true) || head(it) && it.line.gap < body }
+        val sets = sideBySide(rows.filter { it !in pairs }, w, body, step, ::head)
+        var setAt = 0
+        val wide = pairs.values.toSet().flatMap { g -> g.map { width(it.words) } }.sorted()
+        val shownPairs = HashSet<List<Meaning>>()
+        val tables = tables(rows.filter { it !in numbered && it !in pairs && sets[it]?.table != false && !contents(it.text, true) }, w, body, step)
         val shownTables = HashSet<FloatArray>()
 
         val many = rows.count { contents(it.text, false) } >= 3
@@ -752,6 +795,26 @@ class PdfFlow(private val pages: PdfPages) {
         var open: FlowBlock? = null // the paragraph the last line went into
         for (x in rows) {
             val q = prev
+            val glossary = pairs[x]
+            if (glossary != null) {
+                if (shownPairs.add(glossary)) for (e in glossary) {
+                    setAt++
+                    for ((n, list) in listOf(e.words, e.meaning).withIndex()) {
+                        if (list.isEmpty()) continue
+                        val b = FlowBlock(FlowBlock.Kind.CELL, p)
+                        b.box = floatArrayOf(list[0].l, list[0].t, list.maxOf { it.r }, list[0].b)
+                        b.size = x.size
+                        b.set = setAt
+                        b.pair = n + 1
+                        b.level = wide[(wide.size - 1) * 95 / 100]
+                        for (c in list) c.parts.forEachIndexed { i, (t, ch) -> if (b.text.isEmpty()) b.add(clean(t), p, ch) else put(b, t, p, ch, i > 0 && c.close[i]) }
+                        out += b
+                    }
+                }
+                prev = null
+                open = null
+                continue
+            }
             val table = tables.firstOrNull { inside(x.line, it) }
             if (table != null) {
                 if (shownTables.add(table)) {
@@ -890,7 +953,7 @@ class PdfFlow(private val pages: PdfPages) {
     }
 
     /** The parts of a line with wide gaps in it, such as a row of a table: where each begins and ends. */
-    private fun cells(p: Int, x: Row): List<IntRange> {
+    private fun cells(p: Int, x: Row, gap: Float = x.size * 1.6f): List<IntRange> {
         val t = x.line.text
         val spaces = t.indices.filter { it > 0 && it < t.length - 1 && t[it].isWhitespace() && !t[it - 1].isWhitespace() }
         val next = spaces.map { i -> (i until t.length).first { !t[it].isWhitespace() } }
@@ -901,12 +964,152 @@ class PdfFlow(private val pages: PdfPages) {
         for (k in spaces.indices) {
             val a = before[k] ?: continue
             val b = after[k] ?: continue
-            if (max(b[0] - a[2], a[0] - b[2]) < x.size * 1.6f) continue
+            if (max(b[0] - a[2], a[0] - b[2]) < gap) continue
             out += from until spaces[k]
             from = next[k]
         }
         if (out.isNotEmpty()) out += from until t.length
         return out
+    }
+
+    /** A stretch of a printed line: its box, and its text in [parts] with the character each begins at. */
+    private class Piece(val l: Float, var r: Float, val t: Float, val b: Float) {
+        val parts = ArrayList<Pair<String, Int>>()
+        val close = ArrayList<Boolean>()
+        val mid get() = (t + b) / 2
+        fun text() = parts.joinToString(" ") { it.first }
+    }
+
+    /** A word of a glossary and what it means. */
+    private class Meaning(val words: ArrayList<Piece> = ArrayList(), val meaning: ArrayList<Piece> = ArrayList())
+
+    /** Room the words need beside their meaning, in letter heights. */
+    private fun width(words: List<Piece>): Float =
+        words.maxOfOrNull { c -> c.text().fold(0f) { a, ch -> a + if (ch.isUpperCase() || ch.isDigit()) 0.7f else if (ch.isLetter()) 0.55f else 0.4f } } ?: 0f
+
+    private fun pieces(p: Int, x: Row, body: Float): List<Piece> {
+        // a line with words halfway down two others looks twice as tall
+        val gap = min(x.size, body) * 1.1f
+        val out = ArrayList<Piece>()
+        val t = x.line.text
+        val ranges = if (x.line.gap > gap) cells(p, x, gap) else emptyList()
+        if (ranges.size < 2) out += Piece(x.line.l, x.line.r, x.line.t, x.line.b).also { it.parts += t to x.line.start; it.close += false }
+        else {
+            val a = pages.boxes(p, ranges.map { x.line.start + it.first })
+            val z = pages.boxes(p, ranges.map { x.line.start + it.last })
+            for ((i, r) in ranges.withIndex()) {
+                val l = a[i] ?: return emptyList()
+                val e = z[i] ?: return emptyList()
+                val mid = (l[1] + l[3]) / 2
+                val own = x.line.rects.filter { it[0] < e[2] - 0.5f && it[2] > l[0] + 0.5f && it[1] <= mid && it[3] >= mid }
+                out += Piece(l[0], e[2], own.minOfOrNull { it[1] } ?: x.line.t, own.maxOfOrNull { it[3] } ?: x.line.b).also { it.parts += t.substring(r.first, r.last + 1) to x.line.start + r.first; it.close += false }
+            }
+        }
+        x.more.forEachIndexed { i, m ->
+            val q = out.last()
+            if (m.l - q.r > gap) out += Piece(m.l, m.r, m.t, m.b).also { it.parts += m.text to m.start; it.close += false }
+            else { q.r = max(q.r, m.r); q.parts += m.text to m.start; q.close += x.close[i] }
+        }
+        return out
+    }
+
+    /**
+     * Glossaries and lists of short forms: words at one edge, what they mean at another, often in
+     * two such columns to a page. A meaning may take several lines, with its word beside the first
+     * one or halfway down. Each word stays beside its meaning, as text.
+     */
+    private fun glossaries(p: Int, rows: List<Row>, w: Float, body: Float, step: Float, not: (Row) -> Boolean): Map<Row, List<Meaning>> {
+        val out = HashMap<Row, List<Meaning>>()
+        if (rows.count { it.line.gap > body || it.more.isNotEmpty() } < 4) return out
+        val all = rows.map { x -> if (not(x) || TextDir.first(x.text) == true) emptyList() else pieces(p, x, body) }
+        val shapes = ArrayList<Float>()
+        var i = 0
+        while (i < rows.size) {
+            val two = all[i]
+            if (two.size != 2 || two[1].l < two[0].r) { i++; continue }
+            val a = two[0].l
+            val b = two[1].l
+            fun word(c: Piece) = abs(c.l - a) < 2.6f && c.r < b - body * 0.3f
+            fun meaning(c: Piece) = c.l > b - 2.6f && c.l < b + body * 1.6f
+            // (a word halfway down two lines can come as one line with both)
+            fun fits(k: Int) = all[k].let { l -> l.isNotEmpty() && l.all { word(it) || meaning(it) } && l.count { word(it) } <= 1 }
+            var from = i
+            while (from > 0 && rows[from - 1] !in out && all[from - 1].size == 1 && fits(from - 1) && abs(rows[from - 1].base - rows[from].base) < step * 2.5f) from--
+            // a title over the list is no word of it
+            while (from < i && word(all[from][0]) && all[from + 1].any { word(it) }) from++
+            var k = i + 1
+            var foot = rows[i].foot()
+            while (k < rows.size && fits(k) && rows[k].top() > foot - step * 5 && rows[k].top() < foot + step * 4) { foot = max(foot, rows[k].foot()); k++ }
+            val part = (from until k).toList()
+            val full = part.filter { all[it].size > 1 }
+            val words = part.flatMap { all[it] }.filter { word(it) }
+            val told = part.flatMap { all[it] }.filter { !word(it) }
+            val known = shapes.any { abs(it - (b - a)) < 3f }
+            // something further along the same lines: a table
+            val more = full.count { n -> (max(0, n - 4)..min(rows.size - 1, n + 4)).any { m -> m !in part && abs(rows[m].base - rows[n].base) < body * 0.3f && rows[m].line.l > all[n].maxOf { it.r } && rows[m].line.l < all[n].maxOf { it.r } + w * 0.2f && all[m].size == 1 } }
+            fun figures(l: List<Piece>) = l.count { c -> c.text().let { t -> t.count { it.isDigit() } * 2 > t.length } }
+            val fine = b - a > body * 2 && b - a < w * 0.36f && full.size >= (if (known) 1 else 4) && full.size * 4 > part.size && more * 4 < full.size &&
+                figures(told) * 4 < told.size && (known || words.count { c -> c.text().count { it.isLetter() } >= 2 } * 2 >= words.size)
+            if (!fine) { i++; continue }
+            shapes += b - a
+            val list = pair(part.flatMap { all[it] }.map { it to word(it) }, step)
+            part.forEach { out[rows[it]] = list }
+            i = k
+        }
+        return out
+    }
+
+    /** Puts each word of a glossary with the lines of its meaning. The words are the pieces marked true. */
+    private fun pair(pieces: List<Pair<Piece, Boolean>>, step: Float): List<Meaning> {
+        val out = ArrayList<Meaning>()
+        for ((c, word) in pieces) {
+            val q = out.lastOrNull()
+            // a word on two lines
+            val on = q != null && q.meaning.isEmpty() && q.words.isNotEmpty() && c.t - q.words.last().b < step * 0.45f
+            if (word) { if (on) q!!.words += c else out += Meaning(arrayListOf(c)) }
+            else if (q == null) out += Meaning(meaning = arrayListOf(c))
+            else q.meaning += c
+        }
+        // a word broken by a hyphen, each half on a line with a part of the meaning
+        for (k in out.size - 2 downTo 0) {
+            val e = out[k]
+            val f = out[k + 1]
+            if (e.words.lastOrNull()?.text()?.last()?.let { it in HYPHENS } != true || f.words.isEmpty() || f.words[0].t - e.words.last().b !in 0f..step * 0.45f) continue
+            e.words += f.words
+            e.meaning += f.meaning
+            out.removeAt(k + 1)
+        }
+        // two words one after the other, the first with no meaning of its own
+        var n = 0
+        while (n < out.size) {
+            val e = out[n]
+            if (e.words.size > 1 && e.words.last().b - e.words.first().t > (e.meaning.maxOfOrNull { it.b } ?: 0f) - (e.meaning.minOfOrNull { it.t } ?: 0f) + step * 0.6f) {
+                out.add(n, Meaning(arrayListOf(e.words.removeAt(0))))
+            }
+            n++
+        }
+        // words halfway down their meaning, in a PDF that holds the lines from top to bottom: the first lines come before the word
+        val halfway = out.any { e -> e.words.size == 1 && e.meaning.isNotEmpty() && e.meaning.none { abs(it.mid - e.words[0].mid) < step * 0.25f } } ||
+            out.any { e -> e.meaning.any { it.mid < (e.words.firstOrNull()?.mid ?: 0f) - step * 0.7f } }
+        if (halfway) for (k in 0 until out.size - 1) {
+            val e = out[k]
+            if (e.meaning.isEmpty()) continue
+            val mid = if (e.words.isEmpty()) null else (e.words.first().t + e.words.last().b) / 2
+            fun off(n: Int): Float = if (mid == null || n == 0) step * 0.5f else abs((e.meaning[0].t + e.meaning[n - 1].b) / 2 - mid)
+            val all = e.meaning.size
+            if (mid != null && off(all) < step * 0.4f) continue
+            val best = if (mid == null) {
+                // before the first word: as many of the last lines as balance those after it
+                val f = out[k + 1]
+                val at = f.words.firstOrNull()?.mid ?: continue
+                (0..all).minBy { n -> abs(((e.meaning.getOrNull(n)?.t ?: f.meaning.firstOrNull()?.t ?: at) + (f.meaning.firstOrNull()?.b ?: e.meaning.last().b)) / 2 - at) }
+            } else (1..all).minBy { off(it) }
+            val rest = e.meaning.subList(best, all).toList()
+            if (rest.isEmpty() || rest.first().t < e.meaning[0].t) continue
+            repeat(rest.size) { e.meaning.removeAt(e.meaning.size - 1) }
+            out[k + 1].meaning.addAll(0, rest)
+        }
+        return out.filter { it.words.isNotEmpty() || it.meaning.isNotEmpty() }
     }
 
     /** The stretches of a printed line with wide gaps between them: left and right edges. */
@@ -1122,7 +1325,8 @@ class PdfFlow(private val pages: PdfPages) {
             tight -> {}
             last in HYPHENS && t.length > 1 && t[t.length - 2].isLetter() -> {
                 // "exam-" + "ple" loses its hyphen, "Anglo-" + "Saxon" keeps it
-                if (first.isLowerCase() || last != '-') t.setLength(t.length - 1)
+                if (first.isUpperCase() && t[t.length - 2].isUpperCase()) t.setCharAt(t.length - 1, '-')
+                else if (first.isLowerCase() || last != '-') t.setLength(t.length - 1)
             }
             wide(last) && wide(first) -> {}
             else -> { b.runs += t.length; b.runs += page; b.runs += max(0, ch - 1); t.append(' ') }
@@ -1206,10 +1410,11 @@ class PdfFlow(private val pages: PdfPages) {
                         val all = list.subList(i, list.size).takeWhile { with(it) }.map { it.text.length }.sorted()
                         val usual = all[(all.size - 1) * 3 / 4] * 0.47f + 0.5f
                         val em = if (usual < 8.5f) usual.coerceIn(5.8f, 6.9f) else min(usual, 24f)
-                        if (b.across) sb.append("<div class=\"w\">")
+                        if (b.pair > 0) sb.append("<div class=\"d\" style=\"grid-template-columns:minmax(0,min(").append(Math.round((b.level + 0.2f).coerceIn(2.5f, 9f) * 10) / 10f).append("em,42%)) minmax(0,1fr)\">")
+                        else if (b.across) sb.append("<div class=\"w\">")
                         else sb.append("<div class=\"g\" style=\"grid-template-columns:repeat(auto-fill,minmax(min(100%,").append(Math.round(em * 10) / 10f).append("em),1fr))\">")
                     }
-                    sb.append("<p dir=\"auto\"")
+                    sb.append(if (b.pair == 2) "<p class=\"m\" dir=\"auto\"" else "<p dir=\"auto\"")
                     source(sb, b)
                     sb.append('>')
                     words(sb, b)
@@ -1237,6 +1442,7 @@ class PdfFlow(private val pages: PdfPages) {
         "body>h2:first-child{margin-top:0}.r{margin:0 0 .35em;font-size:.92em}.c{font-size:.85em;text-align:center;margin:0 0 1.2em}" +
         ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}.$TABLE_CLASS{margin-bottom:.9em;break-after:auto}.$TABLE_CLASS .t{max-height:calc(100vh - 7em) !important}.$TABLE_CLASS .b{display:block;margin:4px 0 0;margin-inline-start:auto}" +
         ".g{display:grid;column-gap:1em;margin:0 0 .85em}.g p{margin:0 0 .25em;padding-inline-start:.8em;text-indent:-.8em}.w{display:flex;flex-wrap:wrap;column-gap:.8em;margin:0 0 .35em;break-inside:avoid}.w p{flex:1 1 4em;min-width:0;margin:0}" +
+        ".d{display:grid;column-gap:.9em;margin:0 0 .4em;break-inside:avoid}.d p{margin:0}.d .m{grid-column:2}.d+p{margin-top:.85em}" +
         ".t{display:flex;align-items:flex-end;margin:0 0 .3em;break-inside:avoid}.t span{min-width:0}.t .n{flex:none;padding-inline-start:.4em}" +
         ".t .d{flex:1 1 1.6em;min-width:1.6em;position:relative;overflow:hidden;margin-inline-start:.4em}.t i{font-size:0}" +
         ".t .d::after{content:\"${".".repeat(300)}\";position:absolute;bottom:0;inset-inline-end:0;white-space:nowrap;letter-spacing:.14em;opacity:.55}" +
