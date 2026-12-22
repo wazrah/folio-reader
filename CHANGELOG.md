@@ -4,6 +4,14 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.7 (2026-12-22)
+
+### Fixed
+- **Figures stay in one piece in Text.** A diagram with large coloured shapes was taken for a table in its
+  middle and cut in three. Rows of labelled shapes above each other are one picture now too.
+- **The words that belong to a figure stay with it:** labels beside its rows, and those between it and its
+  caption, such as "(a)" and "(b)", are part of the picture instead of loose lines in the text.
+
 ## 1.9.6 (2026-12-22)
 
 ### Fixed

@@ -1701,14 +1701,21 @@ object PictureFinder {
             // letters on the edge of a chart belong to it
             val edge = f.copyOf()
             for (x in words) {
-                if (x.text.length > 25 || x.r - x.l > fw * 0.6f) continue
+                if (!label(x) && (x.text.length > 25 || x.r - x.l > fw * 0.6f)) continue
                 if (x.r > f[0] - 4 && x.l < f[2] + 4 && x.b > f[1] - 4 && x.t < f[3] + 4) {
                     edge[0] = min(edge[0], x.l); edge[1] = min(edge[1], x.t); edge[2] = max(edge[2], x.r); edge[3] = max(edge[3], x.b)
                 }
             }
             out += floatArrayOf(max(0f, edge[0] - 1), max(0f, edge[1] - 1), min(w / k, edge[2] + 1), min(h / k, edge[3] + 1))
         }
-        return merge(out, 0f) + tables
+        val whole = stacked(merge(out, 0f), words)
+        for (f in whole) for (left in listOf(true, false)) for (x in beside(f, words, left)) {
+            f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, min(f[1], x.t - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        }
+        for (f in whole) for (x in above(f, words)) {
+            f[0] = max(0f, min(f[0], x.l - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        }
+        return merge(whole, 0f) + tables
     }
 
     /**
@@ -1759,7 +1766,7 @@ object PictureFinder {
                 val z = alike[to]
                 // lines in a photo or a chart have few words between them
                 val filled = (from until to).count { n -> words.any { x -> val y = (x.t + x.b) / 2 * k; y > alike[n][2] && y < alike[n + 1][2] && x.r * k > a[0] && x.l * k < a[1] } }
-                if (to - from >= 2 && filled >= 2 && filled * 2 >= to - from) {
+                if (to - from >= 2 && filled >= 2 && filled * 2 >= to - from && !reaches(ink, w, a[0], a[1], a[2], z[2])) {
                     val f = floatArrayOf(max(0f, (a[0] - 3) / k), max(0f, (a[2] - 4) / k), min(w.toFloat(), a[1] + 4f) / k, min(h.toFloat(), z[2] + 4f) / k, 1f)
                     // rules that reach only part of the way across belong to the table around them
                     for (o in out.filter { it[0] < f[2] && it[2] > f[0] && it[1] < f[3] - 8 && it[3] > f[1] + 8 }) {
@@ -1771,6 +1778,64 @@ object PictureFinder {
                 from = max(to, from + 1)
             }
             used += alike
+        }
+        return out
+    }
+
+    /**
+     * Whether the ink between lines [y0] and [y1] goes on past [x0] or [x1]: a table ends at its
+     * edges, but the large coloured shapes of a diagram, which look like lines too, may not.
+     */
+    private fun reaches(ink: BooleanArray, w: Int, x0: Int, x1: Int, y0: Int, y1: Int): Boolean {
+        fun past(from: Int, to: Int) = from >= 0 && to < w && (y0..y1).count { y -> (from..to).all { ink[y * w + it] } } > (y1 - y0) * 0.1f
+        return past(x0 - 7, x0 + 1) || past(x1 - 1, x1 + 7)
+    }
+
+    /**
+     * The words that stand beside figure [f] and name its rows: a few short lines, each on its own.
+     * A column of text beside a picture has long lines, or many close together.
+     */
+    private fun beside(f: FloatArray, words: List<PdfLine>, left: Boolean): List<PdfLine> {
+        val near = words.filter { x ->
+            min(x.b, f[3]) - max(x.t, f[1]) > (x.b - x.t) * 0.5f && if (left) x.r <= f[0] + 2 && x.r > f[0] - 30 else x.l >= f[2] - 2 && x.l < f[2] + 30
+        }.sortedBy { it.t }
+        if (near.isEmpty() || near.any { it.text.length > 25 || it.r - it.l > (f[2] - f[0]) * 0.4f || PdfFlow.CAPTION.matches(it.text) }) return emptyList()
+        var run = 1
+        for ((a, b) in near.zipWithNext()) {
+            run = if (b.t - a.b < (a.b - a.t) * 0.9f) run + 1 else 1
+            if (run > 3) return emptyList()
+        }
+        return near
+    }
+
+    /** Several labels the PDF engine gives as one line, wide gaps between them. */
+    private fun label(x: PdfLine) = x.text.length <= 60 && x.gap > (x.b - x.t) * 1.5f
+
+    /** The short lines between figure [f] and the caption under it, "(a)" and "(b)" say, are part of the figure. */
+    private fun above(f: FloatArray, words: List<PdfLine>): List<PdfLine> {
+        val under = words.filter { it.r > f[0] && it.l < f[2] && (it.t + it.b) / 2 > f[3] }
+        val caption = under.filter { PdfFlow.CAPTION.matches(it.text) }.minByOrNull { it.t } ?: return emptyList()
+        val between = under.filter { it.b < caption.t + 2 }
+        if (caption.t - f[3] > 70 || between.any { !label(it) && (it.text.length > 25 || it.r - it.l > (f[2] - f[0]) * 0.6f) }) return emptyList()
+        return between
+    }
+
+    /** Rows of labelled shapes above each other are one diagram, unless words of the text come between. */
+    private fun stacked(all: List<FloatArray>, words: List<PdfLine>): List<FloatArray> {
+        val out = ArrayList(all.sortedBy { it[1] })
+        fun within(f: FloatArray) = words.filter { x -> x.r > f[0] && x.l < f[2] && (x.t + x.b) / 2 > f[1] && (x.t + x.b) / 2 < f[3] }
+        var i = 0
+        while (i < out.size - 1) {
+            val a = out[i]
+            val k = (i + 1 until out.size).firstOrNull { n ->
+                val b = out[n]
+                val f = floatArrayOf(min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+                b[1] - a[3] < 32 && min(a[2], b[2]) - max(a[0], b[0]) > min(a[2] - a[0], b[2] - b[0]) * 0.6f &&
+                    within(a).isNotEmpty() && within(b).isNotEmpty() && within(f).none { it.text.length > 40 || PdfFlow.CAPTION.matches(it.text) }
+            }
+            if (k == null) { i++; continue }
+            val b = out.removeAt(k)
+            a[0] = min(a[0], b[0]); a[1] = min(a[1], b[1]); a[2] = max(a[2], b[2]); a[3] = max(a[3], b[3])
         }
         return out
     }
