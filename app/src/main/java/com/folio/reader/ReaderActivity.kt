@@ -231,7 +231,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         reader.message = getString(R.string.opening)
         // the first time, read a little of the text to tell whether this is an Arabic book
         val sample = !book.rtlChecked && !book.rtl
-        PdfDoc.open(Library.file(this, book.id), pw, PdfDoc.plainDir(this), sampleText = sample) { res ->
+        PdfDoc.open(Library.file(this, book.id), pw, PdfDoc.plainDir(this), Sizes.file(this, book.id), sampleText = sample) { res ->
             if (isFinishing || isDestroyed) {
                 res.getOrNull()?.close()
                 return@open

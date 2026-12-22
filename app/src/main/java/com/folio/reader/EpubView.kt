@@ -660,7 +660,26 @@ window.__folio = (function(){
     var rs = rtlAt(r.startContainer), re = rtlAt(r.endContainer);
     return [textOf(r), rs ? s.right : s.left, s.top, s.bottom, re ? e.left : e.right, e.top, e.bottom];
   }
-  return {where: where, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
+  // ---- the pictures of a PDF are drawn from its pages, which takes a while: the words come first,
+  // then the pictures one by one, those nearest to the screen before the others ----
+  var busy = 0;
+  function pics(){
+    while (busy < 2) {
+      var l = document.querySelectorAll('image[data-h]'), best = null, near = 0;
+      for (var i = 0; i < l.length; i++) {
+        var r = l[i].getBoundingClientRect();
+        var d = st.scroll ? Math.abs(r.top + r.height / 2 - st.H / 2) : Math.abs(r.left + r.width / 2 - st.W / 2);
+        if (!best || d < near) { best = l[i]; near = d; }
+      }
+      if (!best) break;
+      busy++;
+      best.onload = best.onerror = function(){ this.onload = this.onerror = null; busy--; pics(); };
+      best.setAttribute('href', best.getAttribute('data-h'));
+      best.removeAttribute('data-h');
+    }
+    return 1;
+  }
+  return {where: where, pics: pics, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
     apply: apply, info: info, go: go, fresh: fresh, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
     pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
@@ -1345,6 +1364,7 @@ window.__folio = (function(){
     }
 
     private fun settled() {
+        if (book?.fixedLayout == false) web.evaluateJavascript("window.__folio && __folio.pics()", null)
         report()
         uncover()
         if (turnDir != 0) {

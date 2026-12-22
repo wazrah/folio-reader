@@ -191,6 +191,9 @@ class PdfFlow(private val pages: PdfPages) {
     private val noteCache = Lru<Notes>(160)
     private val starts = HashMap<Int, Int>()
 
+    /** The lines of a page with those in one box taken apart ([apart]). */
+    private val partCache = Lru<List<PdfLine>>(80)
+
     private fun lines(p: Int) = lineCache.getOrPut(p) { pages.lines(p) }
 
     // =====================================================================
@@ -321,15 +324,7 @@ class PdfFlow(private val pages: PdfPages) {
         val w = pages.width(p)
         val h = pages.height(p)
         val look = look(p)
-        var all = lines(p).map { apart(p, it, look.size, 1.1f, 0.8f) }
-        // on a page with such lines, those with smaller gaps are worth a look too
-        if (all.indices.count { all[it] !== lines(p)[it] } >= 2) all = all.map { apart(p, it, look.size, 0.92f, -2f) }
-        // a long line hides its gap: look where two others of the same column have theirs
-        val gaps = all.indices.filter { all[it] !== lines(p)[it] }.map { all[it].rects }
-        all = all.map { x ->
-            val at = x.rects.singleOrNull()
-            if (at != null && gaps.count { abs(it[0][0] - at[0]) < 2.6f && it[0][2] < it[1][0] && it[1][0] < at[2] && it[1][0] - it[0][2] < w * 0.2f } >= 2) apart(p, x, look.size, 0f, -1000f) else x
-        }
+        val all = partCache.getOrPut(p) { parts(p, look.size) }
         val pictures = if (withPictures) pages.pictures(p, all).map { if (it.size > 4) whole(it, all, look.size, h) else it } else emptyList()
         val held = body(p).mapTo(HashSet()) { it.start }
         val kept = rightFirst(all.filter { it.start in held }.filter { x -> pictures.none { inside(x, it) } }, look.size)
@@ -642,6 +637,39 @@ class PdfFlow(private val pages: PdfPages) {
         return p to ch
     }
 
+    /** Section [k] with the answers to all that is asked about it later: [shown], [sectionOf] and [notes]. */
+    fun pack(k: Int): FlowPack {
+        val a = start(k)
+        val z = start(k + 1)
+        val moves = ArrayList<Int>()
+        val notes = HashMap<String, List<Pair<String, String>>>()
+        for (p in a until z) {
+            fun move(from: Int, to: Int, page: Int, ch: Int) { moves += p; moves += from; moves += to; moves += page; moves += ch }
+            val tables = blocks(p).filter { it.table }
+            val all = lines(p)
+            if (tables.isNotEmpty()) for ((i, x) in all.withIndex()) {
+                val t = tables.firstOrNull { inside(x, it.box) } ?: continue
+                move(x.start, all.getOrNull(i + 1)?.start ?: Int.MAX_VALUE, p, t.runs[2])
+            }
+            fun each(b: FlowBlock, page: Int, ch: Int) {
+                for (i in b.runs.indices step 3) {
+                    if (b.runs[i + 1] != p) continue
+                    val end = if (i + 3 < b.runs.size) b.runs[i + 3] else b.text.length
+                    move(b.runs[i + 2] - (if (i == 0) 6 else 0), b.runs[i + 2] + end - b.runs[i], page, ch)
+                }
+            }
+            val here = notesOf(p)
+            for (n in here.list) each(n.block, p, if (n.at >= 0) n.at else max(0, here.end))
+            here.lead?.let { b ->
+                val back = notesOf(p - 1)
+                back.list.lastOrNull()?.let { each(b, p - 1, if (it.at >= 0) it.at else max(0, back.end)) }
+            }
+            for (n in -1..here.list.lastIndex) notes(p, n).let { if (it.isNotEmpty()) notes["$p/$n"] = it }
+        }
+        val tail = if (k > 0 && leads(a)) blocks(a).first { it.kind == FlowBlock.Kind.TEXT }.let { last(it) + 1 } else 0
+        return FlowPack(a, z, tail, html(k, false), moves.toIntArray(), notes)
+    }
+
     /** The lines of [p] without running headers, footers and page numbers. */
     private fun body(p: Int): List<PdfLine> {
         val h = pages.height(p)
@@ -670,6 +698,20 @@ class PdfFlow(private val pages: PdfPages) {
     }
 
     private fun plainKey(s: String) = DIGITS.replace(s, "#").filter { !it.isWhitespace() }.lowercase()
+
+    /** The lines of page [p], each part of a line with wide gaps in a box of its own. [size]: of the ordinary text. */
+    private fun parts(p: Int, size: Float): List<PdfLine> {
+        var all = lines(p).map { apart(p, it, size, 1.1f, 0.8f) }
+        // on a page with such lines, those with smaller gaps are worth a look too
+        if (all.indices.count { all[it] !== lines(p)[it] } >= 2) all = all.map { apart(p, it, size, 0.92f, -2f) }
+        // a long line hides its gap: look where two others of the same column have theirs
+        val gaps = all.indices.filter { all[it] !== lines(p)[it] }.map { all[it].rects }
+        all = all.map { x ->
+            val at = x.rects.singleOrNull()
+            if (at != null && gaps.count { abs(it[0][0] - at[0]) < 2.6f && it[0][2] < it[1][0] && it[1][0] < at[2] && it[1][0] - it[0][2] < pages.width(p) * 0.2f } >= 2) apart(p, x, size, 0f, -1000f) else x
+        }
+        return all
+    }
 
     /**
      * The engine may give one box for a line that has wide gaps in it, as the lines of a table do.
@@ -1513,7 +1555,7 @@ class PdfFlow(private val pages: PdfPages) {
 
     private val CSS = "body{font-size:1.1em}p{margin:0 0 .85em}h2{font-size:1.3em;line-height:1.3;margin:1.3em 0 .6em;break-after:avoid;break-inside:avoid}" +
         "body>h2:first-child{margin-top:0}.r{margin:0 0 .35em;font-size:.92em}.c{font-size:.85em;text-align:center;margin:0 0 1.2em}" +
-        ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}.$TABLE_CLASS{margin-bottom:.9em;break-after:auto}.$TABLE_CLASS .t{max-height:calc(100vh - 7em) !important}.$TABLE_CLASS .b{display:block;margin:4px 0 0;margin-inline-start:auto}" +
+        ".ph{text-align:center;margin:.9em 0 .5em;break-inside:avoid;break-after:avoid;line-height:1 !important}.ph svg{display:inline-block;vertical-align:bottom}.$TABLE_CLASS{margin-bottom:.9em;break-after:auto}.$TABLE_CLASS .t{max-height:calc(100vh - 7em) !important}.$TABLE_CLASS .b,.under .b{display:block;margin:4px 0 0;margin-inline-start:auto}.under .b{margin:6px auto 0}" +
         ".g{display:grid;column-gap:1em;margin:0 0 .85em}.g p{margin:0 0 .25em;padding-inline-start:.8em;text-indent:-.8em}.w{display:flex;flex-wrap:wrap;column-gap:.8em;margin:0 0 .35em;break-inside:avoid}.w p{flex:1 1 4em;min-width:0;margin:0}" +
         ".gl{display:grid;column-gap:.9em;margin:0 0 .4em;break-inside:avoid}.gl p{margin:0}.gl .m{grid-column:2}.gl+p{margin-top:.85em}" +
         ".t{display:flex;align-items:flex-end;margin:0 0 .3em;break-inside:avoid}.t span{min-width:0}.t .n{flex:none;padding-inline-start:.4em}" +
@@ -1599,7 +1641,7 @@ class PdfFlow(private val pages: PdfPages) {
             sb.append("<div class=\"ph $TABLE_CLASS\"")
             source(sb, b)
             sb.append(">\u200B").append(link).append("<svg class=\"t\" style=\"width:min(100%,${iw}px);height:auto\" viewBox=\"0 0 $iw $ih\">")
-                .append("<image width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" href=\"/photo/").append(where).append(".jpg\"/></svg>")
+                .append("<image width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" data-h=\"/photo/").append(where).append(".jpg\"/></svg>")
                 .append("<svg class=\"b\" width=\"34\" height=\"34\" viewBox=\"0 0 34 34\">")
             enlarge(sb, 17, 17)
             sb.append("</svg></a></div>\n")
@@ -1610,12 +1652,17 @@ class PdfFlow(private val pages: PdfPages) {
         w = max(w, 72f)
         val h = max(48f, w * bh / bw)
         val iw = Math.round(w); val ih = Math.round(h)
-        sb.append("<div class=\"ph\"")
+        // words in the corner where the button goes: it stands under the picture then
+        val corner = 38f * bw / iw
+        val under = lines(b.page).any { x -> x.rects.any { it[2] > f[2] - corner && it[0] < f[2] && it[3] > f[3] - corner && it[1] < f[3] } }
+        sb.append(if (under) "<div class=\"ph under\"" else "<div class=\"ph\"")
         source(sb, b)
         sb.append(">\u200B").append(link).append("<svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
             .append("<clipPath id=\"k$n\"><rect width=\"$iw\" height=\"$ih\" rx=\"10\"/></clipPath>")
-            .append("<image clip-path=\"url(#k$n)\" width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" href=\"/photo/").append(where).append(".jpg\"/>")
-        enlarge(sb, iw - 21, ih - 21)
+            .append("<rect width=\"$iw\" height=\"$ih\" rx=\"10\" fill=\"currentColor\" fill-opacity=\".05\"/>")
+            .append("<image clip-path=\"url(#k$n)\" width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" data-h=\"/photo/").append(where).append(".jpg\"/>")
+        if (under) sb.append("</svg><svg class=\"b\" width=\"34\" height=\"34\" viewBox=\"0 0 34 34\">")
+        if (under) enlarge(sb, 17, 17) else enlarge(sb, iw - 21, ih - 21)
         sb.append("</svg></a></div>\n")
     }
 
@@ -1711,6 +1758,12 @@ object PictureFinder {
         val whole = stacked(merge(out, 0f), words)
         for (f in whole) for (left in listOf(true, false)) for (x in beside(f, words, left)) {
             f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, min(f[1], x.t - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        }
+        // the labels of the columns of a diagram, right over it in one line
+        for (f in whole) for (x in words) {
+            if (label(x) && x.b <= f[1] + 2 && f[1] - x.b < (x.b - x.t) * 1.2f && x.l > f[0] - 12 && x.r < f[2] + 12 && !PdfFlow.CAPTION.matches(x.text)) {
+                f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, x.t - 1); f[2] = min(w / k, max(f[2], x.r + 1))
+            }
         }
         for (f in whole) for (x in above(f, words)) {
             f[0] = max(0f, min(f[0], x.l - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
