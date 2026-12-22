@@ -35,6 +35,8 @@ and the APK to install where one is attached.
 - **Letters no longer go missing in some PDFs.** Files that note how a letter or word should be read
   (many Arabic PDFs, and English ones with joined letters such as "fl") lost letters when you
   searched, copied or highlighted. Search, picked text and the quick preview now get every word.
+- **Quick preview:** sliding, or dragging the blue handles, now picks more than one word.
+- **Search and the page selector** work with Enter on a real keyboard.
 
 ### Good to know
 - Tables and forms are easier to read in Page. Scanned PDFs have no words to lay out, so they stay in Page.
