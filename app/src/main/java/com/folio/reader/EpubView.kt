@@ -161,6 +161,7 @@ window.__folio = (function(){
       s += 'p,li,dd,dt,blockquote,div,td{line-height:' + c.lh + ' !important;}';
       s += 'img,svg,video,image{max-width:100% !important;}';
       s += 'img{height:auto !important;}';
+      s += 'body{overflow-wrap:break-word;}'; // a web address longer than the line
       s += 'pre{white-space:pre-wrap !important;word-wrap:break-word !important;}';
       s += 'table{max-width:100% !important;}';
       var f = [];

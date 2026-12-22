@@ -52,6 +52,7 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             (close.layoutParams as FrameLayout.LayoutParams).setMargins(b.left + act.dp(16), b.top + act.dp(12), b.right + act.dp(16), 0)
             (see.layoutParams as FrameLayout.LayoutParams).setMargins(b.left, 0, b.right, b.bottom + act.dp(24))
+            image.bars = max(b.top, b.bottom)
             root.requestLayout()
             insets
         }
@@ -85,6 +86,10 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
 
     /** Shows a bitmap fitted to the view, and zooms and moves it with the fingers. */
     private class ZoomView(c: Context) : View(c) {
+        /** Height of the system bars, kept clear of the picture until it is zoomed. */
+        var bars = 0
+            set(v) { field = v; settle() }
+
         private var bmp: Bitmap? = null
         private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
         private val m = Matrix()
@@ -95,7 +100,7 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
 
         fun set(b: Bitmap) { bmp = b; zoom = 1f; dx = 0f; dy = 0f; invalidate() }
 
-        private fun fit(b: Bitmap) = min(width / b.width.toFloat(), height / b.height.toFloat()) * 0.96f
+        private fun fit(b: Bitmap) = min(width / b.width.toFloat(), max(1, height - 2 * bars) / b.height.toFloat()) * 0.96f
 
         /** Keeps the picture from leaving the screen: centred while it fits, edge to edge when it doesn't. */
         private fun settle() {
