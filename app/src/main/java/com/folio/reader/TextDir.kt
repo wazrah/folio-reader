@@ -71,4 +71,53 @@ object TextDir {
         val t = count(title ?: "")
         return t[0] > t[1]
     }
+
+    private fun isMark(c: Char) = Character.getType(c).let { it == Character.NON_SPACING_MARK.toInt() || it == Character.ENCLOSING_MARK.toInt() }
+
+    /**
+     * Some PDFs hold (parts of) right-to-left words back to front, as they are painted, and the
+     * PDF engine hands them on like that. Puts the letters of such words in reading order: each
+     * further to the left than the one before. [box] gives the left and right edge of a character
+     * of [text]. Words stay where they are, and words already in order are left alone.
+     */
+    fun mendWords(text: String, box: (Int) -> FloatArray?): String {
+        var out: StringBuilder? = null
+        // a line broken inside a word can begin with the vowel mark of its first letter
+        if (text.length > 1 && isMark(text[0]) && isRtlLetter(text[1].code)) {
+            out = StringBuilder(text)
+            out.setCharAt(0, text[1])
+            out.setCharAt(1, text[0])
+        }
+        var i = 0
+        while (i < text.length) {
+            if (!isRtlLetter(text[i].code)) { i++; continue }
+            val from = i
+            while (i < text.length && (isRtlLetter(text[i].code) || isMark(text[i]))) i++
+            if (i - from < 2) continue
+            val at = (from until i).map { box(it) ?: return@map null }
+            if (at.any { it == null }) continue
+            fun mid(k: Int) = at[k]!!.let { (it[0] + it[1]) / 2 }
+            val letters = at.indices.filter { !isMark(text[from + it]) }
+            // a letter wholly to the right of the one before it
+            val wrong = (1 until letters.size).any { k ->
+                val a = at[letters[k - 1]]!!
+                val b = at[letters[k]]!!
+                b[0] >= a[1] - minOf(a[1] - a[0], b[1] - b[0]) * 0.3f && mid(letters[k]) > mid(letters[k - 1]) + 0.5f
+            }
+            if (!wrong) continue
+            val word = StringBuilder()
+            val marks = at.indices.filter { isMark(text[from + it]) }.groupBy { m -> letters.minBy { kotlin.math.abs(mid(it) - mid(m)) } }
+            // letters drawn as one shape keep the order they came in
+            for (k in letters.sortedByDescending { mid(it) }) {
+                word.append(text[from + k])
+                marks[k]?.forEach { word.append(text[from + it]) }
+            }
+            if (out == null) out = StringBuilder(text)
+            out.replace(from, i, word.toString())
+        }
+        return out?.toString() ?: text
+    }
+
+    /** Whether [s] has any right-to-left letters. */
+    fun hasRtl(s: CharSequence) = s.any { isRtlLetter(it.code) }
 }

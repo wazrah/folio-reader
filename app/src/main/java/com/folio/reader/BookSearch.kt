@@ -199,12 +199,10 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
                 else if (Find.key(t).length >= 2) main.postDelayed(pause, TYPING_PAUSE_MS)
             }
         })
-        edit.setOnEditorActionListener { _, action, _ ->
-            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+        edit.onAction(EditorInfo.IME_ACTION_SEARCH) {
             main.removeCallbacks(pause)
             search(edit.text.toString(), force = true)
             act.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(edit.windowToken, 0)
-            true
         }
         d.setOnDismissListener {
             main.removeCallbacks(pause)

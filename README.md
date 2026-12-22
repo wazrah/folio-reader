@@ -40,6 +40,21 @@ phone.
   the screen allows, especially in Folio mode.
 - Even and odd pages are measured separately, so a printed book's gutter doesn't waste space.
 
+### PDFs as text
+- **Text,** next to Book pages and Continuous in "Aa", shows the words of a PDF laid out again for the
+  screen, at your text size, font, spacing and margins: one or two pages side by side, or one long page.
+- Paragraphs are put back together, and running headers, footers and page numbers are left out.
+- **Photos and charts** sit in the text, scaled down. The round button on the corner enlarges them.
+- **Footnotes** stay out of the reading. A small **?** stands where the number was; tap it to read the note.
+- **Contents pages** keep one entry to a line, with the dots cut to fit and the page number at the end.
+- **Two page numberings:** the text has its own pages, with the real PDF page beside them. Tap the
+  number to switch which one leads. The page selector takes either.
+- Switching between Book pages and Text stays at the same words, and each book remembers its view.
+- **Tables** show as printed, scaled to the width of the text and in the colour of your paper; the
+  round button under one opens it on the whole screen. Lists printed in columns stay in columns.
+- **Glossaries** keep each word beside its meaning.
+- Forms read better in Book pages, and scanned PDFs have no words to lay out.
+
 ### Locked PDFs open straight away
 - Password-protected PDFs, including AES-256.
 - Tick **Remember password** and Folio stores it encrypted with a key held in the Android
@@ -52,6 +67,8 @@ phone.
 - Text size; Publisher, Serif or Sans fonts; line spacing; margins.
 - Pages or scroll, and two columns like an open book when unfolded.
 - The same page curl, a table of contents, and footnote links with "back to where I was".
+- **Keeps your sentence:** folding, turning the phone sideways, or changing the text size always
+  comes back to the page with the word you were at.
 - DRM-protected EPUBs are refused with a clear message, and a chapter that is missing or damaged
   in the file says so instead of showing an empty page.
 
@@ -88,6 +105,8 @@ phone.
   every app that adds a selected-text action (a dictionary, Google search, a notes app…).
 - **Bookmark pages:** tap the ribbon in the top bar. Bookmarked pages show a small ribbon in the
   corner. With two pages side by side, the bookmark goes on the first of the two.
+- **In Text view** a bookmark is kept on the words, with a small ribbon beside their line, and
+  highlights show in both views.
 - **Find them again:** the list button in the top bar shows every bookmark and highlight in the
   book; tap one to jump straight to its page.
 - Saved per book on the phone and in its backup, and kept when you change the margins or the page
@@ -164,7 +183,7 @@ signing config before publishing it anywhere.
 ## How it's built
 
 Plain Kotlin and Android framework widgets: no AndroidX, no third-party PDF library. PDFs are drawn
-by Android's built-in `PdfRenderer`; EPUBs are paginated in a WebView with CSS columns.
+by Android's built-in `PdfRenderer`; EPUBs (and PDFs as text) are paginated in a WebView with CSS columns.
 
 | File | What it does |
 | --- | --- |
@@ -175,9 +194,13 @@ by Android's built-in `PdfRenderer`; EPUBs are paginated in a WebView with CSS c
 | `ReaderView.kt` | The PDF page surface: layouts, Folio mode, gestures, zoom, rendering cache, page turns |
 | `PageCurl.kt` | Geometry of the page curl |
 | `PdfDoc.kt` | Wrapper around `PdfRenderer` (one render thread) and margin detection |
+| `PdfFlow.kt` | Turns a PDF's lines into paragraphs, headings, captions and pictures (no Android in it) |
+| `PdfText.kt` | Text view: feeds `PdfFlow` to `EpubView`, and keeps the two page numberings |
+| `PictureViewer.kt` | A picture from the text on the whole screen, with zoom |
 | `EpubBook.kt` | EPUB parser: container, OPF, spine, NAV/NCX contents, cover, DRM check |
-| `EpubView.kt` | EPUB page surface: WebView with CSS-column pagination, gestures, links |
+| `EpubView.kt` | EPUB and Text view surface: WebView with CSS-column pagination, gestures, links, the place being read |
 | `EpubReaderActivity.kt` | EPUB reader screen: text settings, contents, progress |
+| `TextControls.kt` | Text size, font, spacing and margins in "Aa", for EPUBs and Text view |
 | `TurnOverlay.kt` | Curl and slide animation between two screens (used for EPUB) |
 | `Store.kt` | Library index, settings, Keystore-encrypted passwords |
 | `TextDir.kt` | Tells right-to-left (Arabic) text from left-to-right: page direction, selection handles |

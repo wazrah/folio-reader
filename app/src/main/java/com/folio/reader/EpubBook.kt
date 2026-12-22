@@ -17,16 +17,16 @@ class EpubException(res: Int) : UserError(res)
  * A read-only view of an EPUB (2 or 3) file: metadata, reading order (spine), table of
  * contents and cover. Content files are streamed straight out of the zip.
  */
-class EpubBook private constructor(private val zip: ZipFile) : Closeable {
+class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSource {
 
     class SpineItem(val path: String, val size: Long)
     class TocEntry(val title: String, val path: String, val anchor: String?, val depth: Int)
 
-    var title = ""
+    override var title = ""
         private set
     var author: String? = null
         private set
-    var spine: List<SpineItem> = emptyList()
+    override var spine: List<SpineItem> = emptyList()
         private set
     var toc: List<TocEntry> = emptyList()
         private set
@@ -36,7 +36,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
     /** Page progression the book declares ("rtl" or "ltr"), or null when it leaves it open. */
     private var progression: String? = null
     /** Fixed-layout book: every spine item is one designed page. */
-    var fixedLayout = false
+    override var fixedLayout = false
         private set
     var coverPath: String? = null
         private set
@@ -46,13 +46,13 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
     private var starts = DoubleArray(0)
     private var totalSize = 1.0
 
-    fun spineIndexOf(path: String): Int = spineIndex[path] ?: -1
-    fun open(path: String): InputStream? = zip.getEntry(path)?.let { zip.getInputStream(it) }
-    fun mediaType(path: String): String = mediaTypes[path] ?: guessType(path)
+    override fun spineIndexOf(path: String): Int = spineIndex[path] ?: -1
+    override fun open(path: String): InputStream? = zip.getEntry(path)?.let { zip.getInputStream(it) }
+    override fun mediaType(path: String): String = mediaTypes[path] ?: guessType(path)
 
     /** Where chapter [i] starts in the book, 0..1, weighted by text size. */
-    fun chapterStart(i: Int): Double = if (i in starts.indices) starts[i] else 1.0
-    fun chapterWeight(i: Int): Double = if (i in spine.indices) spine[i].size / totalSize else 0.0
+    override fun chapterStart(i: Int): Double = if (i in starts.indices) starts[i] else 1.0
+    override fun chapterWeight(i: Int): Double = if (i in spine.indices) spine[i].size / totalSize else 0.0
 
     /** Overall progress for being on [page] (0-based) of [pages] in chapter [i]. */
     fun progress(i: Int, page: Int, pages: Int): Float =
@@ -69,7 +69,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable {
     }
 
     /** Best table-of-contents title for chapter [i]. */
-    fun chapterTitle(i: Int): String? {
+    override fun chapterTitle(i: Int): String? {
         if (i !in spine.indices) return null
         // exact match first, then the closest earlier chapter that has an entry
         var k = i

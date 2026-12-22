@@ -13,6 +13,9 @@ import android.text.InputFilter
 import android.text.InputType
 import android.text.TextWatcher
 import android.text.TextUtils
+import android.text.method.LinkMovementMethod
+import android.text.util.Linkify
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
@@ -26,6 +29,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
@@ -37,7 +41,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-class ReaderActivity : Activity(), ReaderView.Listener {
+class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     companion object {
         const val EXTRA_ID = "book_id"
@@ -59,6 +63,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private lateinit var root: FrameLayout
     private lateinit var reader: ReaderView
+    /** The book as flowing text, while Text is chosen in Aa instead of Page. */
+    private var pane: PdfTextPane? = null
     private var topBar: LinearLayout? = null
     private var bottomBar: LinearLayout? = null
     private var panel: CappedScrollView? = null
@@ -66,12 +72,18 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private var titleView: TextView? = null
     private var subView: TextView? = null
     private var pageLabel: TextView? = null
+    /** Under the page number in Text view: the same place in the other numbering. */
+    private var hintLabel: TextView? = null
+    private var numberBox: View? = null
     private var pctLabel: TextView? = null
     private var seek: SeekBar? = null
     private var customBox: LinearLayout? = null
     private var bookmarkButton: FrameLayout? = null
     /** Floating colour / copy / remove actions for picked text or a tapped highlight. */
     private var markCard: LinearLayout? = null
+    private var returnPill: View? = null
+    private var viewer: PictureViewer? = null
+    private var noteCard: CalmDialog? = null
 
     private lateinit var notes: BookNotes
     private lateinit var search: BookSearch
@@ -121,6 +133,8 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             insetL = bars.left; insetT = bars.top; insetR = bars.right; insetB = bars.bottom
             placeChrome()
             reader.setSafeInsets(cut.left, cut.top, cut.right, cut.bottom)
+            safe = intArrayOf(cut.left, cut.top, cut.right, cut.bottom)
+            pane?.view?.setSafeInsets(cut.left, cut.top, cut.right, cut.bottom)
             insets
         }
 
@@ -138,14 +152,24 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         if (hasFocus) keepAwake()
     }
 
+    override fun onResume() {
+        super.onResume()
+        pane?.let { it.view.onResume(); it.resume() }
+    }
+
     override fun onPause() {
         super.onPause()
         savePosition()
+        pane?.let { it.pause(); it.view.onPause() }
     }
 
     override fun onDestroy() {
         super.onDestroy()
         pwDialog?.dismiss()
+        viewer?.dismiss()
+        noteCard?.dismiss()
+        pane?.release()
+        pane = null
         if (::search.isInitialized) search.release()
         if (::reader.isInitialized) reader.release()
         doc?.close()
@@ -158,7 +182,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
      */
     private val back = OnBackInvokedCallback {
         when {
-            markCard != null -> reader.clearSelection()
+            markCard != null || pane?.view?.hasPick() == true -> clearPick()
             panelShown -> setPanel(false)
             menuShown -> setMenu(false)
             ::search.isInitialized && search.active -> search.close()
@@ -169,15 +193,27 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         if (doc != null && !panelShown) {
             when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> if (settings.volumeKeys) { reader.next(); return true }
-                KeyEvent.KEYCODE_VOLUME_UP -> if (settings.volumeKeys) { reader.prev(); return true }
-                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_SPACE -> { reader.next(); return true }
-                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_UP -> { reader.prev(); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { if (book.rtl) reader.prev() else reader.next(); return true }
-                KeyEvent.KEYCODE_DPAD_LEFT -> { if (book.rtl) reader.next() else reader.prev(); return true }
+                KeyEvent.KEYCODE_VOLUME_DOWN -> if (settings.volumeKeys) { turn(1); return true }
+                KeyEvent.KEYCODE_VOLUME_UP -> if (settings.volumeKeys) { turn(-1); return true }
+                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_SPACE -> { turn(1); return true }
+                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_UP -> { turn(-1); return true }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> { turn(if (book.rtl) -1 else 1); return true }
+                KeyEvent.KEYCODE_DPAD_LEFT -> { turn(if (book.rtl) 1 else -1); return true }
             }
         }
         return super.onKeyDown(keyCode, event)
+    }
+
+    private fun turn(d: Int) {
+        val v = pane?.view
+        if (v != null) { if (d > 0) v.next() else v.prev() } else if (d > 0) reader.next() else reader.prev()
+    }
+
+    /** Puts picked text down, in whichever view it was picked. */
+    private fun clearPick() {
+        hideMarkCard()
+        reader.clearSelection()
+        pane?.view?.clearPick()
     }
 
     override fun onKeyUp(keyCode: Int, event: KeyEvent): Boolean {
@@ -195,7 +231,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         reader.message = getString(R.string.opening)
         // the first time, read a little of the text to tell whether this is an Arabic book
         val sample = !book.rtlChecked && !book.rtl
-        PdfDoc.open(Library.file(this, book.id), pw, sampleText = sample) { res ->
+        PdfDoc.open(Library.file(this, book.id), pw, PdfDoc.plainDir(this), sampleText = sample) { res ->
             if (isFinishing || isDestroyed) {
                 res.getOrNull()?.close()
                 return@open
@@ -256,6 +292,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         reader.setNotes(notes.highlights, notes.bookmarks.map { it.page })
         if (book.trim && (book.crop?.size != 8 || book.cropLevel != book.trimLevel)) computeCrop(d)
         makeThumb(d)
+        if (reading.pdfText) showText(max(0, if (book.textPage >= 0) book.textPage else book.page), if (book.textPage >= 0) max(0, book.place) else 0)
         rebuildPanel()
         if (pw != null && remember) {
             if (savedOk) notice(getString(R.string.all_set), getString(R.string.pw_saved))
@@ -312,9 +349,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         dlg.actions(getString(R.string.cancel), { finish() }, primary = getString(R.string.open), autoDismiss = false) { submit() }
         dlg.dialog.setCanceledOnTouchOutside(false)
         dlg.dialog.setOnCancelListener { finish() }
-        pill.edit.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_DONE) { submit(); true } else false
-        }
+        pill.edit.onAction(EditorInfo.IME_ACTION_DONE) { submit() }
         dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         dlg.show()
         pill.edit.requestFocus()
@@ -362,10 +397,21 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     private fun savePosition() {
         if (doc == null) return
-        val (p, f) = reader.position()
-        book.page = p
-        book.pageOffset = f
-        book.endPage = reader.lastVisiblePage()
+        val t = pane
+        if (t != null) {
+            // nothing to note while the text is still loading: the place saved before stands
+            if (!t.shown || !t.view.isReady) return
+            book.page = t.page
+            book.pageOffset = 0f
+            book.endPage = t.lastPage
+            book.textPage = t.page
+            book.place = t.ch
+        } else {
+            val (p, f) = reader.position()
+            book.page = p
+            book.pageOffset = f
+            book.endPage = reader.lastVisiblePage()
+        }
         book.lastOpenedAt = System.currentTimeMillis()
         Library.save(this, book)
     }
@@ -380,22 +426,57 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     override fun onPageChanged(first: Int, last: Int, count: Int) {
         this.first = first; this.last = last; this.count = count
+        if (pane != null) return // the pages are only waiting behind the text
         updateLabels()
         updateBookmarkButton()
-        if (!seekTracking) {
-            seek?.max = max(0, count - 1)
-            seek?.progress = first
-        }
         savePosition()
+    }
+
+    /** The slider follows the numbering that leads: the printed pages, or the pages of the text. */
+    private fun updateSeek() {
+        if (seekTracking) return
+        val t = pane
+        if (t != null && !reading.pdfNumbers) {
+            seek?.max = max(0, t.total - 1)
+            seek?.progress = t.textPage - 1
+        } else {
+            seek?.max = max(0, count - 1)
+            seek?.progress = if (t != null) t.page else first
+        }
     }
 
     private fun updateLabels() {
         if (count == 0) return
+        updateSeek()
+        val t = pane
+        hintLabel?.visibility = if (t != null) View.VISIBLE else View.GONE
+        numberBox?.contentDescription = getString(if (t != null) R.string.switch_numbers else R.string.go_to_page)
+        if (t != null) {
+            if (t.shown) textLabels(t)
+            return
+        }
         val pages = if (last > first) getString(R.string.pages_of, first + 1, last + 1, count) else getString(R.string.page_of, first + 1, count)
         val pct = getString(R.string.percent, ((last + 1) * 100f / count).roundToInt())
-        pageLabel?.text = pages
+        showNumber(pages)
         pctLabel?.text = pct
         subView?.text = "$pages  ·  $pct"
+    }
+
+    /** The page number in the bottom card, set a little smaller where a long one wouldn't fit whole. */
+    private fun showNumber(words: String) {
+        val v = pageLabel ?: return
+        val box = numberBox ?: return
+        val room = ((box.parent as? View)?.width ?: 0) - box.paddingStart - box.paddingEnd + dp(10)
+        v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        if (room > dp(60)) {
+            // letters don't shrink quite evenly, so measure again at each size
+            var size = 15f
+            while (size > 11f && v.paint.measureText(words) > room - dp(4)) {
+                size -= 0.25f
+                v.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            }
+        }
+        v.text = words
     }
 
     override fun onMenuTap() {
@@ -404,6 +485,281 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     override fun onPageLabelTap() {
         goToDialog()
+    }
+
+    // =====================================================================
+    // Text view: the PDF as flowing text
+    // =====================================================================
+
+    private var safe = IntArray(4)
+
+    /** Page or Text was chosen in Aa. */
+    private fun chooseText(on: Boolean) {
+        val d = doc ?: return
+        if (on == (pane != null)) return
+        if (!on) { closeText(); return }
+        d.submit {
+            val n = d.pageCount
+            val words = (0..7).map { it * (n - 1) / 7 }.distinct().any { d.hasText(it) } || d.hasText(first)
+            runOnUiThread {
+                if (isDestroyed || pane != null) return@runOnUiThread
+                if (!words) {
+                    // a scan: there are no words to lay out, so it stays as it is
+                    rebuildPanelKeepingScroll()
+                    notice(getString(R.string.no_pdf_text_title), getString(R.string.no_pdf_text_body), ok = false)
+                    return@runOnUiThread
+                }
+                reading.pdfText = true
+                // back to the same words when the reader hasn't left their page since
+                val same = book.textPage in first..last && book.place >= 0
+                if (same) showText(book.textPage, book.place) else showText(reader.focusPage().coerceIn(first, last), 0)
+                rebuildPanelKeepingScroll()
+            }
+        }
+    }
+
+    /** Lay the text over the pages, at character [ch] of [page]. */
+    private fun showText(page: Int, ch: Int) {
+        val d = doc ?: return
+        clearPick()
+        if (search.active) search.close()
+        dropReturnPill()
+        val t = PdfTextPane(this, d, book, this)
+        configureText(t.view)
+        t.view.setSafeInsets(safe[0], safe[1], safe[2], safe[3])
+        t.view.menuOpen = menuShown
+        t.setNotes(notes)
+        // the pages keep their size behind the text, ready to come back
+        root.addView(t.view, root.indexOfChild(reader) + 1, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        reader.visibility = View.INVISIBLE
+        pane = t
+        t.open(page.coerceIn(0, d.pageCount - 1), ch)
+        placeMarks(d)
+        updateLabels()
+        updateBookmarkButton()
+    }
+
+    /** Back to the printed pages, at the words being read (or at [page]). */
+    private fun closeText(page: Int = -1) {
+        val t = pane ?: return
+        savePosition()
+        clearPick()
+        if (search.active) search.close()
+        reading.pdfText = false
+        val at = if (t.shown) t.page else book.page
+        val ch = if (t.shown) t.ch else 0
+        pane = null
+        root.removeView(t.view)
+        t.release()
+        reader.visibility = View.VISIBLE
+        if (page >= 0) reader.goTo(page) else goToWords(at, ch)
+        updateLabels()
+        updateBookmarkButton()
+        rebuildPanelKeepingScroll()
+    }
+
+    /** Page view: go to [page] with character [ch] of it in view. */
+    private fun goToWords(page: Int, ch: Int) {
+        reader.goTo(page)
+        val d = doc ?: return
+        if (ch <= 0) return
+        d.submit {
+            val y = d.selectRange(page, ch, ch + 1)?.rects?.getOrNull(1) ?: return@submit
+            runOnUiThread { if (!isDestroyed && pane == null) reader.goTo(page, y) }
+        }
+    }
+
+    /** Go to character [ch] (-1: the start) of [page], in whichever view is open. */
+    private fun goToPlace(page: Int, ch: Int = -1) {
+        val t = pane
+        if (t != null) t.goTo(page, max(0, ch)) else goToWords(page, ch)
+    }
+
+    private fun configureText(v: EpubView) = v.cfg.apply {
+        zoom = reading.epubZoom
+        font = if (reading.epubFont == 2) 2 else 1
+        spacing = reading.epubSpacing
+        margins = reading.epubMargins
+        scroll = reading.textScroll
+        pagesSetting = reading.textPages
+        rtl = book.rtl
+        turnStyle = reading.turnStyle
+        paper = look.paper
+        ink = look.ink
+        dark = look.dark
+        link = if (look.dark) 0xFF9DB4A0.toInt() else 0xFF5E7462.toInt()
+        grayscale = reading.grayscale
+        texture = reading.texture
+        marks = Notes.COLORS
+    }
+
+    /** A reading setting changed: lay the text out again around the same words. */
+    private fun restyleText() {
+        val v = pane?.view ?: return
+        configureText(v)
+        v.relayout()
+    }
+
+    private val restyleSoon = Runnable { restyleText() }
+
+    /** The number in use in full, and the same place in the other numbering. */
+    private fun textLabels(t: PdfTextPane) {
+        val total = t.total
+        val a = t.textPage.coerceAtMost(total)
+        val b = (a + t.view.columns - 1).coerceAtMost(total)
+        val p = t.firstPage + 1
+        val q = t.lastPage + 1
+        val byPdf = reading.pdfNumbers
+        val lead = when {
+            byPdf && q > p -> getString(R.string.pdf_pages_of, p, q, count)
+            byPdf -> getString(R.string.pdf_page_of, p, count)
+            !t.exact && b > a -> getString(R.string.text_pages_about, a, b, total)
+            !t.exact -> getString(R.string.text_page_about, a, total)
+            b > a -> getString(R.string.text_pages_of, a, b, total)
+            else -> getString(R.string.text_page_of, a, total)
+        }
+        val hint = when {
+            byPdf -> if (t.exact) getString(R.string.text_page_n, a) else getString(R.string.text_page_near, a)
+            q > p -> getString(R.string.pdf_pages_n, p, q)
+            else -> getString(R.string.pdf_page_n, p)
+        }
+        val pct = getString(R.string.percent, (b * 100f / total).roundToInt().coerceIn(0, 100))
+        if (!seekTracking) showNumber(lead)
+        hintLabel?.text = hint
+        pctLabel?.text = pct
+        subView?.text = "$lead  ·  $pct"
+        t.view.footer = EpubView.Footer(lead, hint, LineIcon.Kind.TURN_PAGE)
+    }
+
+    /** The other numbering leads from now on, in this book. */
+    private fun switchNumbers() {
+        reading.pdfNumbers = !reading.pdfNumbers
+        updateLabels()
+    }
+
+    override fun onTextMoved(moved: Boolean) {
+        updateLabels()
+        if (!moved) return
+        updateBookmarkButton()
+        savePosition()
+    }
+
+    override fun onTextFooter(icon: Boolean) {
+        if (icon) goToDialog() else switchNumbers()
+    }
+
+    override fun onTextFailed() {
+        closeText()
+        notice(getString(R.string.no_pdf_text_title), null, ok = false)
+    }
+
+    override fun onTextPick(text: String?, anchor: RectF?) {
+        hideMarkCard()
+        val v = pane?.view
+        if (text == null || anchor == null || v == null) return
+        showMarkCard(anchor, null) { pick ->
+            when {
+                pick == PICK_COPY -> { v.clearPick(); copy(text) }
+                pick == PICK_TRANSLATE -> { v.clearPick(); translate(text) }
+                pick == PICK_ASK -> { v.clearPick(); askAi(text) }
+                pick == PICK_MORE -> { v.clearPick(); picked.more(text) }
+                pick >= 0 -> v.pickSource { parts -> v.clearPick(); saveTextHighlight(parts, pick) }
+            }
+        }
+    }
+
+    override fun onTextMark(id: String, anchor: RectF) {
+        notes.highlights.find { it.id == id }?.let { highlightCard(it, anchor) }
+    }
+
+    /**
+     * Save words picked in the text in [color]: [parts] are the page, first and last character of
+     * them on each page they touch. They get the same boxes as words picked on the page itself.
+     */
+    private fun saveTextHighlight(parts: List<IntArray>, color: Int) {
+        val d = doc ?: return
+        val old = notes.highlights.toList()
+        d.submit {
+            val id = Notes.newId()
+            val gone = HashSet<Highlight>()
+            val made = parts.mapNotNull { (page, from, to) ->
+                val over = old.filter { it.page == page && it.overlaps(from, to - 1) }
+                val a = minOf(from, over.minOfOrNull { minOf(it.start, it.stop) } ?: from)
+                val b = maxOf(to, over.maxOfOrNull { maxOf(it.start, it.stop) } ?: to)
+                val sel = d.selectRange(page, a, b) ?: return@mapNotNull null
+                gone += over
+                Highlight(id, page, color, sel.text, sel.rects, System.currentTimeMillis(), a, b)
+            }
+            runOnUiThread {
+                if (isDestroyed) return@runOnUiThread
+                if (made.isEmpty()) { onNoText(); return@runOnUiThread }
+                notes.highlights.removeAll(gone)
+                notes.highlights += made
+                notesChanged()
+            }
+        }
+    }
+
+    /** A picture's enlarge button: the picture alone on a dark screen, drawn sharp enough to look closely. */
+    override fun onTextPicture(page: Int, box: FloatArray) {
+        val d = doc ?: return
+        val v = PictureViewer(this, getString(R.string.see_page, page + 1)) { seePage(page) }
+        viewer = v
+        v.show()
+        d.submit {
+            val scale = min(8f, 2200f / max(box[2] - box[0], box[3] - box[1]))
+            val bmp = d.renderPart(page, box, scale) ?: return@submit
+            runOnUiThread { if (!isDestroyed && viewer === v) v.setPicture(bmp) }
+        }
+    }
+
+    override fun onTextNotes(notes: List<Pair<String, String>>) {
+        noteCard?.dismiss()
+        val d = CalmDialog(this, c, sheet = true)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        notes.forEachIndexed { i, (sign, words) ->
+            val title = if (sign.isEmpty()) getString(R.string.footnote) else getString(R.string.footnote_n, sign)
+            list.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = if (i > 0) dp(22) else 0 })
+            list.addView(calmText(words, 16.5f, c.text).apply {
+                setLineSpacing(0f, 1.3f)
+                setPaddingRelative(0, dp(10), 0, 0)
+                textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+                // web addresses open in the browser; the words can be picked
+                autoLinkMask = Linkify.WEB_URLS or Linkify.EMAIL_ADDRESSES
+                setLinkTextColor(c.accent)
+                text = words
+                setTextIsSelectable(true)
+                movementMethod = LinkMovementMethod.getInstance()
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val most = root.height / 2
+        d.add(object : ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) = super.onMeasure(w, View.MeasureSpec.makeMeasureSpec(most, View.MeasureSpec.AT_MOST))
+        }.apply { addView(list) }, 0)
+        noteCard = d.show()
+    }
+
+    /** The printed page a picture is on, with a button back to the text for a while. */
+    private fun seePage(page: Int) {
+        val t = pane ?: return
+        val from = t.page to t.ch
+        closeText(page)
+        val pill = primaryButton(c, getString(R.string.back_where_i_was), LineIcon.Kind.BACK) {
+            dropReturnPill()
+            reading.pdfText = true
+            showText(from.first, from.second)
+            rebuildPanel()
+        }.apply { soften(c, 8f) }
+        root.addView(pill, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = insetB + dp(48)
+        })
+        returnPill = pill
+        pill.postDelayed({ if (returnPill === pill) dropReturnPill() }, 15000)
+    }
+
+    private fun dropReturnPill() {
+        returnPill?.let { root.removeView(it) }
+        returnPill = null
     }
 
     // =====================================================================
@@ -464,20 +820,28 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             isClickable = true
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        // the page label is a button too: one tap opens the page selector
-        pageLabel = calmText("", 15f, c.text, CalmType.medium).apply {
-            maxLines = 1
-            setPaddingRelative(dp(10), dp(9), dp(10), dp(9))
-            pressable(c, dpf(100f))
-            setOnClickListener { goToDialog() }
+        // the page label is a button too: one tap opens the page selector, and in Text view it
+        // switches between the pages of the text and those of the PDF
+        pageLabel = calmText("", 15f, c.text, CalmType.medium).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
+        hintLabel = calmText("", 12.5f, c.text2).apply { maxLines = 1; setPaddingRelative(0, dp(2), 0, 0); visibility = View.GONE }
+        val numbers = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPaddingRelative(dp(10), dp(7), dp(14), dp(7))
+            pressable(c, dpf(20f))
+            setOnClickListener { if (pane != null) switchNumbers() else goToDialog() }
             contentDescription = getString(R.string.go_to_page)
+            // as wide as their words, which change: left to itself this box would keep the first width
+            addView(pageLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+            addView(hintLabel, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
+        numberBox = numbers
         pctLabel = calmText("", 13.5f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(10), 0, dp(10), 0) }
         val labelBox = FrameLayout(this)
-        labelBox.addView(pageLabel, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = -dp(10) })
+        labelBox.addOnLayoutChangeListener { v, l, _, r, _, ol, _, or, _ -> if (r - l != or - ol) v.post { pageLabel?.let { showNumber(it.text.toString()) } } }
+        labelBox.addView(numbers, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.START or Gravity.CENTER_VERTICAL).apply { marginStart = -dp(10) })
         row.addView(labelBox, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         row.addView(pctLabel)
-        row.addView(circleButton(c, LineIcon.Kind.PAGE, sizeDp = 48, raised = false) { goToDialog() }.apply {
+        row.addView(circleButton(c, LineIcon.Kind.TURN_PAGE, sizeDp = 48, raised = false) { goToDialog() }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.go_to_page)
         })
@@ -485,18 +849,29 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val sb = SeekBar(this).apply {
             calm(c)
             layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
-            max = max(0, count - 1)
-            progress = first
             setPaddingRelative(dp(10), dp(12), dp(14), dp(8))
         }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
-                if (fromUser) pageLabel?.text = getString(R.string.page_of, progress + 1, book.pageCount)
+                if (!fromUser) return
+                val t = pane
+                showNumber(when {
+                    t == null -> getString(R.string.page_of, progress + 1, book.pageCount)
+                    reading.pdfNumbers -> getString(R.string.pdf_page_of, progress + 1, book.pageCount)
+                    else -> getString(if (t.exact) R.string.text_page_of else R.string.text_page_about, progress + 1, t.total)
+                })
+                if (t != null) hintLabel?.text =
+                    if (reading.pdfNumbers) getString(R.string.text_page_near, t.textPageNear(progress)) else getString(R.string.pdf_page_near, t.pdfPageNear(progress + 1) + 1)
             }
             override fun onStartTrackingTouch(s: SeekBar) { seekTracking = true }
             override fun onStopTrackingTouch(s: SeekBar) {
                 seekTracking = false
-                reader.goTo(s.progress)
+                val t = pane
+                when {
+                    t == null -> reader.goTo(s.progress)
+                    reading.pdfNumbers -> t.goTo(s.progress)
+                    else -> t.goToTextPage(s.progress + 1)
+                }
             }
         })
         bottom.addView(sb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -530,6 +905,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         placeChrome()
         hideMarkCard()
         if (::reader.isInitialized) reader.clearSelection(notify = false)
+        pane?.view?.clearPick(notify = false)
         // keep the current visibility after a rebuild (e.g. switching to Night)
         card.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
@@ -577,6 +953,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         look = Themes.look(reading)
         reader.setLook(look, reading.grayscale, reading.texture)
         applyWindowColors()
+        restyleText()
         if (look.dark != c.dark) {
             // the chrome follows the page: dark cards for Night, ivory otherwise
             c = CalmColors(look.dark)
@@ -639,6 +1016,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private fun setMenu(show: Boolean, animate: Boolean = true) {
         menuShown = show
         reader.menuOpen = show
+        pane?.view?.let { it.menuOpen = show; if (show) it.clearPick() }
         if (!show && panelShown) setPanel(false)
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
@@ -689,11 +1067,12 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             chunk(0)
         }
 
-        override fun place(h: Hit): String = getString(R.string.page_n, h.at + 1)
+        override fun place(h: Hit): String = getString(if (pane != null) R.string.pdf_page_n else R.string.page_n, h.at + 1)
 
         override fun show(h: Hit, all: List<Hit>, key: String) {
             if (menuShown) setMenu(false)
-            reader.clearSelection()
+            clearPick()
+            pane?.let { it.showFind(h, key); return }
             val boxes = HashMap<Int, ArrayList<FloatArray>>()
             for (x in all) {
                 val r = x.rects
@@ -704,7 +1083,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             reader.goTo(h.at, cur?.get(1) ?: 0f)
         }
 
-        override fun unmark() = reader.setFound(emptyMap(), -1, null)
+        override fun unmark() {
+            reader.setFound(emptyMap(), -1, null)
+            pane?.view?.clearFind()
+        }
     }
 
     private fun setPanel(show: Boolean) {
@@ -735,22 +1117,28 @@ class ReaderActivity : Activity(), ReaderView.Listener {
 
     /**
      * The page selector: a small card at the top of the screen with a number box (the current page already picked, so
-     * typing replaces it), First page / Last page, and Go. Opened by a tap on the page number,
-     * in the bottom card or in the small label at the bottom while reading.
+     * typing replaces it), First page / Last page, and Go. Opened by the page-turning button in
+     * the bottom card or by the small page number at the bottom while reading. In Text view it
+     * takes a page of the text or one of the PDF, and says which page of the other that is.
      */
     private fun goToDialog() {
         if (doc == null || book.pageCount <= 0 || !::reader.isInitialized) return
-        val total = book.pageCount
+        val t = pane
+        if (t != null && !t.shown) return
+        var byPdf = t == null || reading.pdfNumbers
+        fun total() = if (byPdf) book.pageCount else t!!.total
+        fun current() = if (t == null) min(max(first, 0), book.pageCount - 1) + 1 else if (byPdf) t.page + 1 else t.textPage
         // pinned to the top: the number pad opens at the bottom and must never cover it
         val dlg = CalmDialog(this, c, top = true)
         val errColor = if (c.dark) 0xFFD99A80.toInt() else 0xFFA2583F.toInt()
 
         // header: badge, "Go to page" + range, close
         val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
-        head.addView(iconBadge(c, LineIcon.Kind.PAGE, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
+        head.addView(iconBadge(c, LineIcon.Kind.TURN_PAGE, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(14), 0, dp(8), 0) }
         col.addView(calmText(getString(R.string.go_to_page), 19f, c.text, CalmType.semibold).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
-        col.addView(calmText(getString(R.string.pages_range, 1, total), 13f, c.text2).apply { setPaddingRelative(0, dp(2), 0, 0) })
+        val range = calmText("", 13f, c.text2).apply { setPaddingRelative(0, dp(2), 0, 0) }
+        col.addView(range)
         head.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         head.addView(FrameLayout(this).apply {
             addView(icon(LineIcon.Kind.CLOSE, c.text2, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
@@ -775,32 +1163,42 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             typeface = CalmType.semibold
             setTextColor(c.text)
             setHintTextColor(c.text3)
-            hint = (min(max(first, 0), total - 1) + 1).toString()
             isSingleLine = true
             gravity = Gravity.CENTER
             inputType = InputType.TYPE_CLASS_NUMBER
             imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI
-            filters = arrayOf(InputFilter.LengthFilter(total.toString().length + 1))
             textDirection = View.TEXT_DIRECTION_LTR
             highlightColor = Themes.withAlpha(c.accent, 70)
             minEms = 2
             setPadding(dp(4), dp(8), dp(4), dp(8))
-            setText((min(max(first, 0), total - 1) + 1).toString())
             setSelectAllOnFocus(true)
             contentDescription = getString(R.string.page_number)
         }
         field.addView(edit, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        field.addView(calmText(getString(R.string.of_pages, total), 17f, c.text2, CalmType.medium).apply {
-            setPaddingRelative(dp(6), dp(6), 0, 0)
-        })
-        dlg.add(field, 16)
-        val err = calmText(getString(R.string.page_out_of_range, total), 13f, errColor).apply {
+        val of = calmText("", 17f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(6), dp(6), 0, 0) }
+        field.addView(of)
+        lateinit var fill: () -> Unit
+        if (t != null) dlg.add(Segmented(this, c, listOf(null to getString(R.string.tab_text_page), null to getString(R.string.tab_pdf_page)), if (byPdf) 1 else 0) {
+            byPdf = it == 1
+            fill()
+        }, 16)
+        dlg.add(field, if (t != null) 12 else 16)
+        // what is wrong with the number, or (Text view) the same place in the other numbering
+        val err = calmText("", 13f, errColor).apply {
             gravity = Gravity.CENTER
             visibility = View.GONE
         }
         dlg.add(err, 8)
 
-        val jump = { page: Int -> reader.goTo(page.coerceIn(0, max(0, total - 1))); dlg.dismiss() }
+        val jump = { page: Int ->
+            val p = page.coerceIn(0, max(0, total() - 1))
+            when {
+                t == null -> reader.goTo(p)
+                byPdf -> t.goTo(p)
+                else -> t.goToTextPage(p + 1)
+            }
+            dlg.dismiss()
+        }
 
         // First page / Last page
         fun chip(label: String, kind: LineIcon.Kind, iconFirst: Boolean, onClick: () -> Unit) = LinearLayout(this).apply {
@@ -818,22 +1216,29 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         chips.addView(chip(getString(R.string.first_page), LineIcon.Kind.FIRST, true) { jump(0) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-        chips.addView(chip(getString(R.string.last_page), LineIcon.Kind.LAST, false) { jump(total - 1) },
+        chips.addView(chip(getString(R.string.last_page), LineIcon.Kind.LAST, false) { jump(total() - 1) },
             LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(8) })
         dlg.add(chips, 12)
 
         // Go
         fun typed(): Int? = edit.text.toString().trim().toIntOrNull()
-        val goBtn = primaryButton(c, getString(R.string.go)) { typed()?.takeIf { it in 1..total }?.let { jump(it - 1) } }
+        val goBtn = primaryButton(c, getString(R.string.go)) { typed()?.takeIf { it in 1..total() }?.let { jump(it - 1) } }
         dlg.add(goBtn, 14)
 
         fun refresh() {
             val s = edit.text.toString().trim()
             val n = typed()
-            val bad = s.isNotEmpty() && (n == null || n !in 1..total)
-            err.visibility = if (bad) View.VISIBLE else View.GONE
+            val bad = s.isNotEmpty() && (n == null || n !in 1..total())
+            err.visibility = if (bad || t != null) View.VISIBLE else View.GONE
+            err.setTextColor(if (bad) errColor else c.text2)
+            err.text = when {
+                bad -> getString(R.string.page_out_of_range, total())
+                t == null || n == null -> ""
+                byPdf -> getString(R.string.text_page_near, t.textPageNear(n - 1))
+                else -> getString(R.string.pdf_page_near, t.pdfPageNear(n) + 1)
+            }
             field.background = roundRect(fieldBg, dpf(22f), if (bad) errColor else c.accent, dp(2))
-            val ok = n != null && n in 1..total
+            val ok = n != null && n in 1..total()
             goBtn.isEnabled = ok
             goBtn.alpha = if (ok) 1f else 0.45f
         }
@@ -842,10 +1247,18 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             override fun onTextChanged(s: CharSequence?, a: Int, b: Int, d: Int) {}
             override fun afterTextChanged(s: Editable?) { refresh() }
         })
-        edit.setOnEditorActionListener { _, action, _ ->
-            if (action == EditorInfo.IME_ACTION_GO) { typed()?.takeIf { it in 1..total }?.let { jump(it - 1) }; true } else false
+        edit.onAction(EditorInfo.IME_ACTION_GO) { typed()?.takeIf { it in 1..total() }?.let { jump(it - 1) } }
+        fill = {
+            val n = total()
+            range.text = getString(R.string.pages_range, 1, n)
+            of.text = getString(R.string.of_pages, n)
+            edit.filters = arrayOf(InputFilter.LengthFilter(n.toString().length + 1))
+            edit.hint = current().toString()
+            edit.setText(current().toString())
+            edit.selectAll()
+            refresh()
         }
-        refresh()
+        fill()
 
         dlg.dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE or WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
         dlg.show()
@@ -861,18 +1274,29 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private fun updateBookmarkButton() {
         val b = bookmarkButton ?: return
         if (!::notes.isInitialized) return
-        val on = count > 0 && notes.bookmarkedIn(first, last).isNotEmpty()
+        val on = count > 0 && marked().isNotEmpty()
         (b.getChildAt(0) as? android.widget.ImageView)?.setImageDrawable(LineIcon(if (on) LineIcon.Kind.BOOKMARK_ON else LineIcon.Kind.BOOKMARK, if (on) c.accent else c.text))
         b.contentDescription = getString(if (on) R.string.remove_bookmark else R.string.bookmark_page)
     }
 
-    /** Bookmark the page being read, or remove the bookmark(s) on the pages on screen. */
+    /** The bookmarks on screen: on these pages, or in Text view on these words. */
+    private fun marked() = pane?.bookmarksHere() ?: notes.bookmarkedIn(first, last)
+
+    /** Bookmark the page being read (the words, in Text view), or remove the bookmark(s) on screen. */
     private fun toggleBookmark() {
         if (doc == null || count == 0) return
-        val here = notes.bookmarkedIn(first, last)
+        val here = marked()
+        val t = pane
         if (here.isNotEmpty()) {
             notes.bookmarks.removeAll(here.toSet())
             notice(getString(R.string.bookmark_removed))
+        } else if (t != null) {
+            t.newBookmark { b ->
+                notes.bookmarks += b
+                notice(getString(R.string.bookmarked), if (b.text.isEmpty()) getString(R.string.pdf_page_n, b.page + 1) else getString(R.string.quote, b.text))
+                notesChanged()
+            }
+            return
         } else {
             val page = reader.focusPage().coerceIn(first, last)
             notes.bookmarks += Bookmark(page, System.currentTimeMillis())
@@ -884,6 +1308,7 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     private fun notesChanged() {
         Notes.save(this, book.id, notes)
         reader.setNotes(notes.highlights, notes.bookmarks.map { it.page })
+        pane?.setNotes(notes)
         updateBookmarkButton()
     }
 
@@ -904,19 +1329,25 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         }
     }
 
-    override fun onHighlightTap(h: Highlight, anchor: RectF) {
+    override fun onHighlightTap(h: Highlight, anchor: RectF) = highlightCard(h, anchor)
+
+    /** All the words of highlight [h], which may go on over the next page. */
+    private fun wordsOf(h: Highlight) = notes.highlights.filter { it.id == h.id }.sortedBy { it.page }.joinToString("\n") { it.text }
+
+    private fun highlightCard(h: Highlight, anchor: RectF) {
+        val text = wordsOf(h)
         showMarkCard(anchor, h) { color ->
             when {
-                color == PICK_COPY -> copy(h.text)
-                color == PICK_TRANSLATE -> translate(h.text)
-                color == PICK_ASK -> askAi(h.text)
-                color == PICK_MORE -> picked.more(h.text)
+                color == PICK_COPY -> copy(text)
+                color == PICK_TRANSLATE -> translate(text)
+                color == PICK_ASK -> askAi(text)
+                color == PICK_MORE -> picked.more(text)
                 color == PICK_REMOVE -> {
                     notes.highlights.removeAll { it.id == h.id }
                     notesChanged()
                     notice(getString(R.string.highlight_removed))
                 }
-                else -> { h.color = color; notesChanged() }
+                else -> { notes.highlights.forEach { if (it.id == h.id) it.color = color }; notesChanged() }
             }
             reader.clearSelection()
         }
@@ -929,23 +1360,46 @@ class ReaderActivity : Activity(), ReaderView.Listener {
     /** Save picked text in [color]; highlights it overlaps on that page are merged into it. */
     private fun saveHighlight(sel: TextSel, color: Int) {
         reader.clearSelection()
-        val overlapping = notes.highlights.filter { it.page == sel.page && it.overlaps(sel.start, sel.stop) }
-        val d = doc
-        if (overlapping.isEmpty() || d == null) {
-            notes.highlights += Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis(), sel.start, sel.stop)
-            notesChanged()
-            return
-        }
-        val a = minOf(sel.start, sel.stop, overlapping.minOf { minOf(it.start, it.stop) })
-        val b = maxOf(sel.start, sel.stop, overlapping.maxOf { maxOf(it.start, it.stop) })
+        val d = doc ?: return
+        val here = notes.highlights.filter { it.page == sel.page }
         d.submit {
-            val merged = d.selectRange(sel.page, a, b) ?: sel
+            val at = d.locate(sel.page, sel.text, sel.rects)
+            var made = Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis(), at?.first ?: -1, at?.let { it.last + 1 } ?: -1)
+            var gone = emptyList<Highlight>()
+            if (at != null) {
+                here.forEach { placeMark(d, it) }
+                gone = here.filter { it.overlaps(at.first, at.last) }
+                if (gone.isNotEmpty()) {
+                    val a = minOf(at.first, gone.minOf { it.start })
+                    val b = maxOf(at.last + 1, gone.maxOf { it.stop })
+                    val all = d.selectRange(sel.page, a, b)
+                    if (all != null) made = Highlight(made.id, sel.page, color, all.text, all.rects, made.createdAt, a, b) else gone = emptyList()
+                }
+            }
             runOnUiThread {
                 if (isDestroyed) return@runOnUiThread
-                notes.highlights.removeAll(overlapping.toSet())
-                notes.highlights += Highlight(Notes.newId(), merged.page, color, merged.text, merged.rects, System.currentTimeMillis(), merged.start, merged.stop)
+                notes.highlights.removeAll(gone.toSet())
+                notes.highlights += made
                 notesChanged()
             }
+        }
+    }
+
+    /** Render thread. Finds which characters of its page [h] is on, for one saved without them; true when that changed. */
+    private fun placeMark(d: PdfDoc, h: Highlight): Boolean {
+        if (h.start >= 0 && h.stop >= 0) return false
+        val at = d.locate(h.page, h.text, h.rects) ?: return false
+        h.start = at.first
+        h.stop = at.last + 1
+        return true
+    }
+
+    /** Highlights made on the printed pages before 1.9.0 don't know their characters, which the Text view needs. */
+    private fun placeMarks(d: PdfDoc) {
+        val old = notes.highlights.filter { it.start < 0 || it.stop < 0 }.sortedBy { it.page }
+        if (old.isEmpty()) return
+        d.submit {
+            if (old.count { placeMark(d, it) } > 0) runOnUiThread { if (!isDestroyed) notesChanged() }
         }
     }
 
@@ -1035,10 +1489,14 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         lateinit var tabs: Segmented
         fun tabLabels() = listOf(
             null to getString(R.string.tab_bookmarks_n, notes.bookmarks.size),
-            null to getString(R.string.tab_highlights_n, notes.highlights.size),
+            null to getString(R.string.tab_highlights_n, notes.highlights.distinctBy { it.id }.size),
         )
         lateinit var fill: () -> Unit
-        val go = { page: Int -> dlg.dismiss(); setMenu(false); reader.goTo(page) }
+        val go = { page: Int, ch: Int -> dlg.dismiss(); setMenu(false); goToPlace(page, ch) }
+        val t = pane
+        // where a mark is; in Text view in both numberings
+        fun whereIs(page: Int) = if (t == null) getString(R.string.page_n, page + 1)
+        else getString(R.string.pdf_page_n, page + 1) + "  ·  " + getString(R.string.text_page_near, t.textPageNear(page))
         fill = {
             list.removeAllViews()
             if (tab == 0) {
@@ -1046,23 +1504,24 @@ class ReaderActivity : Activity(), ReaderView.Listener {
                 if (items.isEmpty()) list.addView(emptyNote(getString(R.string.no_bookmarks), getString(R.string.no_bookmarks_body)))
                 for (b in items) list.addView(noteRow(
                     lead = iconBadge(c, LineIcon.Kind.BOOKMARK, 40),
-                    title = getString(R.string.page_n, b.page + 1),
-                    sub = DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(b.createdAt)),
-                    current = b.page in first..last,
-                    onOpen = { go(b.page) },
+                    title = if (b.text.isEmpty()) getString(R.string.page_n, b.page + 1) else getString(R.string.quote, b.text),
+                    sub = (if (t != null || b.text.isNotEmpty()) whereIs(b.page) + "  ·  " else "") +
+                        DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(b.createdAt)),
+                    current = b in marked(),
+                    onOpen = { go(b.page, b.ch) },
                     onRemove = { notes.bookmarks.remove(b); notesChanged(); refreshTabs(tabs, tabLabels(), tab); fill() },
                 ))
             } else {
-                val items = notes.sortedHighlights()
+                val items = notes.sortedHighlights().distinctBy { it.id }
                 if (items.isEmpty()) list.addView(emptyNote(getString(R.string.no_highlights), getString(R.string.no_highlights_body)))
                 for (h in items) list.addView(noteRow(
                     lead = View(this).apply { background = roundRect(Notes.COLORS[h.color.coerceIn(0, Notes.COLORS.size - 1)], dpf(3f)) },
-                    title = getString(R.string.quote, h.text),
-                    sub = getString(R.string.page_n, h.page + 1),
+                    title = getString(R.string.quote, wordsOf(h)),
+                    sub = whereIs(h.page),
                     current = false,
                     quote = true,
-                    onOpen = { go(h.page) },
-                    onRemove = { notes.highlights.remove(h); notesChanged(); refreshTabs(tabs, tabLabels(), tab); fill() },
+                    onOpen = { go(h.page, min(h.start, h.stop)) },
+                    onRemove = { notes.highlights.removeAll { it.id == h.id }; notesChanged(); refreshTabs(tabs, tabLabels(), tab); fill() },
                 ))
             }
             scroll.scrollTo(0, 0)
@@ -1145,25 +1604,93 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             orientation = LinearLayout.VERTICAL
             visibility = if (reading.theme == "custom") View.VISIBLE else View.GONE
         }
-        custom.addView(slider(getString(R.string.warmth), 100, reading.warmth) { reading.warmth = it; reader.setLook(Themes.look(reading), reading.grayscale, reading.texture); look = Themes.look(reading); applyWindowColors() })
-        custom.addView(slider(getString(R.string.dim), 40, reading.dim) { reading.dim = it; reader.setLook(Themes.look(reading), reading.grayscale, reading.texture); look = Themes.look(reading); applyWindowColors() })
+        custom.addView(slider(getString(R.string.warmth), 100, reading.warmth) { reading.warmth = it; paperChanged() })
+        custom.addView(slider(getString(R.string.dim), 40, reading.dim) { reading.dim = it; paperChanged() })
         col.addView(custom)
         customBox = custom
 
-        // 02. Layout
+        // 02. Layout: the printed pages, one under the other, or their words laid out again for the
+        // screen. Kept for this book (the default lives in Settings).
         section(col, getString(R.string.s_layout))
-        // Layout and pages side by side are kept for this book (the default lives in Settings).
+        val asText = pane != null
+        col.addView(Segmented(this, c, listOf(
+            LineIcon.Kind.BOOK to getString(R.string.layout_pages),
+            LineIcon.Kind.SCROLL to getString(R.string.layout_continuous),
+            LineIcon.Kind.TEXT to getString(R.string.view_text),
+        ), if (asText) 2 else if (settings.scrollFor(book)) 1 else 0) { chooseLayout(it) })
+
+        if (asText) textPanel(col) else pagePanel(col)
+    }
+
+    private fun chooseLayout(i: Int) {
+        if (i == 2) {
+            if (doc == null) rebuildPanelKeepingScroll() else chooseText(true)
+            return
+        }
+        if (settings.scrollFor(book) != (i == 1) || book.scrollOverride == null) {
+            settings.pin(book, scroll = i == 1)
+            Library.save(this, book)
+            reader.setScrollMode(i == 1)
+        }
+        if (pane != null) chooseText(false) else rebuildPanelKeepingScroll()
+    }
+
+    /** The Custom paper follows its sliders; the text is laid out again once they pause. */
+    private fun paperChanged() {
+        look = Themes.look(reading)
+        reader.setLook(look, reading.grayscale, reading.texture)
+        applyWindowColors()
+        root.removeCallbacks(restyleSoon)
+        if (pane != null) root.postDelayed(restyleSoon, 120)
+    }
+
+    /** What Aa offers in Text view: pages as for the printed ones, and the text controls of an EPUB. */
+    private fun textPanel(col: LinearLayout) {
+        // 03. Pages side by side, or no pages at all
+        section(col, getString(R.string.s_side_by_side))
+        val turn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            visibility = if (reading.textScroll) View.GONE else View.VISIBLE
+        }
+        col.addView(Segmented(this, c, listOf(null to getString(R.string.auto), null to getString(R.string.one), null to getString(R.string.two), null to getString(R.string.scroll)), if (reading.textScroll) 3 else reading.textPages.coerceIn(0, 2)) {
+            reading.textScroll = it == 3
+            if (it < 3) reading.textPages = it
+            restyleText()
+            turn.visibility = if (it == 3) View.GONE else View.VISIBLE
+        })
+        col.addView(note(getString(R.string.text_pages_note)))
+
+        // 04. Page turn
+        col.addView(turn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        section(turn, getString(R.string.s_page_turn))
+        turn.addView(turnChoice())
+
+        // 05. Text
+        section(col, getString(R.string.t_s_text))
+        textControls(col, c, reading, publisherFont = false) { restyleText() }
+
+        section(col, getString(R.string.e_s_this_book))
+        val group = toggleGroup(col)
+        rtlToggle(group)
+        passwordToggle(group)
+
+        section(col, getString(R.string.e_s_display))
+        displayToggles(col, getString(R.string.eink_sub_epub))
+    }
+
+    /** Curl, slide or none (0 = Curl (style 2), 1 = Slide (1), 2 = None (0)). */
+    private fun turnChoice() = Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
+        reading.turnStyle = 2 - it
+        reader.turnStyle = 2 - it
+        pane?.view?.cfg?.turnStyle = 2 - it
+    }
+
+    private fun pagePanel(col: LinearLayout) {
         // Pages side by side and the page turn only mean something in Book pages, so they are hidden in continuous scroll.
         val sideBySide = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = if (settings.scrollFor(book)) View.GONE else View.VISIBLE
         }
-        col.addView(Segmented(this, c, listOf(LineIcon.Kind.BOOK to getString(R.string.book_pages), LineIcon.Kind.SCROLL to getString(R.string.continuous_scroll)), if (settings.scrollFor(book)) 1 else 0) {
-            settings.pin(book, scroll = it == 1)
-            Library.save(this, book)
-            reader.setScrollMode(it == 1)
-            sideBySide.visibility = if (it == 1) View.GONE else View.VISIBLE
-        })
 
         // 03. Pages side by side
         col.addView(sideBySide, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -1175,13 +1702,10 @@ class ReaderActivity : Activity(), ReaderView.Listener {
         })
         sideBySide.addView(note(getString(R.string.side_by_side_note)))
 
-        // 04. Page turn  (index 0 = Curl (style 2), 1 = Slide (1), 2 = None (0))
+        // 04. Page turn
         // Pages don't turn in continuous scroll, so this hides with the side-by-side choices.
         section(sideBySide, getString(R.string.s_page_turn))
-        sideBySide.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
-            reading.turnStyle = 2 - it
-            reader.turnStyle = 2 - it
-        })
+        sideBySide.addView(turnChoice())
         sideBySide.addView(note(getString(R.string.curl_note)))
 
         // 05. This book
@@ -1202,31 +1726,43 @@ class ReaderActivity : Activity(), ReaderView.Listener {
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
         }
+        rtlToggle(group)
+        passwordToggle(group)
+
+        // 06. Display
+        section(col, getString(R.string.s_display))
+        displayToggles(col, getString(R.string.eink_sub_pdf))
+    }
+
+    private fun rtlToggle(group: LinearLayout) {
         toggleRow(group, getString(R.string.rtl_pages), getString(R.string.rtl_pages_sub), book.rtl) { v ->
             book.rtl = v
             book.rtlChecked = true
             Library.save(this, book)
             reader.setBookOptions(book.rtl, book.coverAlone)
+            pane?.reload()
             seek?.layoutDirection = if (v) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         }
-        if (book.encrypted) {
-            var remember: CalmToggle? = null
-            remember = toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
-                if (!v) { Secrets.forget(this, book.id); return@toggleRow }
-                val pw = Session.passwords[book.id]
-                if (pw == null || !Secrets.put(this, book.id, pw)) {
-                    // the phone's secure storage said no: say so, and put the switch back
-                    remember?.checked = false
-                    notice(getString(R.string.pw_save_failed), getString(R.string.pw_save_failed_body), ok = false)
-                }
+    }
+
+    private fun passwordToggle(group: LinearLayout) {
+        if (!book.encrypted) return
+        var remember: CalmToggle? = null
+        remember = toggleRow(group, getString(R.string.remember_this_pw), getString(R.string.remember_this_pw_sub), Secrets.has(this, book.id)) { v ->
+            if (!v) { Secrets.forget(this, book.id); return@toggleRow }
+            val pw = Session.passwords[book.id]
+            if (pw == null || !Secrets.put(this, book.id, pw)) {
+                // the phone's secure storage said no: say so, and put the switch back
+                remember?.checked = false
+                notice(getString(R.string.pw_save_failed), getString(R.string.pw_save_failed_body), ok = false)
             }
         }
+    }
 
-        // 06. Display
-        section(col, getString(R.string.s_display))
+    private fun displayToggles(col: LinearLayout, einkSub: String) {
         val g2 = toggleGroup(col)
-        toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_pdf), reading.grayscale) { reading.grayscale = it; reader.setLook(look, it, reading.texture) }
-        toggleRow(g2, getString(R.string.texture), null, reading.texture) { reading.texture = it; reader.setLook(look, reading.grayscale, it) }
+        toggleRow(g2, getString(R.string.eink), einkSub, reading.grayscale) { reading.grayscale = it; reader.setLook(look, it, reading.texture); restyleText() }
+        toggleRow(g2, getString(R.string.texture), null, reading.texture) { reading.texture = it; reader.setLook(look, reading.grayscale, it); restyleText() }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
         toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
     }

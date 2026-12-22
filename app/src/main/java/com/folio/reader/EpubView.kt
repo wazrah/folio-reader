@@ -14,6 +14,7 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.net.Uri
+import android.os.SystemClock
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -33,6 +34,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 import java.io.ByteArrayInputStream
+import java.io.InputStream
 import kotlin.math.abs
 import kotlin.math.floor
 import kotlin.math.hypot
@@ -40,6 +42,21 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sign
+
+/** What [EpubView] shows: an EPUB, or the text of a PDF ([PdfText]). */
+interface FlowSource {
+    val title: String
+    val spine: List<EpubBook.SpineItem>
+    /** Every spine item is one designed page (some EPUBs). */
+    val fixedLayout: Boolean
+    fun spineIndexOf(path: String): Int
+    /** Called on a background thread; null when there is no such file. */
+    fun open(path: String): InputStream?
+    fun mediaType(path: String): String
+    fun chapterStart(i: Int): Double
+    fun chapterWeight(i: Int): Double
+    fun chapterTitle(i: Int): String?
+}
 
 /**
  * Reflowable EPUB reading surface. One chapter at a time lives in a WebView, laid out into
@@ -50,15 +67,42 @@ import kotlin.math.sign
 class EpubView(context: Context) : FrameLayout(context) {
 
     interface Listener {
-        /** [startFrac]/[endFrac]: how far through the chapter the screen starts / ends (0..1). */
-        fun onPosition(chapter: Int, startFrac: Float, endFrac: Float, page: Int, pages: Int)
+        /**
+         * [startFrac]/[endFrac]: how far through the chapter the screen starts / ends (0..1).
+         * [place]: the word being read, to come back to (see [EpubView.place]). [seen]: what is on screen.
+         */
+        fun onPosition(chapter: Int, startFrac: Float, endFrac: Float, page: Int, pages: Int, place: Int, seen: Seen?)
         fun onMenuTap()
         fun onExternalLink(url: String)
         fun onLinkJump()
         fun onFailed(message: String)
         /** Text was picked (press and hold, then slide). [text] null = nothing is picked any more. */
         fun onPick(text: String?, anchor: RectF?) {}
+        /** The footer was tapped: on its icon, or on the words beside it. */
+        fun onFooterTap(icon: Boolean) {}
+        /** A highlight was tapped; [anchor] is where it is on screen. */
+        fun onMarkTap(id: String, anchor: RectF) {}
+        /** A picture of a PDF's text was tapped: what follows [PICTURE_LINK] in its link. */
+        fun onPicture(where: String) {}
+        /** The button of a footnote in a PDF's text was tapped: what follows [NOTE_LINK] in its link. */
+        fun onNote(where: String) {}
+        /** Chapter [chapter] takes [screens] screens with the present settings (see [countPages]). */
+        fun onCounted(chapter: Int, screens: Int) {}
     }
+
+    /**
+     * What is on screen. For a PDF's text also where it is in the PDF: the first word ([page],
+     * [ch]), the last ([lastPage], [lastCh]) and the one being read ([placePage], [placeCh]); the
+     * pages are -1 for an EPUB. [shown]: the bookmarks on screen, as indexes into the list given
+     * to [setNotes].
+     */
+    class Seen(
+        val place: Int, val page: Int, val ch: Int, val lastPage: Int, val lastCh: Int, val shown: List<Int>,
+        val placePage: Int, val placeCh: Int,
+    )
+
+    /** Words for the footer instead of the chapter's title and the percentage. */
+    class Footer(val lead: String, val trail: String, val icon: LineIcon.Kind?)
 
     class Config {
         var zoom = 100
@@ -75,6 +119,8 @@ class EpubView(context: Context) : FrameLayout(context) {
         var dark = false
         var grayscale = false
         var texture = false
+        /** Highlighter colours, for a PDF's text. */
+        var marks = IntArray(0)
     }
 
     private sealed class Target {
@@ -84,10 +130,16 @@ class EpubView(context: Context) : FrameLayout(context) {
         class Anchor(val id: String) : Target()
         /** A place search found: the [nth] of [of] matches in the chapter, [pos] of the way through its text. */
         class Find(val nth: Int, val of: Int, val pos: Float) : Target()
+        /** The word [place] characters into the chapter; [f] if that can't be found. */
+        class Place(val place: Int, val f: Float) : Target()
+        /** Character [ch] of a PDF's page; up to [end]: a place search found, to mark. */
+        class Source(val page: Int, val ch: Int, val end: Int = -1) : Target()
     }
 
     companion object {
         const val HOST = "folio.book"
+        /** Say that a chapter is opening when it takes longer than this (ms). */
+        private const val SLOW = 500L
 
         private const val SETUP_JS = """
 window.__folio = (function(){
@@ -100,8 +152,9 @@ window.__folio = (function(){
   function apply(c){
     // Size comes from Android: innerWidth/innerHeight inflate once columns overflow sideways.
     var W = c.W, H = c.H;
-    st.W = W; st.H = H; st.cols = c.cols; st.scroll = c.scroll;
-    var s = 'html{background:' + c.paper + ' !important;-webkit-text-size-adjust:100% !important;}';
+    st.W = W; st.H = H; st.cols = c.cols; st.scroll = c.scroll; st.paper = c.paper; st.k = false;
+    document.documentElement.style.removeProperty('background-color');
+    var s = 'html{--link:' + c.link + ';background:' + c.paper + ' !important;-webkit-text-size-adjust:100% !important;}';
     s += 'body{background:transparent !important;}';
     if (!c.fxl) {
       s += 'html,body,*{color:' + c.ink + ' !important;}';
@@ -111,12 +164,16 @@ window.__folio = (function(){
       s += 'p,li,dd,dt,blockquote,div,td{line-height:' + c.lh + ' !important;}';
       s += 'img,svg,video,image{max-width:100% !important;}';
       s += 'img{height:auto !important;}';
+      s += 'body{overflow-wrap:break-word;}'; // a web address longer than the line
       s += 'pre{white-space:pre-wrap !important;word-wrap:break-word !important;}';
       s += 'table{max-width:100% !important;}';
       var f = [];
       if (c.gray) f.push('grayscale(1)');
       if (c.dim) f.push('brightness(.85)');
       if (f.length) s += 'img,svg,video{filter:' + f.join(' ') + ' !important;}';
+      // the tables of a PDF: their white takes the colour of the paper, on dark paper their ink turns light
+      if (c.dim) f.unshift('invert(1) hue-rotate(180deg)');
+      s += '.folio-table svg{filter:' + (f.join(' ') || 'none') + ' !important;mix-blend-mode:' + (c.dim ? 'screen' : 'multiply') + ';}';
       if (!c.scroll) {
         var cw = W / c.cols - 2 * c.mx;
         // The page never gets wider than the screen: html clips, and body is its own scroller,
@@ -146,6 +203,7 @@ window.__folio = (function(){
     }
     s += '::highlight(folio-hits){background-color:' + c.hits + ';}::highlight(folio-hit){background-color:' + c.hit + ';}';
     s += '::highlight(folio-pick){background-color:' + c.pick + ';}';
+    if (c.marks) for (var i = 0; i < c.marks.length; i++) s += '::highlight(folio-mark' + i + '){background-color:' + c.marks[i] + ';}';
     styleEl().textContent = s;
     st.rtl = !c.scroll && getComputedStyle(document.body || document.documentElement).direction === 'rtl';
     return 1;
@@ -158,20 +216,245 @@ window.__folio = (function(){
     var dh = Math.max(d.scrollHeight, b ? b.scrollHeight : 0);
     return [pages, document.getElementsByTagName('parsererror').length, dh, st.H, st.W, st.rtl ? 1 : 0];
   }
-  function go(p){ scroller().scrollLeft = st.rtl ? -p * st.W : p * st.W; return p; }
-  function scrollFrac(f){ var d = document.documentElement; window.scrollTo(0, f * Math.max(0, d.scrollHeight - st.H)); return 1; }
+  function go(p, o){ scroller().scrollLeft = st.rtl ? -p * st.W : p * st.W; st.p = p; return where(o); }
+  // A change over the whole screen that nobody can see (the paper one step lighter or darker in its
+  // last colour part): makes the engine draw the page anew.
+  function fresh(){
+    st.k = !st.k;
+    var v = parseInt(st.paper.slice(1), 16), n = st.k ? ((v & 255) ? v - 1 : v + 1) : v;
+    document.documentElement.style.setProperty('background-color', '#' + ('00000' + n.toString(16)).slice(-6), 'important');
+    return 1;
+  }
+  function scrollFrac(f){ window.scrollTo(0, f * document.documentElement.scrollHeight); return 1; }
+  // ---- the place being read: how many characters into the chapter's text the first word on screen is.
+  // The same words have the same number however the chapter is laid out, so it survives folding,
+  // turning the phone and new text sizes, which a page number does not. ----
+  var tx = null;
+  function texts(){
+    if (tx) return tx;
+    var root = document.body || document.documentElement, at = 0, n;
+    tx = {n: [], s: [], size: 0};
+    var w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while ((n = w.nextNode())) {
+      var t = (n.parentNode.localName || '').toLowerCase();
+      if (t === 'style' || t === 'script' || t === 'title' || t === 'noscript') continue;
+      if (/\S/.test(n.data)) { tx.n.push(n); tx.s.push(at); }
+      at += n.data.length;
+    }
+    tx.size = at;
+    return tx;
+  }
+  var one = document.createRange();
+  function boxAt(n, i){
+    var c = n.data.charCodeAt(i);
+    if (c >= 0xDC00 && c < 0xE000 && i > 0) i--;
+    one.setStart(n, i); one.setEnd(n, Math.min(n.data.length, i + (c >= 0xD800 && c < 0xE000 ? 2 : 1)));
+    var r = one.getClientRects();
+    return r.length ? r[0] : null;
+  }
+  // which screen a box is on, or (scrolling) how far down the chapter it is
+  function spot(r){
+    if (st.scroll) return r.top + window.scrollY;
+    var x = r.left + r.width / 2 + scroller().scrollLeft;
+    return st.rtl ? Math.floor((st.W - 1 - x) / st.W) : Math.floor(x / st.W);
+  }
+  // the spot of character i of text k, or of the next one that is drawn (spaces at a line's end are not)
+  function spotOf(k, i, back){
+    var n = tx.n[k], end = n.data.length;
+    for (var j = i, t = 0; j >= 0 && j < end && t < 40; j += back ? -1 : 1, t++) { var r = boxAt(n, j); if (r) return spot(r); }
+    return null;
+  }
+  // the first character at or after a spot: [text, character], or null past the end
+  function firstFrom(p){
+    texts();
+    var lo = 0, hi = tx.n.length;
+    while (lo < hi) {
+      var m = (lo + hi) >> 1, v = null, q = m;
+      while (q < hi && (v = spotOf(q, tx.n[q].data.length - 1, true)) === null) q++;
+      if (v === null) hi = m; else if (v < p) lo = q + 1; else hi = m;
+    }
+    while (lo < tx.n.length && spotOf(lo, tx.n[lo].data.length - 1, true) === null) lo++;
+    if (lo >= tx.n.length) return null;
+    var a = 0, b = tx.n[lo].data.length - 1;
+    while (a < b) { var c = (a + b) >> 1, u = spotOf(lo, c); if (u !== null && u < p) a = c + 1; else b = c; }
+    while (a < tx.n[lo].data.length - 1 && !boxAt(tx.n[lo], a)) a++;
+    return [lo, a];
+  }
+  function offOf(f){ return f ? tx.s[f[0]] + f[1] : texts().size; }
+  function textAt(o){
+    texts();
+    var lo = 0, hi = tx.n.length - 1;
+    while (lo < hi) { var m = (lo + hi + 1) >> 1; if (tx.s[m] <= o) lo = m; else hi = m - 1; }
+    return tx.n.length ? [lo, Math.max(0, Math.min(tx.n[lo].data.length - 1, o - tx.s[lo]))] : null;
+  }
+  // the page character o is on; scrolling: put its line at the top. -1 when it isn't drawn.
+  function pageOf(o){
+    var f = textAt(o), v = f && spotOf(f[0], f[1]);
+    if (f && v === null) v = spotOf(f[0], f[1], true);
+    if (v === null || v === undefined) return -1;
+    if (st.scroll) { window.scrollTo(0, Math.max(0, v - 6)); return 0; }
+    return v;
+  }
+  // ---- text that comes from a PDF: data-m says which page and character each stretch is from ----
+  var rs = null;
+  function runs(){
+    if (rs) return rs;
+    rs = [];
+    texts();
+    for (var k = 0, was = null; k < tx.n.length; k++) {
+      var e = tx.n[k].parentNode.closest ? tx.n[k].parentNode.closest('[data-m]') : null;
+      if (!e || e === was) continue; // the buttons of footnotes cut a paragraph into several texts
+      was = e;
+      var m = e.getAttribute('data-m').split(';'), len = e.textContent.length;
+      for (var i = 0; i < m.length; i++) {
+        var q = m[i].split(','), a = +q[0], z = i + 1 < m.length ? +m[i + 1].split(',')[0] : len;
+        rs.push({o: tx.s[k] + a, n: z - a, p: +q[1], c: +q[2]});
+      }
+    }
+    return rs;
+  }
+  // [page, character] in the PDF of character o here
+  function src(o){
+    runs();
+    if (!rs.length) return [-1, 0];
+    var lo = 0, hi = rs.length - 1;
+    while (lo < hi) { var m = (lo + hi + 1) >> 1; if (rs[m].o <= o) lo = m; else hi = m - 1; }
+    var r = rs[lo];
+    return [r.p, r.c + Math.max(0, Math.min(o - r.o, r.n - 1))];
+  }
+  // the other way round: where the words at character c of PDF page p are here
+  function seek(p, c){
+    runs();
+    var after = null, before = null, later = null;
+    for (var i = 0; i < rs.length; i++) {
+      var r = rs[i];
+      if (r.p === p) {
+        if (c >= r.c && c < r.c + r.n) return r.o + c - r.c;
+        if (r.c > c) { if (!after || r.c < after.c) after = r; } else if (!before || r.c > before.c) before = r;
+      } else if (r.p > p && (!later || r.p < later.p)) later = r;
+    }
+    if (c <= 0) before = null;
+    var b = after || later;
+    return b ? b.o : before ? before.o + before.n - 1 : rs.length ? rs[rs.length - 1].o : 0;
+  }
+  // what is on screen: [place, PDF page and character there, and those of the last word, bookmarks shown,
+  // PDF page and character of the word at held (or of the first one)]
+  function where(held){
+    var a = st.scroll ? window.scrollY - 2 : st.p || 0, f = firstFrom(a);
+    var g = firstFrom(st.scroll ? window.scrollY + st.H - 24 : a + 1);
+    var o = offOf(f), e = Math.max(o, offOf(g) - 1), out = [o], s = src(o), t = src(e), shown = [];
+    if (!f || g && !st.scroll && g[0] === f[0] && g[1] === f[1]) out[0] = -1; // no words here (a picture alone)
+    if (s[0] >= 0) for (var i = 0; i < bms.length; i++) {
+      var b = seek(bms[i][0], Math.max(0, bms[i][1]));
+      if (b < o || b > e) continue;
+      var h = textAt(b), r = h && boxAt(tx.n[h[0]], h[1]);
+      if (r) shown.push([i, Math.round(r.left), Math.round(r.top), Math.round(r.bottom), rtlAt(tx.n[h[0]]) ? 1 : 0]);
+    }
+    return out.concat(s, t, [shown], held >= 0 ? src(held) : s);
+  }
+  // ---- bookmarks and highlights kept on a PDF's own characters ----
+  var bms = [], hls = [];
+  function spans(p, a, b){
+    runs();
+    var out = [];
+    for (var i = 0; i < rs.length; i++) {
+      var r = rs[i], x = Math.max(a, r.c), y = Math.min(b, r.c + r.n);
+      if (r.p !== p || x >= y) continue;
+      var s = r.o + x - r.c, z = r.o + y - r.c, l = out[out.length - 1];
+      if (l && s - l[1] <= 1 && s >= l[1]) l[1] = z; else out.push([s, z]);
+    }
+    return out;
+  }
+  function rangeOf(s, z){
+    var a = textAt(s), b = textAt(z - 1), r = document.createRange();
+    r.setStart(tx.n[a[0]], a[1]); r.setEnd(tx.n[b[0]], b[1] + 1);
+    return r;
+  }
+  // marks: [id, colour, page, from, to]; pages: [page, character]
+  function notes(marks, pages){
+    bms = pages; hls = [];
+    if (!HL) return 0;
+    for (var c = 0; c < 8; c++) CSS.highlights.delete('folio-mark' + c);
+    var sets = {};
+    for (var i = 0; i < marks.length; i++) {
+      var m = marks[i], sp = spans(m[2], m[3], m[4]);
+      for (var j = 0; j < sp.length; j++) {
+        var r = rangeOf(sp[j][0], sp[j][1]);
+        (sets[m[1]] || (sets[m[1]] = [])).push(r);
+        hls.push([m[0], r]);
+      }
+    }
+    for (var k in sets) { var h = new Highlight(); sets[k].forEach(function(r){ h.add(r); }); h.priority = -1; CSS.highlights.set('folio-mark' + k, h); }
+    return 1;
+  }
+  // the highlight under (x, y): [id, left, top, right, bottom]
+  function noteAt(x, y){
+    for (var i = hls.length - 1; i >= 0; i--) {
+      var q = hls[i][1].getClientRects();
+      for (var j = 0; j < q.length; j++) {
+        if (x < q[j].left - 3 || x > q[j].right + 3 || y < q[j].top - 3 || y > q[j].bottom + 3) continue;
+        var b = [1e9, 1e9, -1e9, -1e9];
+        for (var k = 0; k < q.length; k++) if (q[k].right > 0 && q[k].left < st.W && q[k].bottom > 0 && q[k].top < st.H) {
+          b = [Math.min(b[0], q[k].left), Math.min(b[1], q[k].top), Math.max(b[2], q[k].right), Math.max(b[3], q[k].bottom)];
+        }
+        return [hls[i][0]].concat(b);
+      }
+    }
+    return null;
+  }
+  // go to the words of a search result (characters a to b of PDF page p) and mark them
+  function markSrc(p, a, b){
+    var sp = spans(p, a, b);
+    if (HL) {
+      CSS.highlights.delete('folio-hit');
+      if (sp.length) { var h = new Highlight(); sp.forEach(function(s){ h.add(rangeOf(s[0], s[1])); }); h.priority = 1; CSS.highlights.set('folio-hit', h); }
+    }
+    return sp.length ? sp[0][0] : seek(p, a);
+  }
+  // the picked words in the PDF: [page, from, to] for each page they are on
+  function pickSrc(){
+    if (!pk) return null;
+    runs();
+    function off(n, o){ var i = tx.n.indexOf(n); return i < 0 ? -1 : tx.s[i] + o; }
+    var a = off(pk.r.startContainer, pk.r.startOffset), b = off(pk.r.endContainer, pk.r.endOffset), out = [];
+    if (a < 0 || b < 0) return null;
+    for (var i = 0; i < rs.length; i++) {
+      var r = rs[i], x = Math.max(a, r.o), y = Math.min(b, r.o + r.n);
+      if (x >= y) continue;
+      var c = r.c + x - r.o, d = r.c + y - r.o, l = out[out.length - 1];
+      if (l && l[0] === r.p) { l[1] = Math.min(l[1], c); l[2] = Math.max(l[2], d); } else out.push([r.p, c, d]);
+    }
+    return out;
+  }
+  // the first words from character o on
+  function words(o, n){
+    var f = textAt(o), s = '';
+    if (!f) return '';
+    for (var k = f[0], i = f[1]; k < tx.n.length && s.length < n; k++, i = 0) s += tx.n[k].data.substr(i, n * 2) + ' ';
+    return s.replace(/[\u200B\s]+/g, ' ').trim();
+  }
   function anchorPage(id){
     var e = document.getElementById(id);
     if (!e) { var n = document.getElementsByName(id); e = n && n[0]; }
     if (!e) return -1;
     var r = e.getBoundingClientRect();
-    if (st.scroll) { window.scrollTo(0, Math.max(0, r.top + window.scrollY - 12)); return 0; }
+    if (st.scroll) { window.scrollTo(0, Math.max(0, r.top + window.scrollY - 6)); return 0; }
     var x = r.left + scroller().scrollLeft;
     return st.rtl ? Math.floor((st.W - 1 - x) / st.W) : Math.floor(x / st.W);
   }
   function linkAt(x, y){
     var e = document.elementFromPoint(x, y);
     while (e && !(e.tagName && e.tagName.toLowerCase() === 'a' && (e.getAttribute('href') || e.getAttribute('xlink:href')))) e = e.parentElement;
+    if (!e) {
+      // the button of a footnote is small, so a tap close by counts too
+      var f = document.querySelectorAll('a.fn'), best = 16;
+      for (var i = 0; i < f.length; i++) {
+        var r = f[i].getClientRects()[0];
+        if (!r) continue;
+        var d = Math.hypot(Math.max(r.left - x, x - r.right, 0), Math.max(r.top - y, y - r.bottom, 0));
+        if (d < best) { best = d; e = f[i]; }
+      }
+    }
     if (!e) return '';
     if (typeof e.href === 'string') return e.href;
     try { return new URL(e.getAttribute('href') || e.getAttribute('xlink:href'), document.baseURI).href; } catch (x) { return ''; }
@@ -377,7 +660,8 @@ window.__folio = (function(){
     var rs = rtlAt(r.startContainer), re = rtlAt(r.endContainer);
     return [textOf(r), rs ? s.right : s.left, s.top, s.bottom, re ? e.left : e.right, e.top, e.bottom];
   }
-  return {apply: apply, info: info, go: go, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
+  return {where: where, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
+    apply: apply, info: info, go: go, fresh: fresh, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
     pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
 """
@@ -390,7 +674,22 @@ window.__folio = (function(){
 
     private val web = WebView(context)
     private val overlay = TurnOverlay(context)
-    private var book: EpubBook? = null
+    private var book: FlowSource? = null
+
+    /**
+     * The first word on the screen the reader last turned, scrolled or jumped to: how many
+     * characters into the chapter's text it is, or -1 when that screen has no words. Changes of
+     * layout (folding, turning the phone, text size) go to the page that holds it and leave it as
+     * it is, so however often they happen the reader is never carried away from that sentence.
+     */
+    var place = -1
+        private set
+    private var seen: Seen? = null
+    /** Where the bookmarks on screen go: x, top, bottom of their first word (view px), and whether it reads right to left. */
+    private var ribbons: List<FloatArray> = emptyList()
+    private var notesJs: String? = null
+    var footer: Footer? = null
+        set(v) { field = v; invalidate() }
 
     var chapter = -1
         private set
@@ -405,10 +704,19 @@ window.__folio = (function(){
     private var loadGen = 0
     private var lenient = false
     private var target: Target? = null
+    /** The target being gone to right now. */
+    private var landing: Target? = null
     private var twoUp = false
     private var cssScale = 1f       // view px per CSS px
     private var docHeightCss = 0f
-    private var linkReturn: Pair<Int, Float>? = null
+    /**
+     * The chapter is loading or not at its place yet: plain paper is drawn over it, so neither a
+     * white page nor another place shows first. With [coveredAt], to say so when it takes long.
+     */
+    private var covered = true
+    private var coveredAt = 0L
+    private var lastFoot: Pair<String, String>? = null
+    private var linkReturn: Triple<Int, Float, Int>? = null
     /** Words search is showing (folded with [Find]): marked in every chapter opened. */
     private var findKey: String? = null
 
@@ -456,7 +764,13 @@ window.__folio = (function(){
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3C7FD9.toInt() }
 
     private val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.SERIF }
+    private val ribbonPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val ribbonPath = android.graphics.Path()
+    /** Where a tap on the footer's icon and on its words counts (empty while they aren't drawn). */
+    private val footerIcon = RectF()
+    private val footerTouch = RectF()
     private val spinePaint = Paint()
+    private val coverPaint = Paint()
     private var texturePaint: Paint? = null
     private val dens get() = resources.displayMetrics.density
     private fun dp(v: Float) = v * dens
@@ -502,11 +816,22 @@ window.__folio = (function(){
     // Public API
     // =====================================================================
 
-    fun open(b: EpubBook, chapter: Int, frac: Float) {
+    /** [place]: the word to come back to in [chapter], or -1 to go [frac] of the way through it. */
+    fun open(b: FlowSource, chapter: Int, frac: Float, place: Int = -1) {
+        begin(b)
+        load(chapter.coerceIn(0, b.spine.size - 1), if (place >= 0) Target.Place(place, frac) else Target.Frac(frac))
+    }
+
+    /** Open [b], the text of a PDF, at character [ch] of its page [page], which is in [chapter]. */
+    fun openAt(b: FlowSource, chapter: Int, page: Int, ch: Int) {
+        begin(b)
+        load(chapter.coerceIn(0, b.spine.size - 1), Target.Source(page, ch))
+    }
+
+    private fun begin(b: FlowSource) {
         book = b
         web.setBackgroundColor(cfg.paper)
         texturePaint = if (cfg.texture) makeTexture() else null
-        load(chapter.coerceIn(0, b.spine.size - 1), Target.Frac(frac))
     }
 
     /** Chapter and how far into it the current screen starts, for saving the reading spot. */
@@ -519,13 +844,64 @@ window.__folio = (function(){
         load(ch.coerceIn(0, b.spine.size - 1), Target.Frac(frac))
     }
 
-    fun goToEntry(e: EpubBook.TocEntry) {
+    /**
+     * Go to character [ch] of the PDF's page [page], in [ch0] of its text. With [end], mark the
+     * characters up to there as the place search found, and other places with [key].
+     */
+    fun goToSource(ch0: Int, page: Int, ch: Int, end: Int = -1, key: String? = null) {
         val b = book ?: return
+        clearPick()
+        abortTurn()
+        if (key != null) findKey = key
+        val t = Target.Source(page, ch, end)
+        if (ch0 == chapter && ready && loaded) {
+            if (key != null) web.evaluateJavascript("__folio.mark(" + JSONObject.quote(key) + ",-1,0,0)", null)
+            jump(t)
+        } else load(ch0.coerceIn(0, b.spine.size - 1), t)
+    }
+
+    /** Go to screen [p] of chapter [ch] (scrolling: that many screens down it). */
+    fun goToPage(ch: Int, p: Int, of: Int) {
+        val b = book ?: return
+        clearPick()
+        abortTurn()
+        if (ch == chapter && ready && loaded && !cfg.scroll) goPage(p, moved = true) { report() }
+        else load(ch.coerceIn(0, b.spine.size - 1), Target.Frac((p + 0.01f) / of.coerceAtLeast(1)))
+    }
+
+    /**
+     * Highlights and bookmarks to show in a PDF's text. [marks]: id, colour, page, from, to;
+     * [pages]: page, character (-1 for a bookmark on the page as a whole).
+     */
+    fun setNotes(marks: List<Array<Any>>, pages: List<IntArray>) {
+        notesJs = "__folio.notes(" + JSONArray(marks.map { JSONArray(it) }) + "," + JSONArray(pages.map { JSONArray(it) }) + ")"
+        if (loaded && ready) web.evaluateJavascript(notesJs + ";__folio.where($place)") { see(it); report() }
+    }
+
+    /** Where the picked words are in the PDF: page, from, to for each page they touch. */
+    fun pickSource(cb: (List<IntArray>) -> Unit) {
+        if (!picked) { cb(emptyList()); return }
+        web.evaluateJavascript("__folio.pickSrc()") { r ->
+            val a = try { JSONArray(r) } catch (e: Exception) { JSONArray() }
+            cb((0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { q -> IntArray(3) { q.optInt(it) } } })
+        }
+    }
+
+    /** The first words on screen, at most about [n] letters. */
+    fun firstWords(n: Int, cb: (String) -> Unit) {
+        if (!loaded || place < 0) { cb(""); return }
+        web.evaluateJavascript("__folio.words($place,$n)") { r ->
+            cb(try { JSONTokener(r ?: "null").nextValue() as? String } catch (e: Exception) { null } ?: "")
+        }
+    }
+
+    fun goToEntry(e: EpubBook.TocEntry) {
+        val b = book as? EpubBook ?: return
         clearPick()
         val i = b.spineIndexOf(e.path)
         if (i < 0) return
         abortTurn()
-        if (i == chapter && ready && e.anchor != null) jumpToAnchor(e.anchor) else load(i, e.anchor?.let { Target.Anchor(it) } ?: Target.Start)
+        if (i == chapter && ready && e.anchor != null) jump(Target.Anchor(e.anchor)) else load(i, e.anchor?.let { Target.Anchor(it) } ?: Target.Start)
     }
 
     /** Go to a place search found ([key] folded): the [nth] of [of] matches in chapter [ch], [pos] through it. */
@@ -535,7 +911,7 @@ window.__folio = (function(){
         findKey = key
         abortTurn()
         val t = Target.Find(nth, of, pos)
-        if (ch == chapter && ready && loaded) jumpToFind(t) else load(ch.coerceIn(0, b.spine.size - 1), t)
+        if (ch == chapter && ready && loaded) jump(t) else load(ch.coerceIn(0, b.spine.size - 1), t)
     }
 
     /** Take the search marks off. */
@@ -559,12 +935,17 @@ window.__folio = (function(){
 
     fun hasPick() = picked || picking
 
+    /** A chapter is on screen, so [position] and [place] mean something. */
+    val isReady get() = ready && landing == null
+
     fun canReturnFromLink() = linkReturn != null
 
     fun returnFromLink() {
         val r = linkReturn ?: return
         linkReturn = null
-        goTo(r.first, r.second)
+        clearPick()
+        abortTurn()
+        load(r.first, if (r.third >= 0) Target.Place(r.third, r.second) else Target.Frac(r.second))
     }
 
     /** Re-run layout after a setting changed, keeping the reading position. */
@@ -579,7 +960,8 @@ window.__folio = (function(){
         clearPick()
         abortTurn()
         // keep a pending target (an earlier relayout or a link may not have landed yet)
-        if (target == null) target = Target.Frac(startFrac())
+        if (target == null) target = landing ?: here(startFrac())
+        removeCallbacks(scrollReport)
         ready = false
         setup()
         invalidate()
@@ -605,6 +987,7 @@ window.__folio = (function(){
         web.webViewClient = WebViewClient()
         removeView(web)
         web.destroy()
+        stopCounting()
         book = null
     }
 
@@ -614,7 +997,7 @@ window.__folio = (function(){
 
     private fun placeChildren() {
         val footer = (dp(26f) + insetB).roundToInt()
-        for (v in listOf(web, overlay)) {
+        for (v in listOfNotNull(web, overlay, counter)) {
             val lp = v.layoutParams as LayoutParams
             lp.setMargins(insetL, insetT + dp(6f).roundToInt(), insetR, footer)
             v.layoutParams = lp
@@ -651,11 +1034,18 @@ window.__folio = (function(){
         loadGen++
         chapter = index
         target = t
+        landing = null
         ready = false
         loaded = false
         lenient = false
         page = 0
         pages = 1
+        place = -1
+        seen = null
+        ribbons = emptyList()
+        if (!covered || coveredAt == 0L) coveredAt = SystemClock.uptimeMillis()
+        covered = true
+        postInvalidateDelayed(SLOW + 20)
         computeTwoUp()
         web.settings.textZoom = cfg.zoom
         web.loadUrl(urlFor(b.spine[index].path))
@@ -726,6 +1116,9 @@ window.__folio = (function(){
         put("hit", if (cfg.dark) "rgba(255,190,60,.55)" else "rgba(255,176,0,.62)")
         // picked text: the same blue as picked text in PDFs
         put("pick", if (cfg.dark) "rgba(127,176,240,.38)" else "rgba(127,176,240,.5)")
+        if (cfg.marks.isNotEmpty()) put("marks", JSONArray(cfg.marks.map {
+            "rgba(${Color.red(it)},${Color.green(it)},${Color.blue(it)},${if (cfg.dark) ".34" else ".55"})"
+        }))
     }.toString()
 
     private fun blendHex(a: Int, b: Int, k: Float): Int = Color.rgb(
@@ -739,7 +1132,7 @@ window.__folio = (function(){
         layoutScroll = cfg.scroll
         // with a search open, mark its words in this chapter too (a Find target marks them itself)
         val mark = findKey?.takeIf { target !is Target.Find }?.let { "\n__folio.mark(" + JSONObject.quote(it) + ",-1,0,0);" } ?: ""
-        web.evaluateJavascript(SETUP_JS + "\n__folio.apply(" + cfgJson() + ");" + mark) {
+        web.evaluateJavascript(SETUP_JS + "\n__folio.apply(" + cfgJson() + ");" + mark + (notesJs?.let { "\n$it;" } ?: "")) {
             web.postDelayed({ measure(g, settle = true) }, 70)
         }
     }
@@ -766,74 +1159,95 @@ window.__folio = (function(){
                 if (newPages != pages && !cfg.scroll) {
                     val f = page.toFloat() / pages
                     pages = newPages
-                    goPage(floor(f * pages + 1e-4f).toInt()) { report() }
+                    pageOf(place) { p -> goPage(if (p >= 0) p else floor(f * pages + 1e-4f).toInt()) { report() } }
                 }
                 return@evaluateJavascript
             }
             val keepFrac = page.toFloat() / pages.coerceAtLeast(1)
             pages = newPages
-            val t = target ?: Target.Frac(keepFrac) // no target: stay on the same passage
+            val t = target ?: landing ?: here(keepFrac) // no target: stay on the same passage
             target = null
-            when {
-                cfg.scroll -> {
-                    val f = when (t) {
-                        Target.End -> 1f
-                        is Target.Frac -> t.f
-                        else -> 0f
-                    }
-                    if (t is Target.Anchor) {
-                        web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(t.id)})") { web.postDelayed({ ready = true; settled() }, 40) }
-                    } else if (t is Target.Find) {
-                        web.evaluateJavascript(findJs(t)) { web.postDelayed({ ready = true; settled() }, 40) }
-                    } else {
-                        web.evaluateJavascript("__folio.scrollFrac($f)") { web.postDelayed({ ready = true; settled() }, 40) }
-                    }
-                }
-                t is Target.Anchor -> web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(t.id)})") { r ->
-                    val p = r?.toIntOrNull() ?: 0
-                    goPage(if (p < 0) 0 else p) { ready = true; settled() }
-                }
-                t is Target.Find -> web.evaluateJavascript(findJs(t)) { r ->
-                    val p = r?.toIntOrNull() ?: -1
-                    goPage(if (p < 0) floor(t.pos * pages).toInt() else p) { ready = true; settled() }
-                }
-                else -> {
-                    val p = when (t) {
-                        Target.End -> pages - 1
-                        is Target.Frac -> floor(t.f * pages + 1e-4f).toInt()
-                        else -> 0
-                    }
-                    goPage(p) { ready = true; settled() }
-                }
-            }
+            landing = t
+            land(t) { landing = null; ready = true; settled() }
             web.postDelayed({ measure(g, settle = false) }, 700)
         }
     }
 
-    private fun goPage(p: Int, then: (() -> Unit)? = null) {
-        page = p.coerceIn(0, pages - 1)
-        web.evaluateJavascript("__folio.go($page)") { then?.invoke() }
+    private fun here(f: Float): Target = if (place >= 0) Target.Place(place, f) else Target.Frac(f)
+
+    /** Show [t] in the chapter that is loaded and laid out. */
+    private fun land(t: Target, then: () -> Unit) {
+        when (t) {
+            Target.Start -> landFrac(0f, then)
+            Target.End -> if (cfg.scroll) landFrac(1f, then) else goPage(pages - 1, moved = true, then)
+            is Target.Frac -> landFrac(t.f, then)
+            is Target.Place -> pageOf(t.place) { p ->
+                if (p < 0) { landFrac(t.f, then); return@pageOf }
+                place = t.place
+                goPage(p, then = then)
+            }
+            is Target.Source -> {
+                val find = if (t.end >= 0) "__folio.markSrc(${t.page},${t.ch},${t.end})" else "__folio.seek(${t.page},${t.ch})"
+                web.evaluateJavascript(find) { r ->
+                    place = r?.toIntOrNull() ?: 0
+                    pageOf(place) { p -> goPage(max(0, p), then = then) }
+                }
+            }
+            // these scroll to their spot themselves when scrolling, and otherwise say which page it is on
+            is Target.Anchor -> web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(t.id)})") { r ->
+                goPage(max(0, r?.toIntOrNull() ?: 0), moved = true, then)
+            }
+            is Target.Find -> web.evaluateJavascript(findJs(t)) { r ->
+                val p = r?.toIntOrNull() ?: -1
+                if (p < 0) landFrac(t.pos, then) else goPage(p, moved = true, then)
+            }
+        }
+    }
+
+    private fun landFrac(f: Float, then: () -> Unit) {
+        if (cfg.scroll) web.evaluateJavascript("__folio.scrollFrac($f)") { goPage(0, moved = true, then) }
+        else goPage(floor(f * pages + 1e-4f).toInt(), moved = true, then)
+    }
+
+    /** The page the word at [o] is on, or -1; when scrolling, scrolls to it. */
+    private fun pageOf(o: Int, cb: (Int) -> Unit) {
+        if (o < 0) { cb(-1); return }
+        web.evaluateJavascript("__folio.pageOf($o)") { cb(it?.toIntOrNull() ?: -1) }
+    }
+
+    /**
+     * Show page [p]. [moved]: the reader went there, so the first word on it is the new [place];
+     * otherwise only the layout changed and the place stays. When scrolling, the page has been
+     * scrolled already and this only notes what is on screen.
+     */
+    private fun goPage(p: Int, moved: Boolean = false, then: (() -> Unit)? = null) {
+        val look = {
+            val held = if (moved) -1 else place
+            web.evaluateJavascript(if (cfg.scroll) "__folio.where($held)" else "__folio.go($page,$held)") {
+                see(it)
+                if (moved) place = seen?.place ?: -1
+                then?.invoke()
+            }
+        }
+        // a scroll made by the page itself takes a moment to reach the view
+        if (cfg.scroll) { page = 0; web.postDelayed({ look() }, 40) } else { page = p.coerceIn(0, pages - 1); look() }
+    }
+
+    /** Takes in what `where()` in the page says is on screen. */
+    private fun see(json: String?) {
+        val a = try { JSONArray(json) } catch (e: Exception) { null }
+        if (a == null || a.length() < 8) { seen = null; ribbons = emptyList(); return }
+        val b = a.optJSONArray(5) ?: JSONArray()
+        val on = (0 until b.length()).mapNotNull { b.optJSONArray(it) }
+        seen = Seen(a.optInt(0, -1), a.optInt(1, -1), a.optInt(2), a.optInt(3, -1), a.optInt(4), on.map { it.optInt(0) }, a.optInt(6, -1), a.optInt(7))
+        ribbons = on.map { q -> floatArrayOf(q.optInt(1) * cssScale, q.optInt(2) * cssScale, q.optInt(3) * cssScale, q.optInt(4).toFloat()) }
     }
 
     private fun findJs(t: Target.Find): String =
         "__folio.mark(" + JSONObject.quote(findKey ?: "") + "," + t.nth + "," + t.of + "," + t.pos + ")"
 
-    /** A place search found, in the chapter already showing. */
-    private fun jumpToFind(t: Target.Find) {
-        web.evaluateJavascript(findJs(t)) { r ->
-            val p = r?.toIntOrNull() ?: -1
-            if (cfg.scroll) { report(); return@evaluateJavascript }
-            goPage(if (p < 0) floor(t.pos * pages).toInt() else p) { report() }
-        }
-    }
-
-    private fun jumpToAnchor(id: String) {
-        web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(id)})") { r ->
-            val p = r?.toIntOrNull() ?: -1
-            if (cfg.scroll) { report(); return@evaluateJavascript }
-            if (p >= 0) goPage(p) { report() }
-        }
-    }
+    /** Go to [t] in the chapter already showing. */
+    private fun jump(t: Target) = land(t) { report() }
 
     private fun startFrac(): Float = if (layoutScroll) {
         val total = docHeightCss * cssScale
@@ -846,7 +1260,7 @@ window.__folio = (function(){
     } else (page + 1f) / pages.coerceAtLeast(1)
 
     private fun report() {
-        listener?.onPosition(chapter, startFrac(), endFrac(), page, if (layoutScroll) 0 else pages)
+        listener?.onPosition(chapter, startFrac(), endFrac(), page, if (layoutScroll) 0 else pages, place, seen)
         invalidate()
     }
 
@@ -863,9 +1277,9 @@ window.__folio = (function(){
     private fun moveWeb(d: Int) {
         ready = false
         if (d > 0) {
-            if (page < pages - 1) goPage(page + 1) { ready = true; settled() } else load(chapter + 1, Target.Start)
+            if (page < pages - 1) goPage(page + 1, moved = true) { ready = true; settled() } else load(chapter + 1, Target.Start)
         } else {
-            if (page > 0) goPage(page - 1) { ready = true; settled() } else load(chapter - 1, Target.End)
+            if (page > 0) goPage(page - 1, moved = true) { ready = true; settled() } else load(chapter - 1, Target.End)
         }
     }
 
@@ -913,8 +1327,26 @@ window.__folio = (function(){
 
     private var queuedBack = 0
 
+    /** Take the paper off once the page has been drawn at its place. */
+    private fun uncover() {
+        if (!covered) return
+        val g = loadGen
+        fun off() {
+            if (g != loadGen || !covered) return
+            covered = false
+            coveredAt = 0L
+            invalidate()
+        }
+        web.postVisualStateCallback(-1L, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) = off()
+        })
+        // the page may not be drawing just now (the screen is off, say)
+        postDelayed({ off() }, 400)
+    }
+
     private fun settled() {
         report()
+        uncover()
         if (turnDir != 0) {
             if (queuedBack != 0) { val b = queuedBack; queuedBack = 0; moveWeb(b); return }
             val id = ++vsId
@@ -960,6 +1392,11 @@ window.__folio = (function(){
         queuedBack = 0
     }
 
+    /**
+     * The page as it is on screen. Taking it counts for the WebView as having shown its latest
+     * change, which it then never puts on the screen itself: so afterwards the page is made to
+     * draw once more.
+     */
     private fun capture(): Bitmap? {
         val w = web.width
         val h = web.height
@@ -970,6 +1407,9 @@ window.__folio = (function(){
             c.drawColor(cfg.paper)
             c.translate(-web.scrollX.toFloat(), -web.scrollY.toFloat())
             web.draw(c)
+            c.translate(web.scrollX.toFloat(), web.scrollY.toFloat())
+            drawRibbons(c)
+            web.evaluateJavascript("__folio.fresh()", null)
             b
         } catch (e: Throwable) {
             null
@@ -1000,7 +1440,15 @@ window.__folio = (function(){
         }
     }
 
-    private val scrollReport = Runnable { report() }
+    private val scrollReport = Runnable {
+        if (!ready || !cfg.scroll) return@Runnable
+        web.evaluateJavascript("__folio.where()") {
+            if (!ready) return@evaluateJavascript
+            see(it)
+            place = seen?.place ?: -1
+            report()
+        }
+    }
     private fun scheduleScrollReport() {
         removeCallbacks(scrollReport)
         postDelayed(scrollReport, 150)
@@ -1013,15 +1461,19 @@ window.__folio = (function(){
     private fun openLink(href: String) {
         val b = book ?: return
         val u = Uri.parse(href)
-        if (u.host == HOST) {
+        if (href.startsWith(PICTURE_LINK)) {
+            listener?.onPicture(href.removePrefix(PICTURE_LINK))
+        } else if (href.startsWith(NOTE_LINK)) {
+            listener?.onNote(href.removePrefix(NOTE_LINK))
+        } else if (u.host == HOST) {
             val path = EpubBook.normalize(u.path ?: "")
             val anchor = u.fragment
             val i = b.spineIndexOf(path)
             if (i < 0) return
             abortTurn()
-            linkReturn = position()
+            linkReturn = Triple(chapter, startFrac(), place)
             listener?.onLinkJump()
-            if (i == chapter && anchor != null && ready) jumpToAnchor(anchor)
+            if (i == chapter && anchor != null && ready) jump(Target.Anchor(anchor))
             else load(i, anchor?.let { Target.Anchor(it) } ?: Target.Start)
         } else if (u.scheme == "http" || u.scheme == "https" || u.scheme == "mailto") {
             listener?.onExternalLink(href)
@@ -1035,7 +1487,17 @@ window.__folio = (function(){
         val cy = (y - web.top) / cssScale
         web.evaluateJavascript("__folio.linkAt($cx,$cy)") { r ->
             val href = try { JSONTokener(r ?: "null").nextValue() as? String } catch (e: Exception) { null }
-            if (!href.isNullOrEmpty()) openLink(href) else otherwise()
+            if (!href.isNullOrEmpty()) openLink(href) else if (notesJs != null) markOr(cx, cy, otherwise) else otherwise()
+        }
+    }
+
+    /** The same for a highlight in a PDF's text. */
+    private fun markOr(cx: Float, cy: Float, otherwise: () -> Unit) {
+        web.evaluateJavascript("__folio.noteAt($cx,$cy)") { r ->
+            val a = try { JSONArray(r) } catch (e: Exception) { null }
+            if (a == null || a.length() < 5) { otherwise(); return@evaluateJavascript }
+            fun v(i: Int, off: Int) = a.optDouble(i, 0.0).toFloat() * cssScale + off
+            listener?.onMarkTap(a.optString(0), RectF(v(1, web.left), v(2, web.top), v(3, web.left), v(4, web.top)))
         }
     }
 
@@ -1172,6 +1634,8 @@ window.__folio = (function(){
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             if (menuOpen) { listener?.onMenuTap(); closedMenu = true; return true }
             closedMenu = false
+            if (footerIcon.contains(e.x, e.y)) { listener?.onFooterTap(true); return true }
+            if (footerTouch.contains(e.x, e.y)) { listener?.onFooterTap(false); return true }
             val z = zone(e.x)
             if (z != 0) linkOr(e.x, e.y) { tapTurn(z) } else linkOr(e.x, e.y) { listener?.onMenuTap() }
             return true
@@ -1183,6 +1647,7 @@ window.__folio = (function(){
         override fun onDoubleTap(e: MotionEvent): Boolean {
             // the second tap of one that closed the menu
             if (closedMenu || menuOpen) { closedMenu = false; return true }
+            if (footerIcon.contains(e.x, e.y) || footerTouch.contains(e.x, e.y)) return true
             val z = zone(e.x)
             if (z != 0) tapTurn(z)
             return true
@@ -1251,7 +1716,7 @@ window.__folio = (function(){
                 val vx = velocity!!.xVelocity
                 val vy = velocity!!.yVelocity
                 when (dragMode) {
-                    1 -> if (overlay.running) overlay.release(vx) { done -> onTurnAnimEnd(done) }
+                    1 -> if (dragWaits) dragLeft = vx else letGo(vx)
                     2 -> {
                         val b = book
                         if (b != null && abs(overPull) > dp(90f)) {
@@ -1303,13 +1768,48 @@ window.__folio = (function(){
         val d = if (forward) 1 else -1
         if (turnDir != 0 || !ready || !canGo(d)) return 3
         if (cfg.turnStyle == ReaderView.TURN_NONE) { moveWeb(d); return 3 }
-        startTurn(d, drag = true, x = downX, y = downY)
-        return if (overlay.running) 1 else 3
+        // Not from inside the touch itself: a WebView whose picture is taken there (see capture)
+        // can go on showing the old page after the turn.
+        dragWaits = true
+        dragLeft = null
+        val x = downX
+        val y = downY
+        post {
+            dragWaits = false
+            if (turnDir != 0 || !ready || !canGo(d)) return@post
+            startTurn(d, drag = true, x = x, y = y)
+            val left = dragLeft
+            if (overlay.running) overlay.drag(lastX - overlay.left, lastY - overlay.top)
+            if (left != null) letGo(left)
+        }
+        return 1
+    }
+
+    /** A page turn waits to begin under the finger, which meanwhile may have left at speed [dragLeft]. */
+    private var dragWaits = false
+    private var dragLeft: Float? = null
+
+    private fun letGo(vx: Float) {
+        if (overlay.running) overlay.release(vx) { done -> onTurnAnimEnd(done) }
     }
 
     // =====================================================================
     // Drawing: gutter shadow, texture, footer
     // =====================================================================
+
+    override fun drawChild(c: Canvas, child: View, time: Long): Boolean {
+        val more = super.drawChild(c, child, time)
+        if (child !== web || !covered) return more
+        coverPaint.color = cfg.paper
+        c.drawRect(web.left.toFloat(), web.top.toFloat(), web.right.toFloat(), web.bottom.toFloat(), coverPaint)
+        if (coveredAt > 0 && SystemClock.uptimeMillis() - coveredAt > SLOW) {
+            footPaint.textAlign = Paint.Align.CENTER
+            footPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics)
+            footPaint.color = Themes.withAlpha(cfg.ink, 130)
+            c.drawText(context.getString(R.string.opening), (web.left + web.right) / 2f, (web.top + web.bottom) / 2f, footPaint)
+        }
+        return more
+    }
 
     override fun dispatchDraw(c: Canvas) {
         c.drawColor(cfg.paper)
@@ -1324,9 +1824,38 @@ window.__folio = (function(){
             )
             c.drawRect(x - w, web.top.toFloat(), x + w, web.bottom.toFloat(), spinePaint)
         }
+        if (overlay.visibility != View.VISIBLE && ribbons.isNotEmpty()) {
+            c.save()
+            c.translate(web.left.toFloat(), web.top.toFloat())
+            drawRibbons(c)
+            c.restore()
+        }
         texturePaint?.let { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), it) }
         if (picked && !picking && overlay.visibility != View.VISIBLE) drawHandles(c)
-        if (!menuOpen) drawFooter(c)
+        if (!menuOpen) drawFooter(c) else { footerTouch.setEmpty(); footerIcon.setEmpty() }
+    }
+
+    /** A small ribbon in the margin beside the line where each bookmark is. Drawn from the page's corner. */
+    private fun drawRibbons(c: Canvas) {
+        if (cfg.scroll && ready.not()) return
+        ribbonPaint.color = if (cfg.dark) 0xFF8FA693.toInt() else 0xFF6B7F6E.toInt()
+        val columns = if (twoUp) 2 else 1
+        val colW = web.width / columns.toFloat()
+        val w = dp(9f)
+        for (r in ribbons) {
+            val col = floor(r[0] / colW).coerceIn(0f, columns - 1f)
+            // in the outer margin, where the line starts
+            val x0 = if (r[3] > 0f) (col + 1) * colW - w - dp(4f) else col * colW + dp(4f)
+            val h = (r[2] - r[1]).coerceIn(dp(16f), dp(24f))
+            ribbonPath.reset()
+            ribbonPath.moveTo(x0, r[1])
+            ribbonPath.lineTo(x0 + w, r[1])
+            ribbonPath.lineTo(x0 + w, r[1] + h)
+            ribbonPath.lineTo(x0 + w / 2, r[1] + h - dp(4f))
+            ribbonPath.lineTo(x0, r[1] + h)
+            ribbonPath.close()
+            c.drawPath(ribbonPath, ribbonPaint)
+        }
     }
 
     /** The two handles of the picked text: drag either one to pick more or less. */
@@ -1346,17 +1875,135 @@ window.__folio = (function(){
         footPaint.color = Themes.withAlpha(cfg.ink, 150)
         val y = height - insetB - dp(8f)
         val pad = dp(26f)
-        val pct = context.getString(R.string.percent, (b.chapterStart(chapter) * 100 + b.chapterWeight(chapter) * 100 * endFrac()).roundToInt().coerceIn(0, 100))
+        val foot = footer
+        // while a chapter is opening its numbers aren't known yet: the ones before stand
+        val old = if (covered && foot == null) lastFoot ?: return else null
+        var trail = old?.second ?: foot?.trail
+            ?: context.getString(R.string.percent, (b.chapterStart(chapter) * 100 + b.chapterWeight(chapter) * 100 * endFrac()).roundToInt().coerceIn(0, 100))
         // Arabic (right-to-left) interface: the chapter goes on the right, the percentage on the left
         val rtlUi = layoutDirection == View.LAYOUT_DIRECTION_RTL
         footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT
-        c.drawText(pct, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
-        val room = width - insetL - insetR - 2 * pad - footPaint.measureText(pct) - dp(24f)
-        val title = b.chapterTitle(chapter) ?: b.title
+        val icon = foot?.icon
+        val shift = if (icon != null) dp(22f) else 0f
+        // the number that leads is shown whole, if need be without the other one
+        if (foot != null && footPaint.measureText(foot.lead + trail) + dp(24f) + shift > width - insetL - insetR - 2 * pad) trail = ""
+        c.drawText(trail, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
+        val room = width - insetL - insetR - 2 * pad - footPaint.measureText(trail) - dp(24f) - shift
+        val title = old?.first ?: foot?.lead ?: b.chapterTitle(chapter) ?: b.title
+        lastFoot = title to trail
         footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
         val label = TextUtils.ellipsize(title, android.text.TextPaint(footPaint), room, TextUtils.TruncateAt.END).toString()
-        c.drawText(label, if (rtlUi) width - insetR - pad else insetL + pad, y, footPaint)
+        val edge = if (rtlUi) width - insetR - pad else insetL + pad
+        val x = if (rtlUi) edge - shift else edge + shift
+        c.drawText(label, x, y, footPaint)
+        footerIcon.setEmpty()
+        footerTouch.setEmpty()
+        if (foot == null) return
+        // finger-sized: the icon opens the page selector, the words switch the numbering
+        val cy = y - footPaint.textSize * 0.35f
+        val half = max(dp(24f), footPaint.textSize)
+        val low = min(height.toFloat(), cy + half)
+        if (icon != null) {
+            val s = dp(17f)
+            val ix = if (rtlUi) edge - s else edge
+            val d = footIcon?.takeIf { it.kind == icon } ?: LineIcon(icon, footPaint.color).also { footIcon = it }
+            d.color = footPaint.color
+            d.setLayoutDirection(layoutDirection)
+            d.setBounds(ix.roundToInt(), (cy - s / 2).roundToInt(), (ix + s).roundToInt(), (cy + s / 2).roundToInt())
+            d.draw(c)
+            footerIcon.set(if (rtlUi) ix - dp(3f) else 0f, cy - half, if (rtlUi) width.toFloat() else ix + s + dp(3f), low)
+        }
+        val lw = footPaint.measureText(label)
+        footerTouch.set(if (rtlUi) x - lw - dp(14f) else x, cy - half, if (rtlUi) x else x + lw + dp(14f), low)
     }
+
+    private var footIcon: LineIcon? = null
+
+    // =====================================================================
+    // Counting the screens of every chapter
+    // =====================================================================
+
+    /** A second page, never seen, that lays the chapters out one after another to count their screens. */
+    private var counter: WebView? = null
+    private var countGen = 0
+    private var countQueue: List<Int> = emptyList()
+
+    /** What the number of screens in a chapter depends on. */
+    fun layoutKey(): String = with(cfg) {
+        computeTwoUp()
+        listOf(web.width, web.height, dens, twoUp, scroll, zoom, font, spacing, margins).joinToString("_") +
+            "_" + resources.configuration.fontScale
+    }
+
+    /** Count the screens of [chapters], in that order, reporting each to the listener. Replaces a count that is going on. */
+    fun countPages(chapters: List<Int>) {
+        countGen++
+        countQueue = chapters
+        if (chapters.isEmpty() || web.width == 0) return
+        val w = counter ?: makeCounter().also { counter = it; addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); placeChildren() }
+        w.settings.textZoom = cfg.zoom
+        countNext()
+    }
+
+    fun stopCounting() {
+        countGen++
+        countQueue = emptyList()
+        val w = counter ?: return
+        counter = null
+        w.stopLoading()
+        w.webViewClient = WebViewClient()
+        removeView(w)
+        w.destroy()
+    }
+
+    private fun countNext() {
+        val b = book ?: return
+        val w = counter ?: return
+        val i = countQueue.firstOrNull() ?: run { stopCounting(); return }
+        w.loadUrl("https://$HOST/" + b.spine[i].path + "?count=1")
+    }
+
+    private fun makeCounter() = WebView(context).apply {
+        visibility = View.INVISIBLE
+        isFocusable = false
+        settings.apply {
+            javaScriptEnabled = true
+            allowFileAccess = false
+            allowContentAccess = false
+            useWideViewPort = false
+            loadWithOverviewMode = false
+            defaultTextEncodingName = "utf-8"
+        }
+        webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = serve(request.url)
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            override fun onPageFinished(view: WebView, url: String) {
+                val g = countGen
+                val i = countQueue.firstOrNull() ?: return
+                if (book?.spineIndexOf(EpubBook.normalize(Uri.parse(url).path ?: "")) != i) return
+                val scroll = cfg.scroll
+                view.evaluateJavascript(SETUP_JS + "\n__folio.apply(" + cfgJson() + ");__folio.info()") { r ->
+                    if (g != countGen) return@evaluateJavascript
+                    val a = try { JSONArray(r) } catch (e: Exception) { JSONArray() }
+                    val n = if (scroll) floor(a.optDouble(2, 0.0) / a.optDouble(3, 1.0).coerceAtLeast(1.0)).toInt() + 1 else a.optInt(0, 1)
+                    countQueue = countQueue.drop(1)
+                    listener?.onCounted(i, max(1, n))
+                    // a breath between chapters, so turning pages stays smooth
+                    postDelayed({ if (g == countGen) countNext() }, 60)
+                }
+            }
+        }
+    }
+
+    /** Which screen of how many this chapter is on; scrolling counts in screen heights. */
+    fun screen(): Pair<Int, Int> {
+        if (!layoutScroll) return page to pages
+        val h = web.height.coerceAtLeast(1)
+        val n = floor(docHeightCss * cssScale / h).toInt() + 1
+        return ((web.scrollY + h / 3) / h).coerceIn(0, n - 1) to n
+    }
+
+    val columns get() = if (twoUp) 2 else 1
 
     private fun makeTexture(): Paint {
         val n = 256

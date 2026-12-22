@@ -107,12 +107,12 @@
     <string name="margins_trimmed">Márgenes blancos recortados.</string>
     <string name="go_to_page">Ir a la página</string>
     <string name="page_number">Número de página</string>
-    <string name="pages_range">Páginas %1$d – %2$d</string>
+    <string name="pages_range">Páginas %1$,d – %2$,d</string>
     <string name="go">Ir</string>
-    <string name="of_pages">de %1$d</string>
+    <string name="of_pages">de %1$,d</string>
     <string name="first_page">Primera página</string>
     <string name="last_page">Última página</string>
-    <string name="page_out_of_range">Escribe un número del 1 al %1$d</string>
+    <string name="page_out_of_range">Escribe un número del 1 al %1$,d</string>
     <string name="s_page_colour">01.  Color de página</string>
     <string name="warmth">Calidez</string>
     <string name="dim">Atenuar</string>
@@ -334,4 +334,32 @@
     <string name="layout_reset_body">Los libros con sus propios ajustes se abrirán con los predeterminados a partir de ahora.</string>
     <string name="layout_reset">Usar predeterminados</string>
     <string name="layouts_reset">Todos los libros siguen los predeterminados.</string>
+
+    <!-- a PDF as flowing text (Text in Aa): text pages are the screens of the text, PDF pages the printed ones -->
+    <string name="layout_pages">Páginas</string>
+    <string name="layout_continuous">Continuo</string>
+    <string name="t_s_text">05.  Texto</string>
+    <string name="footnote">Nota al pie</string>
+    <string name="footnote_n">Nota al pie %1$s</string>
+    <string name="text_pages_note">Auto muestra dos páginas con el teléfono desplegado y una cuando está plegado. Desplazar pone el texto en una sola página larga.</string>
+    <string name="view_text">Texto</string>
+    <string name="pdf_text_note">Fuente, interlineado y márgenes del texto. Las tablas y los formularios se leen mejor en Páginas.</string>
+    <string name="no_pdf_text_title">Este PDF no tiene texto</string>
+    <string name="no_pdf_text_body">Sus páginas parecen imágenes escaneadas, así que no hay palabras que recolocar. Se queda en las páginas impresas.</string>
+    <string name="text_page_of">Página de texto %1$,d de %2$,d</string>
+    <string name="text_pages_of">Páginas de texto %1$,d–%2$,d de %3$,d</string>
+    <string name="text_page_about">Página de texto %1$,d de ~%2$,d</string>
+    <string name="text_pages_about">Páginas de texto %1$,d–%2$,d de ~%3$,d</string>
+    <string name="text_page_n">Página de texto %1$,d</string>
+    <string name="text_page_near">Cerca de la página de texto %1$,d</string>
+    <string name="pdf_page_of">Página del PDF %1$,d de %2$,d</string>
+    <string name="pdf_pages_of">Páginas del PDF %1$,d–%2$,d de %3$,d</string>
+    <string name="pdf_page_n">Página del PDF %1$,d</string>
+    <string name="pdf_pages_n">Páginas del PDF %1$,d–%2$,d</string>
+    <string name="pdf_page_near">Cerca de la página del PDF %1$,d</string>
+    <string name="tab_text_page">Página de texto</string>
+    <string name="tab_pdf_page">Página del PDF</string>
+    <string name="switch_numbers">Cambiar entre páginas de texto y páginas del PDF</string>
+    <string name="see_page">Ver la página %1$,d</string>
+    <string name="close">Cerrar</string>
 </resources>

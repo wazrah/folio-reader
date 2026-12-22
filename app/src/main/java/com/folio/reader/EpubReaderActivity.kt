@@ -148,7 +148,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         }
         Library.save(this, book)
         topBar?.let { buildChrome() } // refresh title
-        epub.open(b, book.page, book.pageOffset)
+        epub.open(b, book.page, book.pageOffset, book.place)
         makeThumb(b)
     }
 
@@ -218,12 +218,13 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     // EpubView.Listener
     // =====================================================================
 
-    override fun onPosition(chapter: Int, startFrac: Float, endFrac: Float, page: Int, pages: Int) {
+    override fun onPosition(chapter: Int, startFrac: Float, endFrac: Float, page: Int, pages: Int, place: Int, seen: EpubView.Seen?) {
         val b = doc ?: return
         curChapter = chapter; curPage = page; curPages = pages
         progress = (b.chapterStart(chapter) + b.chapterWeight(chapter) * endFrac).toFloat().coerceIn(0f, 1f)
         book.page = chapter
         book.pageOffset = startFrac
+        book.place = place
         book.progressValue = progress
         book.chapterTitle = b.chapterTitle(chapter)
         book.lastOpenedAt = System.currentTimeMillis()
@@ -314,10 +315,12 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     }
 
     private fun savePosition() {
-        if (doc == null) return
+        // nothing to note while a chapter is still loading: the place saved before stands
+        if (doc == null || !epub.isReady) return
         val (ch, f) = epub.position()
         book.page = ch
         book.pageOffset = f
+        book.place = epub.place
         book.lastOpenedAt = System.currentTimeMillis()
         Library.save(this, book)
     }
@@ -669,17 +672,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         }
 
         section(col, getString(R.string.e_s_text))
-        col.addView(sizeStepper())
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.publisher_font), null to getString(R.string.serif), null to getString(R.string.sans)), reading.epubFont) {
-            reading.epubFont = it; reconfigure()
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(14) })
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.sp_tight), null to getString(R.string.sp_normal), null to getString(R.string.sp_loose)), reading.epubSpacing) {
-            reading.epubSpacing = it; reconfigure()
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        col.addView(Segmented(this, c, listOf(null to getString(R.string.m_narrow), null to getString(R.string.m_normal), null to getString(R.string.m_wide)), reading.epubMargins) {
-            reading.epubMargins = it; reconfigure()
-        }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        col.addView(note(getString(R.string.text_note)))
+        textControls(col, c, reading) { reconfigure() }
 
         section(col, getString(R.string.e_s_layout))
         // Layout and columns are kept for this book (the default lives in Settings).
@@ -737,36 +730,6 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
                 go()
             }
         })
-    }
-
-    private fun sizeStepper(): View {
-        val row = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundRect(c.bg, dpf(20f), c.line, dp(1))
-            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
-        }
-        val value = calmText(getString(R.string.percent, reading.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
-        fun change(d: Int) {
-            val i = ZOOMS.indexOfFirst { it >= reading.epubZoom }.let { if (it < 0) ZOOMS.size - 1 else it }
-            val n = ZOOMS[(i + d).coerceIn(0, ZOOMS.size - 1)]
-            if (n == reading.epubZoom) return
-            reading.epubZoom = n
-            value.text = getString(R.string.percent, n)
-            reconfigure()
-        }
-        row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(-1) }.apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
-            (getChildAt(0) as? TextView)?.textSize = 13f
-            contentDescription = getString(R.string.smaller_text)
-        })
-        row.addView(value, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(1) }.apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
-            (getChildAt(0) as? TextView)?.textSize = 21f
-            contentDescription = getString(R.string.bigger_text)
-        })
-        return row
     }
 
     private fun section(col: LinearLayout, title: String) {

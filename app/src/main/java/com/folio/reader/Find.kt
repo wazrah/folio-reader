@@ -9,7 +9,8 @@ import kotlin.math.min
  * One place the words were found. [at]: the PDF page, or the EPUB chapter. [nth]: which of the
  * [of] matches on that page / in that chapter. [pos]: how far into the page or chapter's text it
  * is (0..1). [before] / [match] / [after]: the passage to show in the results. [rects]: PDF only,
- * the boxes it covers as l,t,r,b quadruples normalized to the whole page (may be empty).
+ * the boxes it covers as l,t,r,b quadruples normalized to the whole page (may be empty), and
+ * [start] until [end], its characters on the page.
  */
 class Hit(
     val at: Int,
@@ -20,6 +21,8 @@ class Hit(
     val match: String,
     val after: String,
     val rects: FloatArray? = null,
+    val start: Int = -1,
+    val end: Int = -1,
 )
 
 /**

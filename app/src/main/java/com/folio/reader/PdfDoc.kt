@@ -1,5 +1,6 @@
 package com.folio.reader
 
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Matrix
@@ -15,11 +16,13 @@ import android.util.Log
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * Text picked on one page: character range [start, stop] as PDFium counts them, the text itself,
+ * Text picked on one page: character range [start, stop) in the page's text (-1 when only
+ * [PdfDoc.locate] can tell), the text itself,
  * and the boxes it covers as l,t,r,b quadruples normalized to the whole page (0..1), in reading
  * order. [startRtl] / [stopRtl]: the text at that end runs right to left (Arabic), so the end
  * sits on the right edge of its box instead of the left (or the left instead of the right).
@@ -43,8 +46,8 @@ class PasswordException(val wrong: Boolean) : Exception("password required")
  */
 class PdfDoc private constructor(
     private val executor: ExecutorService,
-    private val pfd: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
+    private var pfd: ParcelFileDescriptor,
+    private var renderer: PdfRenderer,
     val pw: FloatArray,
     val ph: FloatArray,
 ) {
@@ -52,6 +55,13 @@ class PdfDoc private constructor(
 
     @Volatile
     private var closing = false
+
+    /** The copy of the file to read text from ([PlainPdf]), being made; null once it is in use, or not needed. */
+    private var plain: FutureTask<File?>? = null
+    private var password: String? = null
+
+    /** The text of the page last asked for. */
+    private var lastText: Pair<Int, PageText>? = null
 
     /** Some of the book's text, when [open] was asked for it (to tell an Arabic book); null otherwise. */
     var textSample: String? = null
@@ -90,19 +100,32 @@ class PdfDoc private constructor(
             }
         }
 
-        /** [sampleText]: also read some of the book's text into [textSample]. */
-        fun open(file: File, password: String?, sampleText: Boolean = false, cb: (Result<PdfDoc>) -> Unit) {
+        private fun renderer(pfd: ParcelFileDescriptor, password: String?) =
+            if (password != null) PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build()) else PdfRenderer(pfd)
+
+        /** How many letters the engine finds on a few pages of [r] spread through the file. */
+        fun letters(r: PdfRenderer): Int {
+            val n = r.pageCount
+            return (0..5).map { it * (n - 1) / 5 }.distinct().sumOf { i ->
+                r.openPage(i).use { pg -> pg.textContents.sumOf { t -> t.text?.count { it.isLetterOrDigit() } ?: 0 } }
+            }
+        }
+
+        /** Where [PlainPdf]'s copies are kept. */
+        fun plainDir(c: Context) = File(c.cacheDir, "plain")
+
+        /**
+         * [sampleText]: also read some of the book's text into [textSample]. [plainDir]: where a
+         * copy to read the text from may be kept.
+         */
+        fun open(file: File, password: String?, plainDir: File, sampleText: Boolean = false, cb: (Result<PdfDoc>) -> Unit) {
             val ex = Executors.newSingleThreadExecutor { r -> Thread(r, "pdf-render") }
             val main = Handler(Looper.getMainLooper())
             ex.execute {
                 var pfd: ParcelFileDescriptor? = null
                 try {
                     pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                    val r = if (password != null) {
-                        PdfRenderer(pfd, LoadParams.Builder().setPassword(password).build())
-                    } else {
-                        PdfRenderer(pfd)
-                    }
+                    val r = renderer(pfd, password)
                     val n = r.pageCount
                     val w = FloatArray(n)
                     val h = FloatArray(n)
@@ -113,6 +136,9 @@ class PdfDoc private constructor(
                         }
                     }
                     val d = PdfDoc(ex, pfd, r, w, h)
+                    d.password = password
+                    d.plain = FutureTask { try { PlainPdf.of(file, plainDir) } catch (e: Throwable) { Log.w(TAG, "no plain copy", e); null } }
+                        .also { Thread(it, "pdf-plain").apply { priority = Thread.MIN_PRIORITY }.start() }
                     if (sampleText) d.textSample = d.sampleText()
                     main.post { cb(Result.success(d)) }
                 } catch (e: SecurityException) {
@@ -138,6 +164,49 @@ class PdfDoc private constructor(
         } catch (_: Exception) {
         }
     }
+
+    /**
+     * Render thread only, before anything reads text: from here on the pages come from the copy
+     * without reading notes, when the file needs one and the engine finds more letters in it.
+     */
+    private fun readyText() {
+        val made = plain ?: return
+        plain = null
+        val copy = try { made.get() } catch (e: Exception) { null } ?: return
+        var fd: ParcelFileDescriptor? = null
+        var r: PdfRenderer? = null
+        try {
+            fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+            r = renderer(fd, password)
+            if (r.pageCount == pageCount && letters(r) >= letters(renderer)) {
+                val oldR = renderer
+                val oldFd = pfd
+                renderer = r
+                pfd = fd
+                r = oldR
+                fd = oldFd
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "plain copy unreadable", e)
+        }
+        try { r?.close() } catch (_: Exception) {}
+        try { fd?.close() } catch (_: Exception) {}
+    }
+
+    /** Render thread only. The text of [page], [pg] being that page, open. */
+    private fun textOf(page: Int, pg: PdfRenderer.Page): PageText {
+        lastText?.let { if (it.first == page) return it.second }
+        val t = PageText(pg.textContents.joinToString("") { it.text ?: "" }) { i -> piece(pg, i, i + 1)?.let { p -> p.joinToString("") { it.text ?: "" } } }
+        lastText = page to t
+        return t
+    }
+
+    /** What the engine has for its characters [a] until [b] of [pg]. */
+    private fun piece(pg: PdfRenderer.Page, a: Int, b: Int) =
+        pg.selectContent(SelectionBoundary(a), SelectionBoundary(b))?.selectedTextContents
+
+    private fun box(pg: PdfRenderer.Page, i: Int) =
+        piece(pg, i, i + 1)?.firstOrNull()?.bounds?.firstOrNull()?.let { floatArrayOf(it.left, it.top, it.right, it.bottom) }
 
     /** Render thread only. Fills white first, then draws the page through [m] (page points -> bitmap px). */
     fun render(bmp: Bitmap, page: Int, m: Matrix): Boolean {
@@ -289,16 +358,39 @@ class PdfDoc private constructor(
     fun selectWord(page: Int, x: Float, y: Float): TextSel? {
         val pt = Point(x.roundToInt(), y.roundToInt())
         // the same point as start and stop asks PDFium for the whole word at that point
-        return select(page, SelectionBoundary(pt), SelectionBoundary(pt))
+        return select(page) { it.selectContent(SelectionBoundary(pt), SelectionBoundary(pt)) }
     }
 
-    /** Everything from character [start] to character [stop] on [page]. */
-    fun selectRange(page: Int, start: Int, stop: Int): TextSel? =
-        select(page, SelectionBoundary(minOf(start, stop)), SelectionBoundary(maxOf(start, stop)))
+    /** The characters [start] until [stop] of [page]'s text. */
+    fun selectRange(page: Int, start: Int, stop: Int): TextSel? {
+        val from = minOf(start, stop)
+        val to = maxOf(start, stop)
+        val s = select(page) { pg -> textOf(page, pg).let { t -> pg.selectContent(SelectionBoundary(t.number(from)), SelectionBoundary(t.number(to))) } } ?: return null
+        return TextSel(page, from, to, s.text, s.rects, s.startRtl, s.stopRtl)
+    }
+
+    /**
+     * Which characters of [page]'s text (end exclusive) are the [words] picked there with the boxes
+     * [rects]: the engine doesn't say. Null when they can't be told.
+     */
+    fun locate(page: Int, words: String, rects: FloatArray): IntRange? {
+        if (closing || page !in 0 until pageCount) return null
+        readyText()
+        val w = pw[page]
+        val h = ph[page]
+        // a point of room: the engine rounds its boxes
+        val boxes = (0 until rects.size / 4).map { floatArrayOf(rects[it * 4] * w - 1, rects[it * 4 + 1] * h - 1, rects[it * 4 + 2] * w + 1, rects[it * 4 + 3] * h + 1) }
+        return try {
+            renderer.openPage(page).use { pg -> textOf(page, pg).locate(words, boxes) { box(pg, it) } }
+        } catch (e: Throwable) {
+            Log.w(TAG, "locate failed p=$page", e)
+            null
+        }
+    }
 
     /** Everything between two points (page points), for pages where character indices are unavailable. */
     fun selectBetween(page: Int, x0: Float, y0: Float, x1: Float, y1: Float): TextSel? =
-        select(page, SelectionBoundary(Point(x0.roundToInt(), y0.roundToInt())), SelectionBoundary(Point(x1.roundToInt(), y1.roundToInt())))
+        select(page) { it.selectContent(SelectionBoundary(Point(x0.roundToInt(), y0.roundToInt())), SelectionBoundary(Point(x1.roundToInt(), y1.roundToInt()))) }
 
     /**
      * Render thread only. Text from a few pages spread through the book (the opening pages
@@ -330,6 +422,7 @@ class PdfDoc private constructor(
      */
     fun find(page: Int, key: String, typed: String, max: Int): List<Hit>? {
         if (closing || page !in 0 until pageCount) return emptyList()
+        readyText()
         return try {
             renderer.openPage(page).use { pg ->
                 val text = pg.textContents.joinToString("") { it.text ?: "" }
@@ -341,8 +434,8 @@ class PdfDoc private constructor(
                 val h = ph[page]
                 spots.mapIndexed { i, s ->
                     val boxes = if (engine.size == spots.size) engine[i].bounds else try {
-                        pg.selectContent(SelectionBoundary(s.start), SelectionBoundary(s.end))
-                            ?.selectedTextContents?.flatMap { it.bounds ?: emptyList() }
+                        val t = textOf(page, pg)
+                        piece(pg, t.number(s.start), t.number(s.end))?.flatMap { it.bounds ?: emptyList() }
                     } catch (e: Throwable) {
                         null
                     }
@@ -353,7 +446,7 @@ class PdfDoc private constructor(
                         rects += (r.right / w).coerceIn(0f, 1f); rects += (r.bottom / h).coerceIn(0f, 1f)
                     }
                     val p = Find.passage(text, s)
-                    Hit(page, i, spots.size, s.start / text.length.toFloat(), p[0], p[1], p[2], rects.toFloatArray())
+                    Hit(page, i, spots.size, s.start / text.length.toFloat(), p[0], p[1], p[2], rects.toFloatArray(), s.start, s.end)
                 }
             }
         } catch (e: Throwable) {
@@ -362,9 +455,76 @@ class PdfDoc private constructor(
         }
     }
 
+    /** Render thread only. The printed lines of [page], each with its box, in the order the PDF holds them. */
+    fun lines(page: Int): List<PdfLine> {
+        if (closing || page !in 0 until pageCount) return emptyList()
+        readyText()
+        return try {
+            renderer.openPage(page).use { pg ->
+                val t = textOf(page, pg)
+                val text = t.text
+                PdfLine.split(text).mapNotNull { at ->
+                    val boxes = piece(pg, t.number(at.first), t.number(at.last + 1))?.flatMap { it.bounds ?: emptyList() } ?: return@mapNotNull null
+                    var words = PdfLine.spaced(text.substring(at.first, at.last + 1)) { i ->
+                        box(pg, t.number(at.first + i))?.let { floatArrayOf(it[0], it[2]) }
+                    }
+                    if (TextDir.hasRtl(words)) words = TextDir.mendWords(words) { i ->
+                        box(pg, t.number(at.first + i))?.let { floatArrayOf(it[0], it[2]) }
+                    }
+                    PdfLine.of(words, at.first, boxes.map { floatArrayOf(it.left, it.top, it.right, it.bottom) })
+                }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "lines failed p=$page", e)
+            emptyList()
+        }
+    }
+
+    /** Render thread only. The boxes of single characters of [page]'s text (page points). */
+    fun boxes(page: Int, chars: List<Int>): List<FloatArray?> {
+        if (closing || chars.isEmpty() || page !in 0 until pageCount) return chars.map { null }
+        readyText()
+        return try {
+            renderer.openPage(page).use { pg ->
+                val t = textOf(page, pg)
+                chars.map { if (it in t.text.indices) box(pg, t.number(it)) else null }
+            }
+        } catch (e: Throwable) {
+            Log.w(TAG, "boxes failed p=$page", e)
+            chars.map { null }
+        }
+    }
+
+    /** Render thread only. Where the pictures on [page] are (page points), [words] being its lines. */
+    fun pictures(page: Int, words: List<PdfLine>): List<FloatArray> {
+        val bmp = try { renderWhole(page, 400) } catch (e: Throwable) { null } ?: return emptyList()
+        val px = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(px, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val found = PictureFinder.find(px, bmp.width, bmp.height, bmp.width / pw[page], words)
+        bmp.recycle()
+        return found
+    }
+
+    /** Render thread only. The part of [page] inside [box] (page points), [scale] pixels to the point. */
+    fun renderPart(page: Int, box: FloatArray, scale: Float): Bitmap? {
+        val w = ((box[2] - box[0]) * scale).roundToInt().coerceAtLeast(1)
+        val h = ((box[3] - box[1]) * scale).roundToInt().coerceAtLeast(1)
+        val bmp = try { Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888) } catch (e: Throwable) { return null }
+        val m = Matrix().apply { setTranslate(-box[0], -box[1]); postScale(scale, scale) }
+        return if (render(bmp, page, m)) bmp else null
+    }
+
+    /** From any other thread: run [task] on the render thread and wait for what it gives (null once closing). */
+    fun <T> call(task: () -> T): T? = try {
+        executor.submit(java.util.concurrent.Callable { if (closing) null else task() }).get()
+    } catch (e: Exception) {
+        null
+    }
+
     /** Whether [page] has any text at all (scanned pages don't). */
     fun hasText(page: Int): Boolean {
         if (closing || page !in 0 until pageCount) return false
+        readyText()
         return try {
             renderer.openPage(page).use { pg -> pg.textContents.any { !it.text.isNullOrBlank() } }
         } catch (e: Throwable) {
@@ -372,18 +532,17 @@ class PdfDoc private constructor(
         }
     }
 
-    private fun select(page: Int, a: SelectionBoundary, b: SelectionBoundary): TextSel? {
+    private fun select(page: Int, ask: (PdfRenderer.Page) -> PageSelection?): TextSel? {
         if (closing || page !in 0 until pageCount) return null
+        readyText()
         return try {
-            renderer.openPage(page).use { pg -> pg.selectContent(a, b)?.let { toSel(page, it) } }
+            renderer.openPage(page).use { pg -> ask(pg)?.let { textSel(page, it, pw[page], ph[page]) } }
         } catch (e: Throwable) {
             // older engines without text support, or a page PDFium can't read
             Log.w(TAG, "select failed p=$page", e)
             null
         }
     }
-
-    private fun toSel(page: Int, s: PageSelection): TextSel? = textSel(page, s, pw[page], ph[page])
 
     fun close() {
         if (closing) return

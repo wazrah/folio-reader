@@ -344,7 +344,7 @@ class PreviewActivity : Activity() {
 
     /** Opens the PDF for the scrolling pages; it stays open until the preview closes. */
     private fun openPdf(pfd: ParcelFileDescriptor, name: String, size: Long): Loaded {
-        val pdf = PreviewPdf.open(io, pfd)
+        val pdf = PreviewPdf.open(io, pfd, File(cacheDir, "preview"))
         if (isDestroyed) { pdf.close(); return Loaded(name, "pdf", size = size) }
         return Loaded(name, "pdf", pages = pdf.pageCount, size = size, pdf = pdf.takeIf { it.pageCount > 0 })
     }

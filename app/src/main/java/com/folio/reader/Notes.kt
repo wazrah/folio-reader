@@ -6,11 +6,15 @@ import org.json.JSONObject
 import java.io.File
 import java.util.UUID
 
-/** A page the reader wants to come back to. */
-class Bookmark(val page: Int, val createdAt: Long)
+/**
+ * A page the reader wants to come back to. One made in a PDF's Text view is on a word: [ch], its
+ * character on the page (-1 for the page as a whole), with [text], the words that follow it.
+ */
+class Bookmark(val page: Int, val createdAt: Long, val ch: Int = -1, val text: String = "")
 
 /**
- * Marked text on one PDF page.
+ * Marked text on one PDF page. Words marked across two pages are one highlight on each, with
+ * the same [id].
  * [rects] holds l,t,r,b quadruples normalized to the whole (untrimmed) page, 0..1, so a
  * highlight stays in place whatever the margins are set to.
  */
@@ -21,9 +25,9 @@ class Highlight(
     val text: String,
     val rects: FloatArray,
     val createdAt: Long,
-    /** Character range on the page as PDFium counts it (-1 if unknown), to merge overlapping highlights. */
-    val start: Int = -1,
-    val stop: Int = -1,
+    /** Which characters of the page's text (end exclusive; -1 if not known yet): for the Text view, and to merge highlights. */
+    var start: Int = -1,
+    var stop: Int = -1,
 ) {
     fun overlaps(a: Int, b: Int) = start >= 0 && stop >= 0 && a >= 0 && b >= 0 && minOf(start, stop) <= maxOf(a, b) && minOf(a, b) <= maxOf(start, stop)
 
@@ -45,13 +49,13 @@ class BookNotes(
     fun isBookmarked(page: Int) = bookmarks.any { it.page == page }
     fun bookmarkedIn(first: Int, last: Int) = bookmarks.filter { it.page in first..last }
 
-    fun sortedBookmarks() = bookmarks.sortedBy { it.page }
+    fun sortedBookmarks() = bookmarks.sortedWith(compareBy({ it.page }, { it.ch }))
     fun sortedHighlights() = highlights.sortedWith(compareBy<Highlight>({ it.page }, { it.rects.getOrElse(1) { 0f } }, { it.rects.getOrElse(0) { 0f } }))
 
     fun toJson(): String = JSONObject().apply {
         put("version", 1)
         put("bookmarks", JSONArray().apply {
-            bookmarks.forEach { b -> put(JSONObject().apply { put("page", b.page); put("createdAt", b.createdAt) }) }
+            bookmarks.forEach { b -> put(JSONObject().apply { put("page", b.page); put("createdAt", b.createdAt); if (b.ch >= 0) { put("ch", b.ch); put("text", b.text) } }) }
         })
         put("highlights", JSONArray().apply {
             highlights.forEach { h ->
@@ -71,7 +75,7 @@ class BookNotes(
             o.optJSONArray("bookmarks")?.let { a ->
                 for (i in 0 until a.length()) {
                     val b = a.optJSONObject(i) ?: continue
-                    n.bookmarks += Bookmark(b.optInt("page"), b.optLong("createdAt"))
+                    n.bookmarks += Bookmark(b.optInt("page"), b.optLong("createdAt"), b.optInt("ch", -1), b.optString("text"))
                 }
             }
             o.optJSONArray("highlights")?.let { a ->

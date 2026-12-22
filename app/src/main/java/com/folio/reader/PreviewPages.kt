@@ -17,6 +17,8 @@ import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.util.Log
 import android.util.LruCache
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -26,6 +28,9 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.Magnifier
 import android.widget.OverScroller
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -39,29 +44,36 @@ import kotlin.math.roundToInt
  */
 class PreviewPdf(
     private val io: ExecutorService,
-    private val pfd: ParcelFileDescriptor,
-    private val renderer: PdfRenderer,
+    private var pfd: ParcelFileDescriptor,
+    private var renderer: PdfRenderer,
     /** Page sizes in points. */
     val pw: FloatArray,
     val ph: FloatArray,
+    /** Where a copy to read the text from can be made for a moment. */
+    private val dir: File,
+    /** The file once more, to make that copy from: the renderer keeps [pfd] to itself. */
+    private var again: ParcelFileDescriptor?,
 ) {
     val pageCount get() = pw.size
+    private var textReady = false
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
 
     companion object {
         /** Any background thread. Opens the PDF and reads every page's size; throws SecurityException when it has a password. */
-        fun open(io: ExecutorService, pfd: ParcelFileDescriptor): PreviewPdf {
-            val r = try { PdfRenderer(pfd) } catch (e: Throwable) { try { pfd.close() } catch (_: Exception) {}; throw e }
+        fun open(io: ExecutorService, pfd: ParcelFileDescriptor, dir: File): PreviewPdf {
+            val again = try { pfd.dup() } catch (_: Exception) { null }
+            val r = try { PdfRenderer(pfd) } catch (e: Throwable) { try { pfd.close() } catch (_: Exception) {}; try { again?.close() } catch (_: Exception) {}; throw e }
             try {
                 val n = r.pageCount
                 val w = FloatArray(n)
                 val h = FloatArray(n)
                 for (i in 0 until n) r.openPage(i).use { pg -> w[i] = max(1, pg.width).toFloat(); h[i] = max(1, pg.height).toFloat() }
-                return PreviewPdf(io, pfd, r, w, h)
+                return PreviewPdf(io, pfd, r, w, h, dir, again)
             } catch (e: Throwable) {
                 try { r.close() } catch (_: Exception) {}
                 try { pfd.close() } catch (_: Exception) {}
+                try { again?.close() } catch (_: Exception) {}
                 throw e
             }
         }
@@ -96,15 +108,16 @@ class PreviewPdf(
         select(page, { SelectionBoundary(pt) }, { SelectionBoundary(pt) }, cb)
     }
 
-    /** Everything from character [start] to character [stop] on [page]. */
-    fun selectRange(page: Int, start: Int, stop: Int, cb: (TextSel?) -> Unit) =
-        select(page, { SelectionBoundary(minOf(start, stop)) }, { SelectionBoundary(maxOf(start, stop)) }, cb)
+    /** Everything between two points on [page] (page points). */
+    fun selectBetween(page: Int, from: PointF, to: PointF, cb: (TextSel?) -> Unit) =
+        select(page, { SelectionBoundary(Point(from.x.roundToInt(), from.y.roundToInt())) }, { SelectionBoundary(Point(to.x.roundToInt(), to.y.roundToInt())) }, cb)
 
     private fun select(page: Int, a: () -> SelectionBoundary, b: () -> SelectionBoundary, cb: (TextSel?) -> Unit) {
         if (closed || page !in 0 until pageCount) return
         try {
             io.execute {
                 val sel = if (closed) null else try {
+                    readyText()
                     renderer.openPage(page).use { pg -> pg.selectContent(a(), b())?.let { textSel(page, it, pw[page], ph[page]) } }
                 } catch (e: Throwable) {
                     null
@@ -115,16 +128,74 @@ class PreviewPdf(
         }
     }
 
+    /** On [io], before text is picked: from here on the pages come from a copy that reads right ([PlainPdf]), if the file needs one. */
+    private fun readyText() {
+        if (textReady) return
+        textReady = true
+        val from = again ?: return
+        val copy = File(dir, "text-${System.nanoTime()}.pdf")
+        val whole = File(copy.path + ".in")
+        var fd: ParcelFileDescriptor? = null
+        var r: PdfRenderer? = null
+        try {
+            dir.mkdirs()
+            val made = try {
+                PlainPdf.make(FileInputStream(from.fileDescriptor).channel, copy)
+            } catch (e: Exception) {
+                // some apps' files can only be read, not mapped into memory
+                Log.i("PreviewPdf", "copying the file to read its text: $e")
+                copyOf(from, whole)
+                FileInputStream(whole).use { PlainPdf.make(it.channel, copy) }
+            }
+            if (!made) return
+            fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
+            r = PdfRenderer(fd)
+            if (r.pageCount == pageCount && PdfDoc.letters(r) >= PdfDoc.letters(renderer)) {
+                val oldR = renderer
+                val oldFd = pfd
+                renderer = r
+                pfd = fd
+                r = oldR
+                fd = oldFd
+            }
+        } catch (e: Throwable) {
+            // the file as it is will do
+            Log.w("PreviewPdf", "no plain copy", e)
+        } finally {
+            whole.delete()
+            again = null
+            try { from.close() } catch (_: Exception) {}
+            // gone from the folder at once; the renderer keeps it until it closes
+            copy.delete()
+            try { r?.close() } catch (_: Exception) {}
+            try { fd?.close() } catch (_: Exception) {}
+        }
+    }
+
+    /** Reads [from] at fixed places, so that the renderer's own place in it doesn't move. */
+    private fun copyOf(from: ParcelFileDescriptor, to: File) = FileOutputStream(to).use { out ->
+        val b = ByteArray(1 shl 18)
+        var at = 0L
+        while (true) {
+            val n = Os.pread(from.fileDescriptor, b, 0, b.size, at)
+            if (n <= 0) break
+            out.write(b, 0, n)
+            at += n
+        }
+    }
+
     fun close() {
         closed = true
         try {
             io.execute {
+                try { again?.close() } catch (_: Exception) {}
                 try { renderer.close() } catch (_: Exception) {}
                 try { pfd.close() } catch (_: Exception) {}
             }
         } catch (_: Exception) {
             try { renderer.close() } catch (_: Exception) {}
             try { pfd.close() } catch (_: Exception) {}
+            try { again?.close() } catch (_: Exception) {}
         }
     }
 }
@@ -193,6 +264,8 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private var selection: TextSel? = null
     /** The part that stays picked while the finger (or a handle) moves the other end. */
     private var selAnchor: TextSel? = null
+    /** Where the end of the picked text that stays put is, in page points. */
+    private var selAnchorPt = PointF()
     /** The finger is down and moving one end of [selection]. */
     private var picking = false
     private var selBusy = false
@@ -398,6 +471,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private fun beginPick(x: Float, y: Float) {
         val (page, pt) = pagePoint(x, y) ?: return
         val g = ++selGen
+        selAnchorPt = pt
         picking = true
         selBusy = true
         doc.selectWord(page, pt.x, pt.y) { w ->
@@ -424,11 +498,10 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         selBusy = true
         doc.selectWord(page, pt.x, pt.y) { w ->
             if (g != selGen) return@selectWord
-            if (w == null || w.start < 0 || anchor.start < 0) { selBusy = false; afterStep(); return@selectWord }
-            val a = min(min(anchor.start, anchor.stop), min(w.start, w.stop))
-            val b = max(max(anchor.start, anchor.stop), max(w.start, w.stop))
-            doc.selectRange(page, a, b) { r ->
-                if (g != selGen) return@selectRange
+            // between words: keep what is picked
+            if (w == null) { selBusy = false; afterStep(); return@selectWord }
+            doc.selectBetween(page, selAnchorPt, pt) { r ->
+                if (g != selGen) return@selectBetween
                 selBusy = false
                 if (r != null) { selection = r; invalidate() }
                 afterStep()
@@ -485,9 +558,14 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     /** Start dragging one handle: the other end stays put. */
     private fun startHandleDrag(which: Int) {
         val sel = selection ?: return
-        if (sel.start < 0) return
-        val fixed = if (which > 0) min(sel.start, sel.stop) else max(sel.start, sel.stop)
-        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects)
+        val n = sel.rects.size
+        if (n < 4) return
+        selAnchor = sel
+        // just inside the end that stays, on the side the text starts / ends
+        val w = doc.pw[sel.page]
+        val h = doc.ph[sel.page]
+        selAnchorPt = if (which > 0) PointF(startEdge(sel) * w + (if (sel.startRtl) -0.5f else 0.5f), (sel.rects[1] + sel.rects[3]) / 2f * h)
+        else PointF(endEdge(sel) * w + (if (sel.stopRtl) 0.5f else -0.5f), (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * h)
         selGen++
         selBusy = false
         selPending = null

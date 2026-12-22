@@ -4,6 +4,124 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.7 (2026-12-22)
+
+### Fixed
+- **Figures stay in one piece in Text.** A diagram with large coloured shapes was taken for a table in its
+  middle and cut in three. Rows of labelled shapes above each other are one picture now too.
+- **The words that belong to a figure stay with it:** labels beside its rows, and those between it and its
+  caption, such as "(a)" and "(b)", are part of the picture instead of loose lines in the text.
+
+## 1.9.6 (2026-12-22)
+
+### Fixed
+- **Glossaries with long meanings in Text.** A word whose meaning fills the whole line no longer falls
+  out of its list, and the first line of a long meaning no longer lands with the word above it. The first entries of a list no
+  longer turn into headings.
+- **Titles only a little larger than the text** show as headings, also where they stand over a list of
+  names or a short section.
+- **Lines repeated at the edge of a page,** such as who a copy was sold to, are left out of Text also in
+  short PDFs and where only some pages carry them.
+
+## 1.9.5 (2026-12-22)
+
+### Fixed
+- **No words go missing at the foot of a page in Text.** Where a footnote ran on from the page before, a
+  short last line of the page itself could end up inside the note.
+- **Footnotes with numbers printed very high or large** are found too, and the lines that hold them no
+  longer turn into headings.
+- **The dots in contents and index pages are back.** 1.9.4 hid them.
+- **Glossaries:** a short form is never broken in two, short lists are kept together, and a meaning
+  stays with its own word whichever of the two the PDF holds first.
+
+## 1.9.4 (2026-12-22)
+
+### Fixed
+- **Glossaries and lists of short forms read properly in Text.** Each word or short form stands on the
+  left with its meaning beside it, also when the page has two such lists side by side, or the word is
+  printed halfway down a meaning of two or three lines. Some of them used to turn into headings and run
+  into the next one.
+- **Tables and lists with wide gaps are found in more PDFs,** also where Android reports a whole line of
+  a table as one piece.
+
+## 1.9.3 (2026-12-22)
+
+### Added
+- **Tables in Text look as they do on the page.** A table is shown whole, as printed, scaled down to the
+  width of the text. The round button under it opens it on the whole screen, where you can pinch to look
+  closer. It takes the colour of your paper, and on dark paper its words turn light. Tables are found
+  with or without lines around their cells. A search result or bookmark inside one takes you to it.
+
+### Fixed
+- **Lists printed in columns stay in columns in Text.** Names or words printed side by side used to come
+  out one to a line, or run together as a paragraph. They now stand in as many columns as fit, in the
+  order they are read on the page.
+- **Contents pages without dots** keep each entry on its own line too, with its page number at the end.
+- **The three dots on the picked-text card** opened a sheet that showed only the words you picked. Share,
+  Search the web and the actions of your other apps were pushed off the screen.
+
+## 1.9.2 (2026-12-22)
+
+### Fixed
+- **Contents and index pages in Text.** Each entry now has its words on the left, as many dots as fit,
+  and its page number at the end of the line. The long rows of dots used to spill over two or three
+  lines. Entries under a chapter stay set in, and a title printed on two lines is put back together.
+
+## 1.9.1 (2026-12-22)
+
+### Added
+- **Footnotes open with a tap in Text.** The small print at the foot of a PDF page no longer runs into
+  the reading. A small **?** stands where the footnote's number was; tap it and the note slides up from
+  the bottom, with its number and working web links. A note that runs on to the next page is put back
+  together, and notes whose number can't be found in the text open from the end of that page's last
+  paragraph. A search result inside a footnote takes you to its **?**.
+
+### Changed
+- **Text sits beside the other layouts.** In **Aa**, Layout now has three choices in one row: **Book
+  pages**, **Continuous** and **Text**. The Page and Text switch at the top is gone.
+- **One or two pages in Text.** Text has the same "Pages side by side" choice as the printed pages:
+  Auto, One or Two, and also Scroll for one long page. Each book remembers it apart from the choice for
+  its printed pages.
+
+## 1.9.0 (2026-12-21)
+
+### Added
+- **Read a PDF as text.** The top of the **Aa** sheet has a new switch in PDFs: **Page** (the printed
+  page, as before) and **Text**. Text takes the words out of the PDF and lays them out again for the
+  screen, at the size, font, line spacing and margins you choose: one column when folded, two when
+  unfolded. Lines are joined into paragraphs, broken words are mended, and running headers and page
+  numbers are left out. Paper colours, the page curl, scroll, search, Copy, Translate and Ask AI
+  all work in it. Each book remembers which of the two you chose.
+- **Photos and charts stay in the text,** scaled down, with their captions. A round button on the
+  corner opens the picture on the whole screen, where you can pinch to look closer or go to the
+  printed page it is on.
+- **Two page numberings in Text.** The text has its own page numbers, with the real PDF page beside
+  them. Tap the number to switch which of the two leads; the slider follows it. Until the whole book
+  has been counted, the total is a close guess, marked "~".
+- **A page-turning button for the page selector.** It replaces the plain page button in the bottom
+  card, and also stands beside the small page number while you read. In Text, the selector takes a
+  text page or a PDF page and shows the other one as you type.
+- **Bookmarks and highlights in Text** are saved on the words themselves, so they come back to the
+  same sentence at any text size, folded or unfolded, and highlights show in both views.
+- **Arabic PDFs in Text** read right to left, and words that some PDFs store back to front are put in
+  the right order.
+
+### Fixed
+- **EPUBs keep your exact place.** Folding, unfolding, turning the phone sideways, or changing the
+  text size could move an EPUB a page or more away from what you were reading, and in Scroll every
+  reopening moved it a little. Folio now remembers the first word on the screen and always comes
+  back to the page that holds it.
+- **Letters no longer go missing in some PDFs.** Files that note how a letter or word should be read
+  (many Arabic PDFs, and English ones with joined letters such as "fl") lost letters when you
+  searched, copied or highlighted. Search, picked text and the quick preview now get every word.
+- **Swiping page after page** in an EPUB could leave the old words on the screen while the page number
+  moved on. The words now always follow.
+- **Quick preview:** sliding, or dragging the blue handles, now picks more than one word.
+- **Search and the page selector** work with Enter on a real keyboard.
+
+### Good to know
+- Tables and forms are easier to read in Page. Scanned PDFs have no words to lay out, so they stay in Page.
+
 ## 1.8.9 (2026-12-21)
 
 ### Added

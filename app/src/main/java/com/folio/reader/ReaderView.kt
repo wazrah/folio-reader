@@ -109,6 +109,7 @@ class ReaderView(context: Context) : View(context) {
     private val footPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { typeface = Typeface.SERIF }
     /** Where a tap opens the page selector: the page label in the footer (empty while it isn't drawn). */
     private val footerTouch = RectF()
+    private val footIcon = LineIcon(LineIcon.Kind.TURN_PAGE, Color.BLACK)
     private val fillPaint = Paint()
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val spinePaint = Paint()
@@ -1855,13 +1856,22 @@ class ReaderView(context: Context) : View(context) {
         // Arabic (right-to-left) interface: the page label goes on the right, the percentage on the left
         val rtlUi = layoutDirection == View.LAYOUT_DIRECTION_RTL
         footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
-        val lx = if (rtlUi) width - insetR - pad else insetL + pad
+        val edge = if (rtlUi) width - insetR - pad else insetL + pad
+        val shift = dp(22f)
+        val lx = if (rtlUi) edge - shift else edge + shift
         c.drawText(left, lx, y, footPaint)
-        // a finger-sized area around the page label, so one tap on it opens the page selector
-        val lw = footPaint.measureText(left)
-        val tx0 = if (rtlUi) lx - lw else lx
-        val slack = dp(14f)
+        // the page-turning icon before it, the same as on the page selector's button in the bottom card
         val cy = y - footPaint.textSize * 0.35f
+        val s = dp(17f)
+        val ix = if (rtlUi) edge - s else edge
+        footIcon.color = footPaint.color
+        footIcon.setLayoutDirection(layoutDirection)
+        footIcon.setBounds(ix.roundToInt(), (cy - s / 2).roundToInt(), (ix + s).roundToInt(), (cy + s / 2).roundToInt())
+        footIcon.draw(c)
+        // a finger-sized area around both, so one tap there opens the page selector
+        val lw = footPaint.measureText(left) + shift
+        val tx0 = if (rtlUi) edge - lw else edge
+        val slack = dp(14f)
         val half = max(dp(24f), footPaint.textSize)
         footerTouch.set(tx0 - slack, cy - half, tx0 + lw + slack, min(height.toFloat(), cy + half))
         footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT

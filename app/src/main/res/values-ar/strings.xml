@@ -121,12 +121,12 @@
     <string name="margins_trimmed">قُصّت الهوامش البيضاء.</string>
     <string name="go_to_page">الانتقال إلى صفحة</string>
     <string name="page_number">رقم الصفحة</string>
-    <string name="pages_range">الصفحات %1$d – %2$d</string>
+    <string name="pages_range">الصفحات %1$,d – %2$,d</string>
     <string name="go">انتقال</string>
-    <string name="of_pages">من %1$d</string>
+    <string name="of_pages">من %1$,d</string>
     <string name="first_page">الصفحة الأولى</string>
     <string name="last_page">الصفحة الأخيرة</string>
-    <string name="page_out_of_range">اكتب رقمًا من 1 إلى %1$d</string>
+    <string name="page_out_of_range">اكتب رقمًا من 1 إلى %1$,d</string>
     <string name="s_page_colour">01.  لون الصفحة</string>
     <string name="warmth">الدفء</string>
     <string name="dim">التعتيم</string>
@@ -357,4 +357,32 @@
     <string name="layout_reset_body">الكتب التي لها إعدادات خاصة ستفتح بالإعدادات الافتراضية من الآن.</string>
     <string name="layout_reset">استخدم الافتراضي</string>
     <string name="layouts_reset">كل الكتب تتبع الإعدادات الافتراضية.</string>
+
+    <!-- a PDF as flowing text (Text in Aa): text pages are the screens of the text, PDF pages the printed ones -->
+    <string name="layout_pages">صفحات كتاب</string>
+    <string name="layout_continuous">متواصل</string>
+    <string name="t_s_text">05.  النص</string>
+    <string name="footnote">حاشية</string>
+    <string name="footnote_n">الحاشية %1$s</string>
+    <string name="text_pages_note">«تلقائي» يعرض صفحتين عند فتح الهاتف وصفحة واحدة عند طيّه. «تمرير» يعرض النص في صفحة واحدة طويلة.</string>
+    <string name="view_text">النص</string>
+    <string name="pdf_text_note">خط النص والمسافة بين الأسطر وهوامش الصفحة. الجداول والنماذج أسهل قراءةً في «صفحات كتاب».</string>
+    <string name="no_pdf_text_title">لا يوجد نص في ملف PDF هذا</string>
+    <string name="no_pdf_text_body">تبدو صفحاته صورًا ممسوحة ضوئيًا، فلا كلمات فيها لإعادة ترتيبها. سيبقى على الصفحات المطبوعة.</string>
+    <string name="text_page_of">صفحة النص %1$,d من %2$,d</string>
+    <string name="text_pages_of">صفحات النص %1$,d–%2$,d من %3$,d</string>
+    <string name="text_page_about">صفحة النص %1$,d من ~%2$,d</string>
+    <string name="text_pages_about">صفحات النص %1$,d–%2$,d من ~%3$,d</string>
+    <string name="text_page_n">صفحة النص %1$,d</string>
+    <string name="text_page_near">قرابة صفحة النص %1$,d</string>
+    <string name="pdf_page_of">صفحة PDF رقم %1$,d من %2$,d</string>
+    <string name="pdf_pages_of">صفحات PDF رقم %1$,d–%2$,d من %3$,d</string>
+    <string name="pdf_page_n">صفحة PDF رقم %1$,d</string>
+    <string name="pdf_pages_n">صفحات PDF رقم %1$,d–%2$,d</string>
+    <string name="pdf_page_near">قرابة صفحة PDF رقم %1$,d</string>
+    <string name="tab_text_page">صفحة النص</string>
+    <string name="tab_pdf_page">صفحة PDF</string>
+    <string name="switch_numbers">التبديل بين صفحات النص وصفحات PDF</string>
+    <string name="see_page">عرض الصفحة %1$,d</string>
+    <string name="close">إغلاق</string>
 </resources>

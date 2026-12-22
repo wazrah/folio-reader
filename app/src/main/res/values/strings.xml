@@ -105,12 +105,12 @@
     <string name="margins_trimmed">White margins trimmed.</string>
     <string name="go_to_page">Go to page</string>
     <string name="page_number">Page number</string>
-    <string name="pages_range">Pages %1$d – %2$d</string>
+    <string name="pages_range">Pages %1$,d – %2$,d</string>
     <string name="go">Go</string>
-    <string name="of_pages">of %1$d</string>
+    <string name="of_pages">of %1$,d</string>
     <string name="first_page">First page</string>
     <string name="last_page">Last page</string>
-    <string name="page_out_of_range">Type a number from 1 to %1$d</string>
+    <string name="page_out_of_range">Type a number from 1 to %1$,d</string>
     <string name="s_page_colour">01.  Page colour</string>
     <string name="warmth">Warmth</string>
     <string name="dim">Dim</string>
@@ -334,4 +334,32 @@
     <string name="layout_reset_body">Books with their own settings will open with the defaults from now on.</string>
     <string name="layout_reset">Use defaults</string>
     <string name="layouts_reset">All books follow the defaults.</string>
+
+    <!-- a PDF as flowing text (Text in Aa): text pages are the screens of the text, PDF pages the printed ones -->
+    <string name="layout_pages">Book pages</string>
+    <string name="layout_continuous">Continuous</string>
+    <string name="t_s_text">05.  Text</string>
+    <string name="footnote">Footnote</string>
+    <string name="footnote_n">Footnote %1$s</string>
+    <string name="text_pages_note">Auto shows two pages when unfolded and one when folded. Scroll puts the text on one long page.</string>
+    <string name="view_text">Text</string>
+    <string name="pdf_text_note">Font, line spacing and page margins of the text. Tables and forms are easier to read in Book pages.</string>
+    <string name="no_pdf_text_title">No text in this PDF</string>
+    <string name="no_pdf_text_body">Its pages look like scanned images, so there are no words to lay out again. It stays in printed pages.</string>
+    <string name="text_page_of">Text page %1$,d of %2$,d</string>
+    <string name="text_pages_of">Text pages %1$,d–%2$,d of %3$,d</string>
+    <string name="text_page_about">Text page %1$,d of ~%2$,d</string>
+    <string name="text_pages_about">Text pages %1$,d–%2$,d of ~%3$,d</string>
+    <string name="text_page_n">Text page %1$,d</string>
+    <string name="text_page_near">About text page %1$,d</string>
+    <string name="pdf_page_of">PDF page %1$,d of %2$,d</string>
+    <string name="pdf_pages_of">PDF pages %1$,d–%2$,d of %3$,d</string>
+    <string name="pdf_page_n">PDF page %1$,d</string>
+    <string name="pdf_pages_n">PDF pages %1$,d–%2$,d</string>
+    <string name="pdf_page_near">About PDF page %1$,d</string>
+    <string name="tab_text_page">Text page</string>
+    <string name="tab_pdf_page">PDF page</string>
+    <string name="switch_numbers">Switch between text pages and PDF pages</string>
+    <string name="see_page">See page %1$,d</string>
+    <string name="close">Close</string>
 </resources>
