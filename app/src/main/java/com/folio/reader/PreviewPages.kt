@@ -108,9 +108,9 @@ class PreviewPdf(
         select(page, { SelectionBoundary(pt) }, { SelectionBoundary(pt) }, cb)
     }
 
-    /** Everything from character [start] to character [stop] on [page]. */
-    fun selectRange(page: Int, start: Int, stop: Int, cb: (TextSel?) -> Unit) =
-        select(page, { SelectionBoundary(minOf(start, stop)) }, { SelectionBoundary(maxOf(start, stop)) }, cb)
+    /** Everything between two points on [page] (page points). */
+    fun selectBetween(page: Int, from: PointF, to: PointF, cb: (TextSel?) -> Unit) =
+        select(page, { SelectionBoundary(Point(from.x.roundToInt(), from.y.roundToInt())) }, { SelectionBoundary(Point(to.x.roundToInt(), to.y.roundToInt())) }, cb)
 
     private fun select(page: Int, a: () -> SelectionBoundary, b: () -> SelectionBoundary, cb: (TextSel?) -> Unit) {
         if (closed || page !in 0 until pageCount) return
@@ -264,6 +264,8 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private var selection: TextSel? = null
     /** The part that stays picked while the finger (or a handle) moves the other end. */
     private var selAnchor: TextSel? = null
+    /** Where the end of the picked text that stays put is, in page points. */
+    private var selAnchorPt = PointF()
     /** The finger is down and moving one end of [selection]. */
     private var picking = false
     private var selBusy = false
@@ -469,6 +471,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private fun beginPick(x: Float, y: Float) {
         val (page, pt) = pagePoint(x, y) ?: return
         val g = ++selGen
+        selAnchorPt = pt
         picking = true
         selBusy = true
         doc.selectWord(page, pt.x, pt.y) { w ->
@@ -495,11 +498,10 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         selBusy = true
         doc.selectWord(page, pt.x, pt.y) { w ->
             if (g != selGen) return@selectWord
-            if (w == null || w.start < 0 || anchor.start < 0) { selBusy = false; afterStep(); return@selectWord }
-            val a = min(min(anchor.start, anchor.stop), min(w.start, w.stop))
-            val b = max(max(anchor.start, anchor.stop), max(w.start, w.stop))
-            doc.selectRange(page, a, b) { r ->
-                if (g != selGen) return@selectRange
+            // between words: keep what is picked
+            if (w == null) { selBusy = false; afterStep(); return@selectWord }
+            doc.selectBetween(page, selAnchorPt, pt) { r ->
+                if (g != selGen) return@selectBetween
                 selBusy = false
                 if (r != null) { selection = r; invalidate() }
                 afterStep()
@@ -556,9 +558,14 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     /** Start dragging one handle: the other end stays put. */
     private fun startHandleDrag(which: Int) {
         val sel = selection ?: return
-        if (sel.start < 0) return
-        val fixed = if (which > 0) min(sel.start, sel.stop) else max(sel.start, sel.stop)
-        selAnchor = TextSel(sel.page, fixed, fixed, "", sel.rects)
+        val n = sel.rects.size
+        if (n < 4) return
+        selAnchor = sel
+        // just inside the end that stays, on the side the text starts / ends
+        val w = doc.pw[sel.page]
+        val h = doc.ph[sel.page]
+        selAnchorPt = if (which > 0) PointF(startEdge(sel) * w + (if (sel.startRtl) -0.5f else 0.5f), (sel.rects[1] + sel.rects[3]) / 2f * h)
+        else PointF(endEdge(sel) * w + (if (sel.stopRtl) 0.5f else -0.5f), (sel.rects[n - 3] + sel.rects[n - 1]) / 2f * h)
         selGen++
         selBusy = false
         selPending = null
