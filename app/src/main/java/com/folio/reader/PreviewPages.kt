@@ -17,6 +17,8 @@ import android.graphics.pdf.models.selection.SelectionBoundary
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.util.Log
 import android.util.LruCache
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
@@ -28,6 +30,7 @@ import android.widget.Magnifier
 import android.widget.OverScroller
 import java.io.File
 import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.util.concurrent.ExecutorService
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -48,6 +51,8 @@ class PreviewPdf(
     val ph: FloatArray,
     /** Where a copy to read the text from can be made for a moment. */
     private val dir: File,
+    /** The file once more, to make that copy from: the renderer keeps [pfd] to itself. */
+    private var again: ParcelFileDescriptor?,
 ) {
     val pageCount get() = pw.size
     private var textReady = false
@@ -57,16 +62,18 @@ class PreviewPdf(
     companion object {
         /** Any background thread. Opens the PDF and reads every page's size; throws SecurityException when it has a password. */
         fun open(io: ExecutorService, pfd: ParcelFileDescriptor, dir: File): PreviewPdf {
-            val r = try { PdfRenderer(pfd) } catch (e: Throwable) { try { pfd.close() } catch (_: Exception) {}; throw e }
+            val again = try { pfd.dup() } catch (_: Exception) { null }
+            val r = try { PdfRenderer(pfd) } catch (e: Throwable) { try { pfd.close() } catch (_: Exception) {}; try { again?.close() } catch (_: Exception) {}; throw e }
             try {
                 val n = r.pageCount
                 val w = FloatArray(n)
                 val h = FloatArray(n)
                 for (i in 0 until n) r.openPage(i).use { pg -> w[i] = max(1, pg.width).toFloat(); h[i] = max(1, pg.height).toFloat() }
-                return PreviewPdf(io, pfd, r, w, h, dir)
+                return PreviewPdf(io, pfd, r, w, h, dir, again)
             } catch (e: Throwable) {
                 try { r.close() } catch (_: Exception) {}
                 try { pfd.close() } catch (_: Exception) {}
+                try { again?.close() } catch (_: Exception) {}
                 throw e
             }
         }
@@ -125,13 +132,22 @@ class PreviewPdf(
     private fun readyText() {
         if (textReady) return
         textReady = true
+        val from = again ?: return
         val copy = File(dir, "text-${System.nanoTime()}.pdf")
+        val whole = File(copy.path + ".in")
         var fd: ParcelFileDescriptor? = null
         var r: PdfRenderer? = null
         try {
             dir.mkdirs()
-            // the channel is only looked into, not closed: that would close the file under the renderer
-            if (!PlainPdf.make(FileInputStream(pfd.fileDescriptor).channel, copy)) return
+            val made = try {
+                PlainPdf.make(FileInputStream(from.fileDescriptor).channel, copy)
+            } catch (e: Exception) {
+                // some apps' files can only be read, not mapped into memory
+                Log.i("PreviewPdf", "copying the file to read its text: $e")
+                copyOf(from, whole)
+                FileInputStream(whole).use { PlainPdf.make(it.channel, copy) }
+            }
+            if (!made) return
             fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
             r = PdfRenderer(fd)
             if (r.pageCount == pageCount && PdfDoc.letters(r) >= PdfDoc.letters(renderer)) {
@@ -142,9 +158,13 @@ class PreviewPdf(
                 r = oldR
                 fd = oldFd
             }
-        } catch (_: Throwable) {
+        } catch (e: Throwable) {
             // the file as it is will do
+            Log.w("PreviewPdf", "no plain copy", e)
         } finally {
+            whole.delete()
+            again = null
+            try { from.close() } catch (_: Exception) {}
             // gone from the folder at once; the renderer keeps it until it closes
             copy.delete()
             try { r?.close() } catch (_: Exception) {}
@@ -152,16 +172,30 @@ class PreviewPdf(
         }
     }
 
+    /** Reads [from] at fixed places, so that the renderer's own place in it doesn't move. */
+    private fun copyOf(from: ParcelFileDescriptor, to: File) = FileOutputStream(to).use { out ->
+        val b = ByteArray(1 shl 18)
+        var at = 0L
+        while (true) {
+            val n = Os.pread(from.fileDescriptor, b, 0, b.size, at)
+            if (n <= 0) break
+            out.write(b, 0, n)
+            at += n
+        }
+    }
+
     fun close() {
         closed = true
         try {
             io.execute {
+                try { again?.close() } catch (_: Exception) {}
                 try { renderer.close() } catch (_: Exception) {}
                 try { pfd.close() } catch (_: Exception) {}
             }
         } catch (_: Exception) {
             try { renderer.close() } catch (_: Exception) {}
             try { pfd.close() } catch (_: Exception) {}
+            try { again?.close() } catch (_: Exception) {}
         }
     }
 }
