@@ -4,18 +4,33 @@ import android.app.Activity
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.RectF
+import android.os.SystemClock
+import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** The text of [doc] as something [EpubView] can show: one "chapter" for each section of [PdfFlow]. */
-class PdfText(private val doc: PdfDoc, override val title: String, known: IntArray?, private val rtl: () -> Boolean) : FlowSource {
+class PdfText(
+    private val doc: PdfDoc,
+    override val title: String,
+    known: IntArray?,
+    /** The sections worked out before. */
+    private val kept: FlowStore,
+    /** Where the pictures drawn before are; null: they aren't kept. */
+    private val photos: () -> File?,
+    private val rtl: () -> Boolean,
+) : FlowSource {
 
     private val flow = PdfFlow(object : PdfPages {
         override val count get() = doc.pageCount
@@ -44,25 +59,46 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
         return if (path.startsWith("photo/")) picture(path.removePrefix("photo/").removeSuffix(".jpg")) else null
     }
 
+    private val reader = Executors.newSingleThreadExecutor()
+    private val locks = ConcurrentHashMap<Int, Any>()
+
+    fun close() = reader.shutdown()
+
     private fun html(i: Int): InputStream? {
+        val p = section(i) ?: return null
+        starts[i] = p.from
+        starts[i + 1] = p.to
+        val html = if (rtl()) p.html.replaceFirst("<html dir=\"ltr\">", "<html dir=\"rtl\">") else p.html
+        return ByteArrayInputStream(html.toByteArray())
+    }
+
+    /** Section [i], from what is kept or worked out now (and kept). Not on the render thread. */
+    private fun section(i: Int): FlowPack? = synchronized(locks.getOrPut(i) { Any() }) {
+        val t = SystemClock.elapsedRealtime()
+        kept.get(i)?.let { Log.i(TAG, "section $i kept, ${SystemClock.elapsedRealtime() - t} ms"); return it }
         val a = doc.call { flow.start(i) } ?: return null
         val z = doc.call { flow.start(i + 1) } ?: return null
-        starts[i] = a
-        starts[i + 1] = z
         // page by page, so other work for the PDF gets its turn in between
         for (p in a until min(z + 1, doc.pageCount)) doc.call { flow.prepare(p) }
-        return doc.call { flow.html(i, rtl()) }?.let { ByteArrayInputStream(it.toByteArray()) }
+        val made = doc.call { flow.pack(i) } ?: return null
+        if (!doc.closed) kept.put(i, made)
+        Log.i(TAG, "section $i made, ${SystemClock.elapsedRealtime() - t} ms")
+        return made
     }
 
     private fun picture(where: String): InputStream? {
         val (page, box) = parse(where) ?: return null
+        val file = photos()?.let { File(it, where.replace('/', '_') + ".jpg") }
+        try { if (file != null && file.exists()) return ByteArrayInputStream(file.readBytes()) } catch (_: Exception) {}
         // sharp at the size it has in the text, on any phone
         val scale = min(4f, 1200f / max(box[2] - box[0], box[3] - box[1]))
         val bmp = doc.call { doc.renderPart(page, box, scale) } ?: return null
         val out = ByteArrayOutputStream()
         bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
         bmp.recycle()
-        return ByteArrayInputStream(out.toByteArray())
+        val bytes = out.toByteArray()
+        if (file != null && !doc.closed) FlowStore.write(file, bytes)
+        return ByteArrayInputStream(bytes)
     }
 
     /** "page/l_t_r_b" in tenths of a point, as pictures are named in the text. */
@@ -79,19 +115,32 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
     override fun chapterTitle(i: Int): String? = null
 
     /**
-     * Find the section with character [ch] of [page]; [cb] gets it on the render thread, and the page
+     * Find the section with character [ch] of [page]; [cb] gets it on another thread, and the page
      * and character to go to there (for words in a footnote, where its button is).
      */
-    fun locate(page: Int, ch: Int, cb: (Int, Int, Int) -> Unit) = doc.submit {
+    fun locate(page: Int, ch: Int, cb: (Int, Int, Int) -> Unit) = ask({ kept.locate(page, ch, sections) }, {
         val (p, c) = flow.shown(page, ch)
-        cb(flow.sectionOf(p, c), p, c)
-    }
+        Triple(flow.sectionOf(p, c), p, c)
+    }) { (s, p, c) -> cb(s, p, c) }
 
-    /** The footnotes behind the button "page/number", each with its sign; [cb] gets them on the render thread. */
+    /** The footnotes behind the button "page/number", each with its sign; [cb] gets them on another thread. */
     fun notes(where: String, cb: (List<Pair<String, String>>) -> Unit) {
         val page = where.substringBefore('/').toIntOrNull() ?: return
         val n = where.substringAfter('/').toIntOrNull() ?: return
-        doc.submit { cb(flow.notes(page, n)) }
+        ask({ kept.notes(where, sections) }, { flow.notes(page, n) }, cb)
+    }
+
+    /** The answer from what is [known], which doesn't wait for the PDF; if it isn't there, [find] it. */
+    private fun <T : Any> ask(known: () -> T?, find: () -> T, cb: (T) -> Unit) {
+        try {
+            reader.execute { known()?.let(cb) ?: doc.submit { cb(find()) } }
+        } catch (_: RejectedExecutionException) {
+            // the book is closing
+        }
+    }
+
+    private companion object {
+        const val TAG = "PdfText"
     }
 }
 
@@ -99,7 +148,7 @@ class PdfText(private val doc: PdfDoc, override val title: String, known: IntArr
 object PageCounts {
     private const val KEEP = 6
     /** Goes up when [PdfFlow] or the page's styles change enough to move words to other pages. */
-    private const val VERSION = 8
+    private const val VERSION = 10
 
     private fun file(c: Context, id: String) = File(File(c.filesDir, "flow").apply { mkdirs() }, "$id.json")
 
@@ -136,6 +185,42 @@ object PageCounts {
 
     fun remove(c: Context, id: String) {
         file(c, id).delete()
+        Sizes.file(c, id).delete()
+        removeText(c, id)
+    }
+
+    // ---- the text itself and its pictures, so that opening the book again needs none of the work ----
+
+    /** Pictures of all books together may take this much; they can be drawn again. */
+    private const val MOST = 120L shl 20
+
+    private fun textDir(c: Context, id: String) = File(File(c.filesDir, "flow"), id)
+    private fun photoRoot(c: Context) = File(c.cacheDir, "flow")
+
+    fun removeText(c: Context, id: String) {
+        textDir(c, id).deleteRecursively()
+        photoRoot(c).listFiles { f -> f.name.startsWith("$id-") }?.forEach { it.deleteRecursively() }
+    }
+
+    /** Nothing of a locked book is written down, unless its password is remembered too. */
+    private fun mayKeep(c: Context, b: Book) = !b.encrypted || Secrets.has(c, b.id)
+
+    private fun stamp(c: Context, b: Book) = Library.file(c, b.id).length() * 1000 + VERSION
+
+    fun text(c: Context, b: Book) = FlowStore({ if (mayKeep(c, b)) textDir(c, b.id) else null }, stamp(c, b))
+
+    fun photos(c: Context, b: Book): File? = if (mayKeep(c, b)) File(photoRoot(c), "${b.id}-${stamp(c, b)}") else null
+
+    /** Makes room when the pictures take too much: those of the books read longest ago go first, [now] stays. */
+    fun tidy(c: Context, now: File?) {
+        now?.setLastModified(System.currentTimeMillis())
+        val dirs = photoRoot(c).listFiles { f -> f.isDirectory }?.sortedByDescending { it.lastModified() } ?: return
+        var sum = 0L
+        for (d in dirs) {
+            val old = now != null && d != now && d.name.substringBeforeLast('-') == now.name.substringBeforeLast('-')
+            sum += d.listFiles()?.sumOf { it.length() } ?: 0L
+            if (old || sum > MOST && d != now) d.deleteRecursively()
+        }
     }
 }
 
@@ -165,7 +250,7 @@ class PdfTextPane(
     }
 
     val view = EpubView(act).also { it.listener = this }
-    private val text = PdfText(doc, book.title, PageCounts.starts(act, book.id)) { book.rtl }
+    private val text = PdfText(doc, book.title, PageCounts.starts(act, book.id), PageCounts.text(act, book), { PageCounts.photos(act, book) }) { book.rtl }
 
     // where the reader is: the word to come back to, and the PDF pages on screen
     var page = 0; private set
@@ -183,23 +268,28 @@ class PdfTextPane(
 
     // ---- moving about ----
 
-    fun open(page: Int, ch: Int) = text.locate(page, ch) { s, p, c ->
-        act.runOnUiThread { if (!act.isDestroyed) view.openAt(text, s, p, c) }
+    private var asked = 0
+
+    /** Finds character [ch] of PDF page [page] and does [then] with its section, page and character, unless another place was asked for since. */
+    private fun find(page: Int, ch: Int, then: (Int, Int, Int) -> Unit) {
+        val n = ++asked
+        text.locate(page, ch) { s, p, c ->
+            act.runOnUiThread { if (!act.isDestroyed && n == asked) then(s, p, c) }
+        }
     }
 
-    fun goTo(page: Int, ch: Int = 0) = text.locate(page, ch) { s, p, c ->
-        act.runOnUiThread { if (!act.isDestroyed) view.goToSource(s, p, c) }
-    }
+    fun open(page: Int, ch: Int) = find(page, ch) { s, p, c -> view.openAt(text, s, p, c) }
+
+    fun goTo(page: Int, ch: Int = 0) = find(page, ch) { s, p, c -> view.goToSource(s, p, c) }
 
     /** The reading direction changed: write the text again. */
     fun reload() {
         if (shown) view.openAt(text, section, page, ch)
     }
 
-    fun showFind(h: Hit, key: String) = text.locate(h.at, h.start) { s, p, c ->
+    fun showFind(h: Hit, key: String) = find(h.at, h.start) { s, p, c ->
         // found in a footnote: its button stands for it
-        val end = if (p == h.at && c == h.start) h.end else c + 1
-        act.runOnUiThread { if (!act.isDestroyed) view.goToSource(s, p, c, end, key) }
+        view.goToSource(s, p, c, if (p == h.at && c == h.start) h.end else c + 1, key)
     }
 
     /** Go to text page [n] (from 1). */
@@ -261,8 +351,9 @@ class PdfTextPane(
 
     private val count = Runnable {
         val missing = counts.indices.filter { counts[it] == 0 }
-        // the ones before this one first: they decide the number of the page being read
-        view.countPages(missing.filter { it < section } + missing.filter { it >= section })
+        // its neighbours first, so turning on or back finds them ready; then the ones before: they
+        // decide the number of the page being read
+        view.countPages(missing.sortedBy { if (abs(it - section) <= 1) 0 else if (it < section) 1 else 2 })
     }
 
     /** The layout changed: start from the counts kept for it, or from nothing. */
@@ -293,6 +384,10 @@ class PdfTextPane(
     fun release() {
         pause()
         view.release()
+        text.close()
+        val c = act.applicationContext
+        val photos = PageCounts.photos(c, book)
+        Thread { PageCounts.tidy(c, photos) }.start()
     }
 
     // ---- bookmarks and highlights ----

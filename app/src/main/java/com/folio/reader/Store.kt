@@ -405,6 +405,8 @@ object Secrets {
     }
 
     fun forget(c: Context, id: String) {
+        // nor may the text of the locked book stay readable on the phone
+        if (has(c, id)) PageCounts.removeText(c, id)
         prefs(c).edit().remove(id).apply()
     }
 }
