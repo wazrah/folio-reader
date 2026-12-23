@@ -69,7 +69,7 @@ interface PdfPages {
     fun width(page: Int): Float
     fun height(page: Int): Float
     fun lines(page: Int): List<PdfLine>
-    /** [words]: the page's lines. A box with a fifth number is that of a ruled table. */
+    /** [words]: the page's lines. A box may have a fifth number: 1 for a ruled table, 0 for a picture with no free corner. */
     fun pictures(page: Int, words: List<PdfLine>): List<FloatArray>
     /** The boxes of single characters of the page's text; null where the engine has none. */
     fun boxes(page: Int, chars: List<Int>): List<FloatArray?>
@@ -114,6 +114,8 @@ class FlowBlock(val kind: Kind, val page: Int) {
     var pair = 0
     /** A picture that shows a table as it is printed. */
     var table = false
+    /** A picture with something drawn or written in the corner where its button would go. */
+    var under = false
     /** A line of a table of contents printed without dots: where its page number begins. */
     var cut = 0
     /** A line of a table of contents: how far it is set in, in letter heights. */
@@ -127,7 +129,7 @@ class FlowBlock(val kind: Kind, val page: Int) {
 
     fun copyOf(k: Kind = kind): FlowBlock = FlowBlock(k, page).also {
         it.text.append(text); it.runs += runs; it.box = box; it.size = size
-        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.pair = pair; it.table = table; it.cut = cut
+        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.pair = pair; it.table = table; it.under = under; it.cut = cut
     }
 }
 
@@ -325,7 +327,7 @@ class PdfFlow(private val pages: PdfPages) {
         val h = pages.height(p)
         val look = look(p)
         val all = partCache.getOrPut(p) { parts(p, look.size) }
-        val pictures = if (withPictures) pages.pictures(p, all).map { if (it.size > 4) whole(it, all, look.size, h) else it } else emptyList()
+        val pictures = if (withPictures) pages.pictures(p, all).map { if (PictureFinder.isTable(it)) whole(it, all, look.size, h) else it } else emptyList()
         val held = body(p).mapTo(HashSet()) { it.start }
         val kept = rightFirst(all.filter { it.start in held }.filter { x -> pictures.none { inside(x, it) } }, look.size)
         var rows = ArrayList<Row>()
@@ -1473,7 +1475,8 @@ class PdfFlow(private val pages: PdfPages) {
         for (f in pictures.sortedBy { it[1] }) {
             val pic = FlowBlock(FlowBlock.Kind.PICTURE, p)
             pic.box = f.copyOf(4)
-            pic.table = f.size > 4
+            pic.table = PictureFinder.isTable(f)
+            pic.under = f.size > 4 && !pic.table
             // a table stands for the words in it
             val first = if (pic.table) lines(p).filter { inside(it, f) }.minOfOrNull { it.start } ?: 0 else 0
             pic.runs += 0; pic.runs += p; pic.runs += first
@@ -1647,14 +1650,12 @@ class PdfFlow(private val pages: PdfPages) {
             sb.append("</svg></a></div>\n")
             return
         }
-        var w = min(if (bw > bh * 1.8f) 260f else 200f, bw * 1.34f)
-        if (w * bh / bw > 250f) w = 250f * bw / bh
-        w = max(w, 72f)
+        val w = PictureFinder.small(bw, bh)
         val h = max(48f, w * bh / bw)
         val iw = Math.round(w); val ih = Math.round(h)
         // words in the corner where the button goes: it stands under the picture then
         val corner = 38f * bw / iw
-        val under = lines(b.page).any { x -> x.rects.any { it[2] > f[2] - corner && it[0] < f[2] && it[3] > f[3] - corner && it[1] < f[3] } }
+        val under = b.under || lines(b.page).any { x -> x.rects.any { it[2] > f[2] - corner && it[0] < f[2] && it[3] > f[3] - corner && it[1] < f[3] } }
         sb.append(if (under) "<div class=\"ph under\"" else "<div class=\"ph\"")
         source(sb, b)
         sb.append(">\u200B").append(link).append("<svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
@@ -1703,12 +1704,60 @@ object PictureFinder {
             if ((b[2] - b[0]) * (b[3] - b[1]) < w * h * 0.02f) return emptyList()
             return listOf(floatArrayOf(b[0] / k, b[1] / k, b[2] / k, b[3] / k))
         }
-        for (x in words) for (q in x.rects) {
+        val drawn = ink.copyOf()
+        for (x in words) for (q in x.rects) if (!loose(x, q)) {
             val x1 = min(w, (q[2] * k).toInt() + 3)
             for (y in max(0, (q[1] * k).toInt() - 2) until min(h, (q[3] * k).toInt() + 3)) for (c in max(0, (q[0] * k).toInt() - 2) until x1) ink[y * w + c] = false
         }
-        val tables = tables(ink, w, h, k, words)
+        // Diagrams have long lines with words between them too. So the drawings are found first, whole, and
+        // each is judged once: what looks like a table inside a larger drawing is a part of that drawing.
+        val found = tables(ink, w, h, k, words).filter { !blocks(drawn, w, it, k) }
+        val figures = if (found.isEmpty()) emptyList() else drawings(ink, w, h, k, words)
+        val tables = found.filter { t -> figures.none { partOf(ink, drawn, w, k, t, it, found) } }
         for (f in tables) for (y in max(0, (f[1] * k).toInt() - 2) until min(h, (f[3] * k).toInt() + 3)) for (c in max(0, (f[0] * k).toInt() - 2) until min(w, (f[2] * k).toInt() + 3)) ink[y * w + c] = false
+        val out = drawings(ink, w, h, k, words)
+        val whole = stacked(merge(out, 0f), words)
+        for (f in whole) for (left in listOf(true, false)) for (x in beside(f, words, left)) {
+            f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, min(f[1], x.t - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        }
+        // the labels of the columns of a diagram, right over it in one line
+        for (f in whole) for (x in words) {
+            if (label(x) && x.b <= f[1] + 2 && f[1] - x.b < (x.b - x.t) * 1.2f && x.l > f[0] - 12 && x.r < f[2] + 12 && !PdfFlow.CAPTION.matches(x.text)) {
+                f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, x.t - 1); f[2] = min(w / k, max(f[2], x.r + 1))
+            }
+        }
+        for (f in whole) for (x in above(f, words)) {
+            f[0] = max(0f, min(f[0], x.l - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        }
+        // whatever the edges took in, no part of the page shows twice
+        val figs = merge(whole, 0f)
+        return figs.map { if (busyCorner(drawn, w, k, it)) it + 0f else it } + tables.filter { t -> figs.none { area(common(t, it)) > area(t) * 0.5f } }
+    }
+
+    /** How wide a picture of [bw] by [bh] points is in the text. */
+    fun small(bw: Float, bh: Float): Float {
+        var w = min(if (bw > bh * 1.8f) 260f else 200f, bw * 1.34f)
+        if (w * bh / bw > 250f) w = 250f * bw / bh
+        return max(w, 72f)
+    }
+
+    fun isTable(f: FloatArray) = f.size > 4 && f[4] == 1f
+
+    /** Whether the corner of [f] where the button goes holds a part of a drawing: lines or letters on paper, not just paper or a photo. */
+    private fun busyCorner(drawn: BooleanArray, w: Int, k: Float, f: FloatArray): Boolean {
+        val bw = f[2] - f[0]
+        val side = 38f * bw / small(bw, f[3] - f[1])
+        var on = 0
+        var all = 0
+        for (y in (max(f[1], f[3] - side) * k).toInt() until (f[3] * k).toInt()) for (x in (max(f[0], f[2] - side) * k).toInt() until (f[2] * k).toInt()) {
+            all++
+            if (drawn[y * w + x]) on++
+        }
+        return on > all * 0.02f && on < all * 0.9f
+    }
+
+    /** The drawings in [ink], whole, with the words on their edges; boxes in points. Text in a frame or on a tint is none. */
+    private fun drawings(ink: BooleanArray, w: Int, h: Int, k: Float, words: List<PdfLine>): List<FloatArray> {
         // connected pieces of a coarse grid, then pieces close together count as one
         val gw = (w + CELL - 1) / CELL
         val gh = (h + CELL - 1) / CELL
@@ -1738,7 +1787,7 @@ object PictureFinder {
             var letters = 0
             for (x in words) {
                 var o = 0f
-                for (q in x.rects) o += max(0f, min(f[2], q[2]) - max(f[0], q[0])) * max(0f, min(f[3], q[3]) - max(f[1], q[1]))
+                for (q in x.rects) if (!loose(x, q)) o += max(0f, min(f[2], q[2]) - max(f[0], q[0])) * max(0f, min(f[3], q[3]) - max(f[1], q[1]))
                 if (o <= 0f) continue
                 letters += x.text.length
                 // short words are the labels of a chart or the cells of a ruled table
@@ -1755,25 +1804,87 @@ object PictureFinder {
             }
             out += floatArrayOf(max(0f, edge[0] - 1), max(0f, edge[1] - 1), min(w / k, edge[2] + 1), min(h / k, edge[3] + 1))
         }
-        val whole = stacked(merge(out, 0f), words)
-        for (f in whole) for (left in listOf(true, false)) for (x in beside(f, words, left)) {
-            f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, min(f[1], x.t - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        return out
+    }
+
+    /** Whether box [q] is far larger than its words: turned writing the engine joined with words elsewhere, say. It says nothing about where they are. */
+    private fun loose(x: PdfLine, q: FloatArray): Boolean {
+        val n = x.text.length / x.rects.size.coerceAtLeast(1) + 1
+        return area(q) > 400f * n && q[2] - q[0] < (q[3] - q[1]) * n * 0.2f
+    }
+
+    private fun area(f: FloatArray) = max(0f, f[2] - f[0]) * max(0f, f[3] - f[1])
+
+    private fun common(a: FloatArray, b: FloatArray) = floatArrayOf(max(a[0], b[0]), max(a[1], b[1]), min(a[2], b[2]), min(a[3], b[3]))
+
+    /**
+     * Whether [t], which looks like a table, is a part of the drawing [f]: the drawing goes on past
+     * it, and has slanting lines inside [t] or shapes outside. [all]: everything that looks like a table.
+     */
+    private fun partOf(ink: BooleanArray, drawn: BooleanArray, w: Int, k: Float, t: FloatArray, f: FloatArray, all: List<FloatArray>): Boolean {
+        if (area(common(t, f)) < area(t) * 0.7f) return false
+        val past = maxOf(t[0] - f[0], t[1] - f[1], f[2] - t[2], f[3] - t[3])
+        if (past > 5 && slanting(ink, drawn, w, t, k)) return true
+        val own = all.filter { area(common(it, f)) > area(it) * 0.5f }
+        val rest = area(f) - own.sumOf { area(common(it, f)).toDouble() }.toFloat()
+        if (rest < area(f) * 0.1f) return false
+        var n = 0
+        for (y in (f[1] * k).toInt() until (f[3] * k).toInt()) for (x in (f[0] * k).toInt() until (f[2] * k).toInt()) {
+            if (ink[y * w + x] && own.none { x >= it[0] * k - 2 && x <= it[2] * k + 2 && y >= it[1] * k - 2 && y <= it[3] * k + 2 }) n++
         }
-        // the labels of the columns of a diagram, right over it in one line
-        for (f in whole) for (x in words) {
-            if (label(x) && x.b <= f[1] + 2 && f[1] - x.b < (x.b - x.t) * 1.2f && x.l > f[0] - 12 && x.r < f[2] + 12 && !PdfFlow.CAPTION.matches(x.text)) {
-                f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, x.t - 1); f[2] = min(w / k, max(f[2], x.r + 1))
+        return n > rest * k * k * 0.08f
+    }
+
+    /**
+     * Whether shapes in [t] change from top to bottom, as slanting lines and round ones do. In a table
+     * each column looks the same all the way down from one line across to the next.
+     */
+    private fun slanting(ink: BooleanArray, drawn: BooleanArray, w: Int, t: FloatArray, k: Float): Boolean {
+        val x0 = (t[0] * k).toInt() + 3; val x1 = (t[2] * k).toInt() - 3
+        var sum = 0
+        var mixed = 0
+        var y = (t[1] * k).toInt()
+        val end = (t[3] * k).toInt()
+        fun line(y: Int) = (x0 until x1).count { drawn[y * w + it] } > (x1 - x0) * 0.9f
+        while (y < end) {
+            while (y < end && line(y)) y++
+            val a = y
+            while (y < end && !line(y)) y++
+            if (y - a < 10) continue
+            for (x in x0 until x1) {
+                var on = 0
+                var off = 0
+                // where ink was taken away with a word there is nothing to tell
+                for (r in a + 2 until y - 2) if (ink[r * w + x]) on++ else if (!drawn[r * w + x]) off++
+                sum++
+                if (on > (on + off) * 0.15f && off > (on + off) * 0.15f) mixed++
             }
         }
-        for (f in whole) for (x in above(f, words)) {
-            f[0] = max(0f, min(f[0], x.l - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        return mixed > sum * 0.08f
+    }
+
+    /** Whether [t] is made of filled blocks with empty paper between the rows: the blocks of a diagram, not the shaded rows of a table. */
+    private fun blocks(drawn: BooleanArray, w: Int, t: FloatArray, k: Float): Boolean {
+        val x0 = (t[0] * k).toInt() + 4; val x1 = (t[2] * k).toInt() - 4
+        if (x1 <= x0) return false
+        val full = IntArray((t[3] * k).toInt() - (t[1] * k).toInt() + 1) { r -> (x0 until x1).count { drawn[((t[1] * k).toInt() + r) * w + it] } }
+        // the bands from top to bottom: filled, empty (0) or neither (-1), each with its height
+        val bands = ArrayList<IntArray>()
+        for (n in full) {
+            val kind = if (n > (x1 - x0) * 0.6f) 1 else if (n <= (x1 - x0) * 0.02f) 0 else -1
+            if (bands.lastOrNull()?.get(0) == kind) bands.last()[1]++ else bands += intArrayOf(kind, 1)
         }
-        return merge(whole, 0f) + tables
+        // the soft edge of a block, and the writing in it, are no bands of their own
+        bands.removeAll { it[0] == -1 && it[1] <= 3 }
+        val solid = bands.indices.filter { bands[it][0] == 1 && bands[it][1] >= 8 * k }
+        val between = solid.zipWithNext().filter { (a, b) -> b - a > 1 }
+        val empty = between.count { (a, b) -> b - a == 2 && bands[a + 1][0] == 0 && bands[a + 1][1] >= 4 * k }
+        return empty > 0 && empty * 2 >= between.size
     }
 
     /**
      * Ruled tables: lines across of the same length under each other, with lines down between them
-     * or words that stand in cells. Boxes with a fifth number, to tell them from pictures.
+     * or words that stand in cells. Boxes with a fifth number, 1, to tell them from pictures.
      */
     private fun tables(ink: BooleanArray, w: Int, h: Int, k: Float, words: List<PdfLine>): List<FloatArray> {
         // [left, right, y] of each line across

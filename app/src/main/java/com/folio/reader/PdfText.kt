@@ -148,7 +148,7 @@ class PdfText(
 object PageCounts {
     private const val KEEP = 6
     /** Goes up when [PdfFlow] or the page's styles change enough to move words to other pages. */
-    private const val VERSION = 9
+    private const val VERSION = 10
 
     private fun file(c: Context, id: String) = File(File(c.filesDir, "flow").apply { mkdirs() }, "$id.json")
 

@@ -4,6 +4,15 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.9 (2026-12-23)
+
+### Fixed
+- **Each figure shows once and whole in Text.** Diagrams with long straight lines, such as a pyramid or rows of
+  filled blocks, were partly taken for tables: they came in pieces, or parts of them showed a second time. Whole
+  drawings are found first now, and each is judged once, as a table or as a figure.
+- The enlarge button stands under every drawing that reaches into its corner, also when the words there are part
+  of the picture.
+
 ## 1.9.8 (2026-12-22)
 
 ### Changed
