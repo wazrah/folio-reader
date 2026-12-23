@@ -327,7 +327,7 @@ class PdfFlow(private val pages: PdfPages) {
         val h = pages.height(p)
         val look = look(p)
         val all = partCache.getOrPut(p) { parts(p, look.size) }
-        val pictures = if (withPictures) pages.pictures(p, all).map { if (PictureFinder.isTable(it)) whole(it, all, look.size, h) else it } else emptyList()
+        val pictures = if (withPictures) pages.pictures(p, all).let { l -> l.map { f -> if (PictureFinder.isTable(f)) whole(f, all.filter { x -> l.none { it !== f && inside(x, it) } }, look.size, h) else f } } else emptyList()
         val held = body(p).mapTo(HashSet()) { it.start }
         val kept = rightFirst(all.filter { it.start in held }.filter { x -> pictures.none { inside(x, it) } }, look.size)
         var rows = ArrayList<Row>()
@@ -1483,6 +1483,8 @@ class PdfFlow(private val pages: PdfPages) {
             fun across(b: FlowBlock) = b.box[0] < f[2] && b.box[2] > f[0]
             // the last paragraph that begins above it, in its own column
             var at = out.indexOfLast { it.kind != FlowBlock.Kind.CAPTION && across(it) && it.box[1] < f[1] + 2 } + 1
+            // the caption of the picture before goes with that one
+            while (at in 1 until out.size && out[at].kind == FlowBlock.Kind.CAPTION) at++
             if (at == 0) {
                 val below = out.indexOfFirst { across(it) && it.box[1] > f[1] }
                 at = if (below >= 0) below else if (noText || f[1] < h / 2) 0 else out.size
@@ -1658,9 +1660,11 @@ class PdfFlow(private val pages: PdfPages) {
         val under = b.under || lines(b.page).any { x -> x.rects.any { it[2] > f[2] - corner && it[0] < f[2] && it[3] > f[3] - corner && it[1] < f[3] } }
         sb.append(if (under) "<div class=\"ph under\"" else "<div class=\"ph\"")
         source(sb, b)
+        // a drawing has things in its corners that a rounder edge would cut
+        val rx = if (under) 4 else 10
         sb.append(">\u200B").append(link).append("<svg width=\"$iw\" height=\"$ih\" viewBox=\"0 0 $iw $ih\">")
-            .append("<clipPath id=\"k$n\"><rect width=\"$iw\" height=\"$ih\" rx=\"10\"/></clipPath>")
-            .append("<rect width=\"$iw\" height=\"$ih\" rx=\"10\" fill=\"currentColor\" fill-opacity=\".05\"/>")
+            .append("<clipPath id=\"k$n\"><rect width=\"$iw\" height=\"$ih\" rx=\"$rx\"/></clipPath>")
+            .append("<rect width=\"$iw\" height=\"$ih\" rx=\"$rx\" fill=\"currentColor\" fill-opacity=\".05\"/>")
             .append("<image clip-path=\"url(#k$n)\" width=\"$iw\" height=\"$ih\" preserveAspectRatio=\"none\" data-h=\"/photo/").append(where).append(".jpg\"/>")
         if (under) sb.append("</svg><svg class=\"b\" width=\"34\" height=\"34\" viewBox=\"0 0 34 34\">")
         if (under) enlarge(sb, 17, 17) else enlarge(sb, iw - 21, ih - 21)
@@ -1716,7 +1720,9 @@ object PictureFinder {
         val tables = found.filter { t -> figures.none { partOf(ink, drawn, w, k, t, it, found) } }
         for (f in tables) for (y in max(0, (f[1] * k).toInt() - 2) until min(h, (f[3] * k).toInt() + 3)) for (c in max(0, (f[0] * k).toInt() - 2) until min(w, (f[2] * k).toInt() + 3)) ink[y * w + c] = false
         val out = drawings(ink, w, h, k, words)
+        val shapes = shapes(ink, w, h, k)
         val whole = stacked(merge(out, 0f), words)
+        for (f in whole) flank(f, words, drawn, w, h, k)
         for (f in whole) for (left in listOf(true, false)) for (x in beside(f, words, left)) {
             f[0] = max(0f, min(f[0], x.l - 1)); f[1] = max(0f, min(f[1], x.t - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
         }
@@ -1728,6 +1734,10 @@ object PictureFinder {
         }
         for (f in whole) for (x in above(f, words)) {
             f[0] = max(0f, min(f[0], x.l - 1)); f[2] = min(w / k, max(f[2], x.r + 1)); f[3] = min(h / k, max(f[3], x.b + 1))
+        }
+        // an edge that a name or a label has moved cuts through no shape
+        for (f in whole) for (b in shapes) {
+            if (area(common(b, f)) > 0f && maxOf(f[0] - b[0], f[1] - b[1], b[2] - f[2], b[3] - f[3]) < 40) join(f, b)
         }
         // whatever the edges took in, no part of the page shows twice
         val figs = merge(whole, 0f)
@@ -1811,6 +1821,30 @@ object PictureFinder {
     private fun loose(x: PdfLine, q: FloatArray): Boolean {
         val n = x.text.length / x.rects.size.coerceAtLeast(1) + 1
         return area(q) > 400f * n && q[2] - q[0] < (q[3] - q[1]) * n * 0.2f
+    }
+
+    /** The connected shapes in [ink], boxes in points. */
+    private fun shapes(ink: BooleanArray, w: Int, h: Int, k: Float): List<FloatArray> {
+        val gw = (w + CELL - 1) / CELL
+        val gh = (h + CELL - 1) / CELL
+        val grid = BooleanArray(gw * gh)
+        for (y in 0 until h) for (x in 0 until w) if (ink[y * w + x]) grid[y / CELL * gw + x / CELL] = true
+        return pieces(grid, gw, gh).mapNotNull { g -> bounds(ink, w, g[0].toInt(), g[1].toInt(), min(w, g[2].toInt()), min(h, g[3].toInt()))?.let { b -> FloatArray(4) { b[it] / k } } }
+    }
+
+    private fun join(f: FloatArray, b: FloatArray) {
+        f[0] = min(f[0], b[0]); f[1] = min(f[1], b[1]); f[2] = max(f[2], b[2]); f[3] = max(f[3], b[3])
+    }
+
+    /** Takes the tall narrow shapes right beside figure [f] into it, such as an arrow along its side. */
+    private fun flank(f: FloatArray, words: List<PdfLine>, drawn: BooleanArray, w: Int, h: Int, k: Float) {
+        val high = f[3] - f[1]
+        for (b in shapes(drawn, w, h, k)) {
+            val gap = max(f[0] - b[2], b[0] - f[2])
+            if (b[2] - b[0] !in 5f..60f || b[3] - b[1] < high * 0.5f || gap !in 0f..28f || min(b[3], f[3]) - max(b[1], f[1]) < (b[3] - b[1]) * 0.8f) continue
+            // a narrow column of text is tall too
+            if (words.sumOf { x -> x.rects.sumOf { if (loose(x, it)) 0.0 else area(common(it, b)).toDouble() } } < area(b) * 0.35f) join(f, b)
+        }
     }
 
     private fun area(f: FloatArray) = max(0f, f[2] - f[0]) * max(0f, f[3] - f[1])

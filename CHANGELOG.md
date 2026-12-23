@@ -10,6 +10,8 @@ and the APK to install where one is attached.
 - **Each figure shows once and whole in Text.** Diagrams with long straight lines, such as a pyramid or rows of
   filled blocks, were partly taken for tables: they came in pieces, or parts of them showed a second time. Whole
   drawings are found first now, and each is judged once, as a table or as a figure.
+- Tables close together no longer show each other's rows, tall arrows beside a diagram belong to it, and a caption
+  stays with its own picture when another picture or table follows.
 - The enlarge button stands under every drawing that reaches into its corner, also when the words there are part
   of the picture.
 
