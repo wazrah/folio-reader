@@ -175,6 +175,8 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     override fun onDestroy() {
         super.onDestroy()
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
+        // it would keep the closed book in memory until its time is up
+        if (::root.isInitialized) root.removeCallbacks(letScreenSleep)
         pwDialog?.dismiss()
         viewer?.dismiss()
         noteCard?.dismiss()
