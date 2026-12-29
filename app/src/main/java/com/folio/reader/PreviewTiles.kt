@@ -90,16 +90,38 @@ class TilePlan(
         return found.map { it.second }
     }
 
+    /** Squares worth having, the most needed first; the first [urgent] of them are on screen now. */
+    class Want(val all: LinkedHashSet<TileKey>, val urgent: Int) {
+        /**
+         * The square to draw next, or null when all are there. Squares of [page], the one drawn from
+         * last, go first among those equally needed: going to another page and back means reading both
+         * again, which for a scan takes far longer than the squares themselves. With [now] only what
+         * is on screen counts.
+         */
+        fun next(page: Int, now: Boolean, there: (TileKey) -> Boolean): TileKey? {
+            var first: TileKey? = null
+            var i = 0
+            for (k in all) {
+                if (i++ == urgent) { if (first != null || now) return first }
+                if (there(k)) continue
+                if (k.page == page) return k
+                if (first == null) first = k
+            }
+            return first
+        }
+    }
+
     /**
-     * Every square worth having while the box [l], [t], [r], [b] is on screen at [zoom], the most
-     * needed first, cut off where [budget] bytes are full.
+     * Every square worth having while the box [l], [t], [r], [b] is on screen at [zoom], cut off
+     * where [budget] bytes are full. Only pages on screen count.
      */
-    fun wanted(l: Float, t: Float, r: Float, b: Float, zoom: Float, budget: Long): LinkedHashSet<TileKey> {
+    fun wanted(l: Float, t: Float, r: Float, b: Float, zoom: Float, budget: Long): Want {
         val out = LinkedHashSet<TileKey>()
         var room = budget
+        val shown = pages(t, b)
         fun add(level: Int, x0: Float, y0: Float, x1: Float, y1: Float) {
             for (k in inside(level, x0, y0, x1, y1)) {
-                if (room <= 0 || k in out) continue
+                if (room <= 0 || k.page !in shown || k in out) continue
                 room -= bytes(k)
                 if (room >= 0) out += k
             }
@@ -108,18 +130,23 @@ class TilePlan(
         // on screen: the coarsest size first, as it is few squares and already far better than nothing
         if (now >= 0) add(0, l, t, r, b)
         if (now >= 0) add(now, l, t, r, b)
+        val urgent = out.size
         // half a screen around it, for moving about
         val hw = (r - l) / 2
         val hh = (b - t) / 2
         if (now >= 0) add(now, l - hw, t - hh, r + hw, b + hh)
         // the size the next zoom in will need
-        val next = now + 1
-        if (next < LEVELS.size && (LEVELS[next] / zoom).let { it * it } <= AHEAD) add(next, l, t, r, b)
-        // and what zooming out from here goes past
+        fun ahead(level: Int) {
+            if (level < LEVELS.size && (LEVELS[level] / zoom).let { it * it } <= AHEAD) add(level, l, t, r, b)
+        }
+        ahead(now + 1)
+        // what zooming out from here goes past
         for (i in 1 until now) add(i, l, t, r, b)
         val cx = (l + r) / 2
         val cy = (t + b) / 2
         add(0, cx - hw * zoom, cy - hh * zoom, cx + hw * zoom, cy + hh * zoom)
-        return out
+        // and a zoom in that goes further at once
+        ahead(now + 2)
+        return Want(out, urgent)
     }
 }

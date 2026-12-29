@@ -4,6 +4,13 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.13 (2026-12-29)
+
+### Changed
+- **Scans get sharp sooner when you zoom in deep in the quick preview.** Near the edge of a page the drawing went
+  back and forth between two pages and read both again each time. It now finishes the page at hand first.
+- While you look at a zoomed page, the largest zoom is drawn ahead of time too.
+
 ## 1.9.12 (2026-12-29)
 
 ### Fixed
