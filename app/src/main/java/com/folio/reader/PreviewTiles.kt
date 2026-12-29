@@ -105,8 +105,9 @@ class TilePlan(
             }
         }
         val now = levelFor(zoom)
-        // on screen: the coarser sizes first, as they are few squares and already far better than nothing
-        for (i in 0..now) add(i, l, t, r, b)
+        // on screen: the coarsest size first, as it is few squares and already far better than nothing
+        if (now >= 0) add(0, l, t, r, b)
+        if (now >= 0) add(now, l, t, r, b)
         // half a screen around it, for moving about
         val hw = (r - l) / 2
         val hh = (b - t) / 2
@@ -114,7 +115,8 @@ class TilePlan(
         // the size the next zoom in will need
         val next = now + 1
         if (next < LEVELS.size && (LEVELS[next] / zoom).let { it * it } <= AHEAD) add(next, l, t, r, b)
-        // and what zooming all the way out from here goes past
+        // and what zooming out from here goes past
+        for (i in 1 until now) add(i, l, t, r, b)
         val cx = (l + r) / 2
         val cy = (t + b) / 2
         add(0, cx - hw * zoom, cy - hh * zoom, cx + hw * zoom, cy + hh * zoom)

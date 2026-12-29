@@ -264,6 +264,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         const val DOUBLE_TAP_ZOOM = 2.5f
         /** How long a square that comes in late takes to appear, in ms. */
         const val FADE = 140f
+        const val AT_ONCE = 3
     }
 
     // whole pixels, so that at zoom 1 the pages are shown exactly as drawn
@@ -299,8 +300,11 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private var tileBytes = 0L
     private var tileGen = 0
     private var plan = TilePlan(0f, 1f, FloatArray(0), FloatArray(0))
-    /** A square is being drawn; the next is only picked once it is there, so that it is the one needed by then. */
-    private var tileBusy = false
+    /**
+     * Squares being drawn. Few at a time, so that the next one picked is the one needed by then, but
+     * more than one, so that the drawing doesn't stop while this thread is busy with a frame.
+     */
+    private val drawing = HashSet<TileKey>()
     private val failed = HashSet<TileKey>()
 
     private val pagePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
@@ -434,6 +438,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         dropTiles()
         plan = TilePlan(pad, baseW, tops, heights)
         scrollTo(sx, sy)
+        scheduleTiles()
     }
 
     private fun contentW() = width * zoom
@@ -798,7 +803,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         val forWidth = baseWidthPx
         doc.render(i, w, h, m) { bmp ->
             pending.remove(i)
-            if (bmp != null && forWidth == baseWidthPx) { base.put(i, bmp); invalidate(); scheduleTiles() }
+            if (bmp != null && forWidth == baseWidthPx) { base.put(i, bmp); invalidate(); if (tiles.isEmpty()) nextTile() else scheduleTiles() }
         }
     }
 
@@ -818,14 +823,22 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         tiles.clear()
         tileBytes = 0
         failed.clear()
+        drawing.clear()
     }
 
-    /** Draws the square needed most of those that aren't there yet, then the next one, until all are. */
+    /** Draws the squares needed most of those that aren't there yet, then the next ones, until all are. */
     private fun nextTile() {
-        if (tileBusy || width == 0 || tops.isEmpty()) return
+        if (drawing.size >= AT_ONCE || width == 0 || tops.isEmpty()) return
         val y = (sy - offsetY()) / zoom
         val want = plan.wanted(sx / zoom, y, (sx + width) / zoom, y + height / zoom, zoom, tileRoom)
-        val k = want.firstOrNull { it !in tiles && it !in failed } ?: return
+        for (k in want) {
+            if (k in tiles || k in failed || k in drawing) continue
+            drawTile(k)
+            if (drawing.size >= AT_ONCE) return
+        }
+    }
+
+    private fun drawTile(k: TileKey) {
         val p = plan
         val cell = p.cell(k)
         val m = Matrix().apply {
@@ -833,15 +846,15 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
             postTranslate(1f - cell[0], 1f - cell[1])
         }
         val gen = tileGen
-        tileBusy = true
+        drawing += k
         doc.renderTile(k.page, cell[2] - cell[0] + 2, cell[3] - cell[1] + 2, m) { bmp ->
-            tileBusy = false
-            if (gen != tileGen) bmp?.recycle()
-            else if (bmp == null) failed += k
+            if (gen != tileGen) { bmp?.recycle(); return@renderTile }
+            drawing -= k
+            if (bmp == null) failed += k
             else {
                 val seen = k.level <= TilePlan.levelFor(zoom) && k in onScreen(k.level)
                 val t = Tile(bmp, cell, p.bytes(k), if (seen) SystemClock.uptimeMillis() else 0L)
-                makeRoom(t.bytes, want)
+                makeRoom(t.bytes)
                 tiles[k] = t
                 tileBytes += t.bytes
                 if (seen) invalidate()
@@ -850,8 +863,11 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         }
     }
 
-    /** Lets go of the squares unused for longest, but of none in [keep]. */
-    private fun makeRoom(bytes: Long, keep: Set<TileKey>) {
+    /** Lets go of the squares unused for longest, but of none that is wanted now. */
+    private fun makeRoom(bytes: Long) {
+        if (tileBytes + bytes <= tileRoom) return
+        val y = (sy - offsetY()) / zoom
+        val keep = plan.wanted(sx / zoom, y, (sx + width) / zoom, y + height / zoom, zoom, tileRoom)
         val it = tiles.entries.iterator()
         while (tileBytes + bytes > tileRoom && it.hasNext()) {
             val e = it.next()
