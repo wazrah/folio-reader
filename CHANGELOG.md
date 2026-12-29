@@ -4,6 +4,39 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.12 (2026-12-29)
+
+### Fixed
+**PDFs**
+- One damaged page no longer keeps a PDF from opening. The other pages show as always, and the damaged one says
+  that it can't be shown instead of staying empty.
+- A highlight is kept also when you leave the book right after making it, and Folio says so when the phone's
+  storage is full and a change couldn't be saved.
+- **Text:** program listings keep their lines and columns, instead of being half shown as a table. A caption that
+  the PDF joins with a label of its figure starts with its first words again.
+- Pages drawn ahead are let go when Folio is in the background, so Android is less likely to close it.
+
+**Quick preview**
+- It stays on the page you were reading when you fold, unfold or turn the phone, or when it goes over to dark mode.
+- Long PDFs show their first page sooner: the other pages are measured when you get to them.
+
+**EPUBs**
+- The chapter's name is right in books that keep several chapters in one file: under the page, in the menu, in
+  the contents, over the slider and in search results.
+- Folio no longer closes when Android takes memory away from a book's page (also in Text). The book comes back at
+  the same words.
+- Books of fixed layout: links work, a pinch or a double tap makes the page larger, and one tap turns one page.
+- Chapters in older encodings, such as windows-1256 for Arabic, are readable and can be searched.
+- Entries of the contents that led nowhere go to the nearest chapter, and a link out of the book's pages says so.
+- All of a book's authors are shown, not only the first.
+
+**Library**
+- Sorting by title puts É with E.
+- It opens faster with many books, and coming back to it no longer draws every book again.
+- A book being added opens when it is ready, also if the phone goes over to dark mode or you look at another app
+  meanwhile.
+- Half-made copies are cleared away if Folio was closed while adding a book.
+
 ## 1.9.11 (2026-12-29)
 
 ### Changed

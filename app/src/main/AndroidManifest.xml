@@ -103,6 +103,7 @@
         <!-- the quick preview sheet for a file opened with "Open with" (Settings can turn it off) -->
         <activity
             android:name=".PreviewActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

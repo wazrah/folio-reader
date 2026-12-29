@@ -19,6 +19,9 @@ import android.graphics.PointF
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
 import android.util.LruCache
 import android.util.TypedValue
 import android.view.GestureDetector
@@ -57,6 +60,8 @@ class ReaderView(context: Context) : View(context) {
         const val TURN_NONE = 0
         const val TURN_SLIDE = 1
         const val TURN_CURL = 2
+        /** A page that couldn't be drawn this many times is taken as damaged in the file. */
+        private const val FAILS = 3
         private val FULL_CROP = floatArrayOf(0f, 0f, 1f, 1f)
     }
 
@@ -268,6 +273,26 @@ class ReaderView(context: Context) : View(context) {
         if (laidOut) applyPosition(page, frac)
         invalidate()
         scheduleRender()
+    }
+
+    /** The pages aren't seen (Folio is in the background, or shows the text): keeps no more than those that were on screen. */
+    fun trim() {
+        patches.clear()
+        if (doc == null || !laidOut) return
+        val keep = visible().mapTo(HashSet()) { it.first }
+        for ((p, key) in latestKey.entries.toList()) if (p !in keep) latestKey.remove(p, key)
+        val keys = latestKey.values.toSet()
+        for (k in cache.snapshot().keys) if (k !in keys) cache.remove(k)
+    }
+
+    override fun onVisibilityChanged(changedView: View, visibility: Int) {
+        super.onVisibilityChanged(changedView, visibility)
+        if (visibility == VISIBLE && doc != null) scheduleRender()
+    }
+
+    override fun onWindowVisibilityChanged(visibility: Int) {
+        super.onWindowVisibilityChanged(visibility)
+        if (visibility == VISIBLE && doc != null) scheduleRender()
     }
 
     fun release() {
@@ -1824,6 +1849,7 @@ class ReaderView(context: Context) : View(context) {
             linePaint.style = Paint.Style.STROKE
             c.drawRect(dst, linePaint)
             linePaint.style = Paint.Style.FILL
+            if ((failures[baseKey(p, bw)] ?: 0) >= FAILS) drawBroken(c, dst)
         }
         if (zoom > 1.001f) {
             for (pt in patches) {
@@ -1838,6 +1864,21 @@ class ReaderView(context: Context) : View(context) {
         }
         // the underside of a curling page shows no marks
         if (paint === pagePaint) drawMarks(c, p, r, dx)
+    }
+
+    private val brokenPaint = TextPaint(Paint.ANTI_ALIAS_FLAG)
+
+    /** In place of a page that can't be drawn (damaged in the file): says so, instead of leaving it empty. */
+    private fun drawBroken(c: Canvas, r: RectF) {
+        brokenPaint.color = Themes.withAlpha(ink, 150)
+        brokenPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
+        val words = context.getString(R.string.page_broken)
+        val w = (r.width() - dp(32f)).toInt().coerceAtLeast(1)
+        val l = StaticLayout.Builder.obtain(words, 0, words.length, brokenPaint, w).setAlignment(Layout.Alignment.ALIGN_CENTER).build()
+        c.save()
+        c.translate(r.left + dp(16f), r.centerY() - l.height / 2f)
+        l.draw(c)
+        c.restore()
     }
 
     private fun drawFooter(c: Canvas) {
@@ -1916,7 +1957,8 @@ class ReaderView(context: Context) : View(context) {
 
     private fun updateRenders() {
         val d = doc ?: return
-        if (!laidOut) return
+        // behind the Text view nothing needs drawing: that waits until the pages are back
+        if (!laidOut || visibility != VISIBLE) return
         val need = LinkedHashMap<String, Pair<Int, RectF>>()
         fun add(p: Int, r: RectF) {
             if (p in 0 until count) need.putIfAbsent(baseKey(p, r.width().roundToInt()), p to r)
@@ -1938,7 +1980,7 @@ class ReaderView(context: Context) : View(context) {
         val cg = cropGen
         val cr = crop
         for ((key, pr) in need) {
-            if (cache.get(key) != null || key in inFlight || (failures[key] ?: 0) >= 3) continue
+            if (cache.get(key) != null || key in inFlight || (failures[key] ?: 0) >= FAILS) continue
             inFlight.add(key)
             val (p, r) = pr
             val bw = r.width().roundToInt()
@@ -1954,7 +1996,7 @@ class ReaderView(context: Context) : View(context) {
                     } else if (bmp == null && key in wanted) {
                         val n = (failures[key] ?: 0) + 1
                         failures[key] = n
-                        if (n < 3) postDelayed({ scheduleRender() }, 250L * n)
+                        if (n < FAILS) postDelayed({ scheduleRender() }, 250L * n) else invalidate()
                     }
                 }
             }

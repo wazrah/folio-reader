@@ -1,6 +1,7 @@
 package com.folio.reader
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.ColorStateList
 import android.content.res.Configuration
@@ -30,7 +31,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
-import java.io.IOException
+import java.text.Collator
 import java.util.concurrent.Executors
 import kotlin.math.max
 import kotlin.math.min
@@ -95,6 +96,21 @@ class LibraryActivity : Activity() {
         val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         window.insetsController?.setSystemBarsAppearance(if (c.dark) 0 else mask, mask)
         refresh()
+        if (Adding.busy) showBusy()
+        Adding.taker = ::onAdded
+    }
+
+    override fun onPause() {
+        super.onPause()
+        Adding.taker = null
+    }
+
+    /** Out of sight and memory is wanted: the covers go, and come back from their files with [refresh]. */
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level < ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) return
+        thumbs.evictAll()
+        for (l in coverViews.values) for ((img, _) in l) { img.setImageDrawable(null); img.visibility = View.GONE }
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -106,6 +122,7 @@ class LibraryActivity : Activity() {
     override fun onDestroy() {
         super.onDestroy()
         busy?.dismiss()
+        if (isFinishing) Adding.forget()
         io.shutdown()
     }
 
@@ -226,8 +243,23 @@ class LibraryActivity : Activity() {
     }
     private fun isReading(b: Book) = b.lastOpenedAt > 0 && !isFinished(b)
 
+    private var loaded = false
+
+    /** Read the library again and show what changed. The first time it is read in the background, as that takes a moment. */
     private fun refresh() {
-        books = Library.all(this)
+        if (loaded || Library.warm) { show(Library.all(this)); return }
+        val app = applicationContext
+        Thread {
+            val all = Library.all(app)
+            runOnUiThread { if (!isDestroyed) show(all) }
+            Importer.sweep(app)
+        }.start()
+    }
+
+    private fun show(all: List<Book>) {
+        loaded = true
+        books = all
+        cards.keys.retainAll(all.mapTo(HashSet()) { it.id })
         val reading = books.count(::isReading)
         countLabel.text = when (books.size) {
             0 -> getString(R.string.no_books_yet)
@@ -237,10 +269,32 @@ class LibraryActivity : Activity() {
         renderGrid()
     }
 
+    /** A book's card in the grid, kept for as long as the book stays as it is, and its cover. */
+    private class Card(val book: Book, val view: View, val cover: Pair<ImageView, View>)
+    private val cards = HashMap<String, Card>()
+    /** The book in the "Continue reading" card, and its cover. */
+    private var goingOn: Pair<Book, Pair<ImageView, View>>? = null
+    /** What the grid shows, and in how many columns. */
+    private var shown: List<Book> = emptyList()
+    private var shownCols = 0
+    private var fillGen = 0
+
+    private fun same(a: List<Book>, b: List<Book>) = a.size == b.size && a.indices.all { a[it] === b[it] }
+
+    /** The cover of a card that is kept: it may have been drawn, or dropped to save memory, since. */
+    private fun renewCover(b: Book, cover: Pair<ImageView, View>) {
+        if (cover.first.visibility == View.VISIBLE) return
+        thumbFor(b)?.let { cover.first.setImageBitmap(it); cover.first.visibility = View.VISIBLE }
+    }
+
     private fun renderContinue() {
+        val b = if (query.isNotEmpty()) null else books.filter(::isReading).maxByOrNull { it.lastOpenedAt }
+        val was = goingOn
+        if (b != null && b === was?.first) { renewCover(b, was.second); return }
         continueHost.removeAllViews()
-        val b = books.filter(::isReading).maxByOrNull { it.lastOpenedAt } ?: return
-        if (query.isNotEmpty()) return
+        was?.let { coverViews[it.first.id]?.remove(it.second) }
+        goingOn = null
+        if (b == null) return
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -251,7 +305,7 @@ class LibraryActivity : Activity() {
             setOnClickListener { openBook(b.id) }
             setOnLongClickListener { bookOptions(b); true }
         }
-        card.addView(cover(b, 12f), LinearLayout.LayoutParams(dp(64), dp(92)))
+        card.addView(cover(b, 12f) { goingOn = b to it }, LinearLayout.LayoutParams(dp(64), dp(92)))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), 0, dp(12), 0) }
         col.addView(calmText(getString(R.string.continue_reading), 10.5f, c.accent, CalmType.semibold).apply { letterSpacing = spacing(0.16f) })
         col.addView(calmText(b.title, 17f, c.text, CalmType.semibold).apply {
@@ -265,7 +319,7 @@ class LibraryActivity : Activity() {
     }
 
     private fun renderGrid() {
-        if (!::grid.isInitialized) return
+        if (!::grid.isInitialized || !loaded) return
         val tab = tabs.selected
         // the same matching as search inside a book: capitals, accents and Arabic vowel marks don't count
         val q = Find.key(query)
@@ -276,20 +330,24 @@ class LibraryActivity : Activity() {
             else -> list
         }
         list = when (settings.sort) {
-            1 -> list.sortedBy { it.title.lowercase() }
+            // as a dictionary has it: É with E, and capitals make no difference
+            1 -> Collator.getInstance().let { order -> list.map { order.getCollationKey(it.title) to it }.sortedBy { it.first }.map { it.second } }
             2 -> list.sortedByDescending { it.progress }
             else -> list.sortedByDescending { max(it.lastOpenedAt, it.addedAt) }
         }
         gridLabel.text = getString(R.string.grid_label, getString(when (tab) { 1 -> R.string.tab_reading; 2 -> R.string.tab_finished; else -> R.string.all_books }), list.size).uppercase()
-        coverViews.clear()
         renderContinue()
 
-        grid.removeAllViews()
         emptyHost.removeAllViews()
         openButton.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
         gridLabel.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
         tabs.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
         search.visibility = if (books.isEmpty()) View.GONE else View.VISIBLE
+        if (list.isEmpty()) {
+            fillGen++
+            clearRows()
+            shown = emptyList()
+        }
         if (books.isEmpty()) { emptyHost.addView(emptyCard()); return }
         if (list.isEmpty()) {
             emptyHost.addView(calmText(
@@ -300,20 +358,58 @@ class LibraryActivity : Activity() {
         }
         val widthDp = (resources.configuration.screenWidthDp - 40).coerceAtLeast(200)
         val cols = (widthDp / 168).coerceIn(2, 8)
-        val gap = dp(14)
-        var row: LinearLayout? = null
-        list.forEachIndexed { i, b ->
-            if (i % cols == 0) {
-                row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
-                grid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (i > 0) topMargin = gap })
-            }
-            row!!.addView(bookCard(b), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply {
-                if (i % cols != 0) marginStart = gap
-            })
+        if (cols == shownCols && same(list, shown)) {
+            for (b in list) cards[b.id]?.let { renewCover(b, it.cover) }
+            return
         }
-        // keep the last row's cards the same width as the others
-        val rest = list.size % cols
-        if (rest != 0) for (k in rest until cols) row!!.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = gap })
+        shown = list
+        shownCols = cols
+        clearRows()
+        fill(list, cols, 0, ++fillGen)
+    }
+
+    /** Empty the grid; the cards let go of their rows, to be put into others. */
+    private fun clearRows() {
+        for (i in 0 until grid.childCount) (grid.getChildAt(i) as LinearLayout).removeAllViews()
+        grid.removeAllViews()
+    }
+
+    /**
+     * Put the books from number [from] on into rows. Cards that aren't made yet take their time, so
+     * after the first screenful it stops every few milliseconds to let the screen move.
+     */
+    private fun fill(list: List<Book>, cols: Int, from: Int, gen: Int) {
+        if (gen != fillGen || isDestroyed) return
+        val gap = dp(14)
+        val until = android.os.SystemClock.uptimeMillis() + 8
+        var i = from
+        while (i < list.size) {
+            if (i >= max(12, cols * 4) && android.os.SystemClock.uptimeMillis() > until) {
+                val next = i
+                content.post { fill(list, cols, next, gen) }
+                return
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; clipChildren = false }
+            for (k in 0 until cols) {
+                // keep the last row's cards the same width as the others
+                val b = list.getOrNull(i + k)
+                row.addView(if (b == null) View(this) else cardFor(b), LinearLayout.LayoutParams(0, if (b == null) 1 else WRAP_CONTENT, 1f).apply {
+                    if (k > 0) marginStart = gap
+                })
+            }
+            grid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (i > 0) topMargin = gap })
+            i += cols
+        }
+    }
+
+    private fun cardFor(b: Book): View {
+        val old = cards[b.id]
+        if (old != null && old.book === b) { renewCover(b, old.cover); return old.view }
+        old?.let { coverViews[b.id]?.remove(it.cover) }
+        lateinit var cover: Pair<ImageView, View>
+        val v = bookCard(b) { cover = it }
+        cards[b.id] = Card(b, v, cover)
+        return v
     }
 
     private fun progressRow(progress: Float): LinearLayout = LinearLayout(this).apply {
@@ -323,7 +419,7 @@ class LibraryActivity : Activity() {
         addView(calmText(getString(R.string.percent, (progress * 100).roundToInt()), 12f, c.text2, CalmType.medium).apply { setPaddingRelative(dp(10), 0, 0, 0) })
     }
 
-    private fun bookCard(b: Book): View {
+    private fun bookCard(b: Book, made: (Pair<ImageView, View>) -> Unit): View {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 22f)
@@ -334,7 +430,7 @@ class LibraryActivity : Activity() {
             setOnLongClickListener { bookOptions(b); true }
         }
         val frame = AspectFrame(this, 1.42f)
-        val coverView = cover(b, 14f)
+        val coverView = cover(b, 14f, made)
         frame.addView(coverView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         if (b.encrypted) {
             val lock = FrameLayout(this).apply {
@@ -364,7 +460,7 @@ class LibraryActivity : Activity() {
     }
 
     /** Rounded cover: the rendered first page, or a soft colour block with the title. */
-    private fun cover(b: Book, radiusDp: Float): FrameLayout {
+    private fun cover(b: Book, radiusDp: Float, made: (Pair<ImageView, View>) -> Unit): FrameLayout {
         val f = FrameLayout(this).apply {
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -387,7 +483,9 @@ class LibraryActivity : Activity() {
         f.addView(img, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         val bm = thumbFor(b)
         if (bm != null) img.setImageBitmap(bm) else img.visibility = View.GONE
-        coverViews.getOrPut(b.id) { ArrayList() }.add(img to placeholder)
+        val pair = img to (placeholder as View)
+        coverViews.getOrPut(b.id) { ArrayList() }.add(pair)
+        made(pair)
         return f
     }
 
@@ -565,30 +663,19 @@ class LibraryActivity : Activity() {
 
     private fun importUris(uris: List<Uri>) {
         showBusy()
-        io.execute {
-            val added = ArrayList<String>()
-            var error: String? = null
-            for (u in uris) {
-                try {
-                    added += Importer.importOne(this, u)
-                } catch (e: UserError) {
-                    error = getString(e.res)
-                } catch (e: Exception) {
-                    error = getString(R.string.err_read_file)
-                }
-            }
-            runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
-                hideBusy()
-                refresh()
-                when {
-                    added.isEmpty() -> if (error != null) notice(getString(R.string.couldnt_add), error, ok = false)
-                    uris.size == 1 -> openBook(added[0])
-                    error == null -> notice(getString(R.string.all_set), resources.getQuantityString(R.plurals.books_added, added.size, added.size))
-                    // some went in, some didn't: say both
-                    else -> notice(getString(R.string.couldnt_add_some), resources.getQuantityString(R.plurals.books_added, added.size, added.size) + " " + error, ok = false)
-                }
-            }
+        Adding.start(this, uris)
+    }
+
+    private fun onAdded(r: Adding.Outcome) {
+        if (!Adding.busy) hideBusy()
+        refresh()
+        val error = r.error?.let { getString(it) }
+        when {
+            r.added.isEmpty() -> if (error != null) notice(getString(R.string.couldnt_add), error, ok = false)
+            r.asked == 1 -> openBook(r.added[0])
+            error == null -> notice(getString(R.string.all_set), resources.getQuantityString(R.plurals.books_added, r.added.size, r.added.size))
+            // some went in, some didn't: say both
+            else -> notice(getString(R.string.couldnt_add_some), resources.getQuantityString(R.plurals.books_added, r.added.size, r.added.size) + " " + error, ok = false)
         }
     }
 

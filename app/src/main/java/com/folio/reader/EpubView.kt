@@ -20,9 +20,11 @@ import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -56,6 +58,12 @@ interface FlowSource {
     fun chapterStart(i: Int): Double
     fun chapterWeight(i: Int): Double
     fun chapterTitle(i: Int): String?
+    /** The entries of the contents that lead into chapter [i]. */
+    fun entriesIn(i: Int): List<EpubBook.TocEntry> = emptyList()
+    /** The one being read when [from]..[to] of chapter [i] is on screen; [starts]: where each of [entriesIn] begins. */
+    fun entryAt(i: Int, starts: List<Int>?, from: Int, to: Int): EpubBook.TocEntry? = null
+    /** The file of a chapter, in UTF-8. */
+    fun chapterBytes(path: String): ByteArray? = open(path)?.use { it.readBytes() }
 }
 
 /**
@@ -76,6 +84,13 @@ class EpubView(context: Context) : FrameLayout(context) {
         fun onExternalLink(url: String)
         fun onLinkJump()
         fun onFailed(message: String)
+        /**
+         * Android has ended the process that draws the pages (memory ran out, or it crashed), and
+         * this view with it: only [release] may be called now. Make a new one to go on.
+         */
+        fun onGone()
+        /** A link leads to a file that isn't among the book's chapters. */
+        fun onDeadLink() {}
         /** Text was picked (press and hold, then slide). [text] null = nothing is picked any more. */
         fun onPick(text: String?, anchor: RectF?) {}
         /** The footer was tapped: on its icon, or on the words beside it. */
@@ -197,6 +212,8 @@ window.__folio = (function(){
         if (mw) vw = +mw[1]; if (mh) vh = +mh[1];
       }
       var k = Math.min(W / vw, H / vh);
+      st.fx = {k: k, l: (W - vw * k) / 2, t: (H - vh * k) / 2, w: vw * k, h: vh * k, z: 1, x: 0, y: 0};
+      document.documentElement.style.removeProperty('transform');
       s += 'html{width:' + vw + 'px !important;height:' + vh + 'px !important;overflow:hidden !important;transform-origin:0 0;'
         + 'transform:translate(' + ((W - vw * k) / 2) + 'px,' + ((H - vh * k) / 2) + 'px) scale(' + k + ');}';
       s += 'body{margin:0 !important;}';
@@ -212,7 +229,7 @@ window.__folio = (function(){
   function info(){
     var d = document.documentElement, b = document.body;
     var sw = st.scroll ? d.scrollWidth : scroller().scrollWidth;
-    var pages = st.scroll ? 1 : Math.max(1, Math.ceil((sw - 1) / st.W));
+    var pages = st.scroll || st.fx ? 1 : Math.max(1, Math.ceil((sw - 1) / st.W));
     var dh = Math.max(d.scrollHeight, b ? b.scrollHeight : 0);
     return [pages, document.getElementsByTagName('parsererror').length, dh, st.H, st.W, st.rtl ? 1 : 0];
   }
@@ -338,7 +355,7 @@ window.__folio = (function(){
     return b ? b.o : before ? before.o + before.n - 1 : rs.length ? rs[rs.length - 1].o : 0;
   }
   // what is on screen: [place, PDF page and character there, and those of the last word, bookmarks shown,
-  // PDF page and character of the word at held (or of the first one)]
+  // PDF page and character of the word at held (or of the first one), first and last character on screen]
   function where(held){
     var a = st.scroll ? window.scrollY - 2 : st.p || 0, f = firstFrom(a);
     var g = firstFrom(st.scroll ? window.scrollY + st.H - 24 : a + 1);
@@ -350,7 +367,7 @@ window.__folio = (function(){
       var h = textAt(b), r = h && boxAt(tx.n[h[0]], h[1]);
       if (r) shown.push([i, Math.round(r.left), Math.round(r.top), Math.round(r.bottom), rtlAt(tx.n[h[0]]) ? 1 : 0]);
     }
-    return out.concat(s, t, [shown], held >= 0 ? src(held) : s);
+    return out.concat(s, t, [shown], held >= 0 ? src(held) : s, [o, e]);
   }
   // ---- bookmarks and highlights kept on a PDF's own characters ----
   var bms = [], hls = [];
@@ -441,6 +458,38 @@ window.__folio = (function(){
     if (st.scroll) { window.scrollTo(0, Math.max(0, r.top + window.scrollY - 6)); return 0; }
     var x = r.left + scroller().scrollLeft;
     return st.rtl ? Math.floor((st.W - 1 - x) / st.W) : Math.floor(x / st.W);
+  }
+  // where in the chapter's text each of these places begins; -1 when it isn't there
+  function anchors(ids){
+    texts();
+    return ids.map(function(id){
+      if (id === null) return 0;
+      var e = document.getElementById(id);
+      if (!e) { var n = document.getElementsByName(id); e = n && n[0]; }
+      if (!e) return -1;
+      var lo = 0, hi = tx.n.length;
+      while (lo < hi) { var m = (lo + hi) >> 1; if (e.compareDocumentPosition(tx.n[m]) & 20) hi = m; else lo = m + 1; }
+      if (lo >= tx.n.length) return tx.size;
+      var t = tx.n[lo].data, i = 0;
+      while (i < t.length - 1 && /\s/.test(t.charAt(i))) i++;
+      return tx.s[lo] + i;
+    });
+  }
+  // ---- zoom, for a page of fixed layout: f times as large around (cx, cy), moved by (dx, dy).
+  // The page is laid over the screen by a transform, so it is drawn anew at every size and stays sharp. ----
+  function zoomBy(f, cx, cy, dx, dy){
+    var b = st.fx;
+    if (!b) return 1;
+    var z = Math.max(1, Math.min(6, b.z * f)), r = z / b.z;
+    b.x = cx - (cx - b.x) * r + dx; b.y = cy - (cy - b.y) * r + dy; b.z = z;
+    // never past an edge; centred while there is room to spare
+    function keep(at, base, size, room){
+      var w = size * z, l = base * z + at;
+      return (w <= room ? (room - w) / 2 : Math.max(room - w, Math.min(0, l))) - base * z;
+    }
+    b.x = keep(b.x, b.l, b.w, st.W); b.y = keep(b.y, b.t, b.h, st.H);
+    document.documentElement.style.setProperty('transform', 'translate(' + (b.l * z + b.x) + 'px,' + (b.t * z + b.y) + 'px) scale(' + b.k * z + ')', 'important');
+    return z;
   }
   function linkAt(x, y){
     var e = document.elementFromPoint(x, y);
@@ -679,7 +728,7 @@ window.__folio = (function(){
     }
     return 1;
   }
-  return {where: where, pics: pics, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
+  return {anchors: anchors, zoomBy: zoomBy, where: where, pics: pics, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
     apply: apply, info: info, go: go, fresh: fresh, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
     pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
@@ -704,6 +753,16 @@ window.__folio = (function(){
     var place = -1
         private set
     private var seen: Seen? = null
+    /** Where in the chapter's text the entries of the contents begin, once the page has said. */
+    private var starts: List<Int>? = null
+    /** The first and last character on screen, or -1. */
+    private var span = -1 to -1
+    /** The entry of the contents being read. */
+    var entry: EpubBook.TocEntry? = null
+        private set
+    private fun findEntry() { entry = if (chapter < 0) null else book?.entryAt(chapter, starts, span.first, span.second) }
+    /** What draws the pages is gone (see [Listener.onGone]). */
+    private var gone = false
     /** Where the bookmarks on screen go: x, top, bottom of their first word (view px), and whether it reads right to left. */
     private var ribbons: List<FloatArray> = emptyList()
     private var notesJs: String? = null
@@ -758,7 +817,7 @@ window.__folio = (function(){
     private var downX = 0f
     private var downY = 0f
     private var lastY = 0f
-    private var dragMode = 0         // 0 undecided, 1 page turn, 2 vertical scroll, 3 ignored
+    private var dragMode = 0         // 0 undecided, 1 page turn, 2 vertical scroll, 3 ignored, 4 two fingers on a fixed page, 5 moving a zoomed one
     private var overPull = 0f
     private var pullFromEnd = false
     private var pullFromStart = false
@@ -824,6 +883,7 @@ window.__folio = (function(){
             override fun onPageFinished(view: WebView, url: String) {
                 onLoaded(url)
             }
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = lost()
         }
         addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         overlay.visibility = View.INVISIBLE
@@ -914,9 +974,10 @@ window.__folio = (function(){
         }
     }
 
-    fun goToEntry(e: EpubBook.TocEntry) {
+    fun goToEntry(entry: EpubBook.TocEntry) {
         val b = book as? EpubBook ?: return
         clearPick()
+        val e = if (b.spineIndexOf(entry.path) >= 0) entry else b.reachable(entry) ?: return
         val i = b.spineIndexOf(e.path)
         if (i < 0) return
         abortTurn()
@@ -969,7 +1030,7 @@ window.__folio = (function(){
 
     /** Re-run layout after a setting changed, keeping the reading position. */
     fun relayout() {
-        if (book == null || chapter < 0) return
+        if (book == null || chapter < 0 || gone) return
         web.setBackgroundColor(cfg.paper)
         web.settings.textZoom = cfg.zoom
         texturePaint = if (cfg.texture) makeTexture() else null
@@ -995,19 +1056,39 @@ window.__folio = (function(){
     fun next() = step(1)
     fun prev() = step(-1)
 
-    fun onPause() = web.onPause()
-    fun onResume() = web.onResume()
+    fun onPause() { if (!gone) web.onPause() }
+    fun onResume() { if (!gone) web.onResume() }
 
     fun release() {
         removeCallbacks(holdTask)
         hideLoupe()
         overlay.cancelAnim()
-        web.stopLoading()
+        if (!gone) web.stopLoading()
         web.webViewClient = WebViewClient()
         removeView(web)
         web.destroy()
         stopCounting()
         book = null
+    }
+
+    /**
+     * What draws the pages has ended. Folio would be closed too if this weren't answered with true.
+     * Called for each of the two pages; the listener hears of it once.
+     */
+    private fun lost(): Boolean {
+        if (gone) return true
+        gone = true
+        ready = false
+        loaded = false
+        covered = true
+        coveredAt = 0L
+        loadGen++
+        picked = false; picking = false; pickGen++
+        removeCallbacks(holdTask); removeCallbacks(relayoutTask); removeCallbacks(scrollReport)
+        abortTurn()
+        // not from inside the page's own call: the listener takes this view away
+        post { if (book != null) listener?.onGone() }
+        return true
     }
 
     // =====================================================================
@@ -1049,6 +1130,7 @@ window.__folio = (function(){
 
     private fun load(index: Int, t: Target) {
         val b = book ?: return
+        if (gone) return
         clearPick()
         loadGen++
         chapter = index
@@ -1061,6 +1143,10 @@ window.__folio = (function(){
         pages = 1
         place = -1
         seen = null
+        starts = null
+        span = -1 to -1
+        findEntry()
+        size = 1f
         ribbons = emptyList()
         if (!covered || coveredAt == 0L) coveredAt = SystemClock.uptimeMillis()
         covered = true
@@ -1078,7 +1164,7 @@ window.__folio = (function(){
         if (b.spineIndexOf(path) >= 0) {
             // A chapter: read it whole, so that one missing or damaged in the file shows a few
             // words saying so (and the reader can turn on to the next) instead of an empty page.
-            val bytes = try { b.open(path)?.use { it.readBytes() } } catch (e: Exception) { null }
+            val bytes = try { b.chapterBytes(path) } catch (e: Exception) { null }
                 ?: return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(brokenChapter()))
             var type = b.mediaType(path)
             if (url.getQueryParameter("lenient") != null || type == "application/octet-stream") type = "text/html"
@@ -1151,7 +1237,16 @@ window.__folio = (function(){
         layoutScroll = cfg.scroll
         // with a search open, mark its words in this chapter too (a Find target marks them itself)
         val mark = findKey?.takeIf { target !is Target.Find }?.let { "\n__folio.mark(" + JSONObject.quote(it) + ",-1,0,0);" } ?: ""
-        web.evaluateJavascript(SETUP_JS + "\n__folio.apply(" + cfgJson() + ");" + mark + (notesJs?.let { "\n$it;" } ?: "")) {
+        size = 1f
+        val into = book?.entriesIn(chapter).orEmpty()
+        val js = SETUP_JS + "\n__folio.apply(" + cfgJson() + ");" + mark + (notesJs?.let { "\n$it;" } ?: "") +
+            if (into.isEmpty()) "" else "\n__folio.anchors(" + JSONArray(into.map { it.anchor ?: JSONObject.NULL }) + ");"
+        web.evaluateJavascript(js) { r ->
+            if (g == loadGen && into.isNotEmpty()) {
+                val a = try { JSONArray(r) } catch (e: Exception) { null }
+                starts = a?.let { EpubBook.fromTop(List(it.length()) { i -> it.optInt(i, -1) }) }
+                findEntry()
+            }
             web.postDelayed({ measure(g, settle = true) }, 70)
         }
     }
@@ -1255,7 +1350,9 @@ window.__folio = (function(){
     /** Takes in what `where()` in the page says is on screen. */
     private fun see(json: String?) {
         val a = try { JSONArray(json) } catch (e: Exception) { null }
-        if (a == null || a.length() < 8) { seen = null; ribbons = emptyList(); return }
+        if (a == null || a.length() < 10) { seen = null; ribbons = emptyList(); return }
+        span = a.optInt(8, -1) to a.optInt(9, -1)
+        findEntry()
         val b = a.optJSONArray(5) ?: JSONArray()
         val on = (0 until b.length()).mapNotNull { b.optJSONArray(it) }
         seen = Seen(a.optInt(0, -1), a.optInt(1, -1), a.optInt(2), a.optInt(3, -1), a.optInt(4), on.map { it.optInt(0) }, a.optInt(6, -1), a.optInt(7))
@@ -1452,8 +1549,19 @@ window.__folio = (function(){
         postInvalidateOnAnimation()
     }
 
+    /** How far a larger page has glided on since the finger let it go. */
+    private var glideX = 0
+    private var glideY = 0
+
     override fun computeScroll() {
         if (scroller.computeScrollOffset()) {
+            if (fixed) {
+                if (size <= 1.01f) { scroller.forceFinished(true); return }
+                zoomBy(1f, 0f, 0f, (scroller.currX - glideX).toFloat(), (scroller.currY - glideY).toFloat())
+                glideX = scroller.currX; glideY = scroller.currY
+                postInvalidateOnAnimation()
+                return
+            }
             web.scrollTo(0, scroller.currY)
             postInvalidateOnAnimation()
             scheduleScrollReport()
@@ -1489,7 +1597,7 @@ window.__folio = (function(){
             val path = EpubBook.normalize(u.path ?: "")
             val anchor = u.fragment
             val i = b.spineIndexOf(path)
-            if (i < 0) return
+            if (i < 0) { listener?.onDeadLink(); return }
             abortTurn()
             linkReturn = Triple(chapter, startFrac(), place)
             listener?.onLinkJump()
@@ -1502,7 +1610,7 @@ window.__folio = (function(){
 
     /** If (x, y) is on a link, follow it; otherwise run [otherwise]. */
     private fun linkOr(x: Float, y: Float, otherwise: () -> Unit) {
-        if (!ready || book?.fixedLayout == true) { otherwise(); return }
+        if (!ready) { otherwise(); return }
         val cx = (x - web.left) / cssScale
         val cy = (y - web.top) / cssScale
         web.evaluateJavascript("__folio.linkAt($cx,$cy)") { r ->
@@ -1645,6 +1753,50 @@ window.__folio = (function(){
         step(if (forward) 1 else -1)
     }
 
+    // ---- zoom, for books of fixed layout ----
+
+    private val fixed get() = book?.fixedLayout == true
+    /** How much larger than the screen the page is shown; back to 1 with every page. */
+    private var size = 1f
+    /** A change of size or place the page is busy with, and what came in meanwhile: times, around x, y, by x, y. */
+    private var zoomBusy = false
+    private val zoomNext = floatArrayOf(1f, 0f, 0f, 0f, 0f)
+
+    /** Show the page [f] times as large around (x, y), and moved by (dx, dy); view px. */
+    private fun zoomBy(f: Float, x: Float, y: Float, dx: Float, dy: Float) {
+        if (!ready || !fixed) return
+        zoomNext[0] *= f
+        zoomNext[1] = cssX(x); zoomNext[2] = cssY(y)
+        zoomNext[3] += dx / cssScale; zoomNext[4] += dy / cssScale
+        if (!zoomBusy) sendZoom()
+    }
+
+    private fun sendZoom() {
+        val g = loadGen
+        val js = "__folio.zoomBy(" + zoomNext.joinToString(",") + ")"
+        dropZoom()
+        zoomBusy = true
+        web.evaluateJavascript(js) { r ->
+            zoomBusy = false
+            if (g != loadGen || !ready) { dropZoom(); return@evaluateJavascript }
+            size = r?.toFloatOrNull() ?: 1f
+            if (zoomNext[0] != 1f || zoomNext[3] != 0f || zoomNext[4] != 0f) sendZoom()
+        }
+    }
+
+    private fun dropZoom() { zoomNext.fill(0f); zoomNext[0] = 1f }
+
+    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        private var fx = 0f
+        private var fy = 0f
+        override fun onScaleBegin(d: ScaleGestureDetector): Boolean { fx = d.focusX; fy = d.focusY; return true }
+        override fun onScale(d: ScaleGestureDetector): Boolean {
+            if (dragMode == 4) zoomBy(d.scaleFactor, d.focusX, d.focusY, d.focusX - fx, d.focusY - fy)
+            fx = d.focusX; fy = d.focusY
+            return true
+        }
+    }).apply { isQuickScaleEnabled = false }
+
     private var closedMenu = false
 
     private val taps = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -1656,18 +1808,26 @@ window.__folio = (function(){
             closedMenu = false
             if (footerIcon.contains(e.x, e.y)) { listener?.onFooterTap(true); return true }
             if (footerTouch.contains(e.x, e.y)) { listener?.onFooterTap(false); return true }
-            val z = zone(e.x)
-            if (z != 0) linkOr(e.x, e.y) { tapTurn(z) } else linkOr(e.x, e.y) { listener?.onMenuTap() }
+            // on a page of fixed layout a double tap makes it larger, so there a tap waits for a second one
+            if (!waits(e)) act(e)
             return true
         }
+        private fun waits(e: MotionEvent) = fixed && (size > 1.01f || zone(e.x) == 0)
+        private fun act(e: MotionEvent) {
+            val z = zone(e.x)
+            if (z != 0) linkOr(e.x, e.y) { tapTurn(z) } else linkOr(e.x, e.y) { listener?.onMenuTap() }
+        }
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+            val closed = closedMenu
             closedMenu = false
+            if (!closed && !menuOpen && waits(e) && !footerIcon.contains(e.x, e.y) && !footerTouch.contains(e.x, e.y)) act(e)
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
             // the second tap of one that closed the menu
             if (closedMenu || menuOpen) { closedMenu = false; return true }
             if (footerIcon.contains(e.x, e.y) || footerTouch.contains(e.x, e.y)) return true
+            if (waits(e)) { zoomBy(if (size > 1.01f) 1f / size else 2.5f, e.x, e.y, 0f, 0f); return true }
             val z = zone(e.x)
             if (z != 0) tapTurn(z)
             return true
@@ -1691,6 +1851,17 @@ window.__folio = (function(){
         }
         if (pickGesture) return pickTouch(ev)
         taps.onTouchEvent(ev)
+        if (fixed && !menuOpen) {
+            if (ev.actionMasked == MotionEvent.ACTION_POINTER_DOWN && ready && (dragMode == 0 || dragMode == 3 || dragMode == 5)) dragMode = 4
+            pinch.onTouchEvent(ev)
+            // one finger left of the two: it goes on moving the page
+            if (ev.actionMasked == MotionEvent.ACTION_POINTER_UP && dragMode == 4 && ev.pointerCount == 2) {
+                val left = 1 - ev.actionIndex
+                dragMode = 5
+                lastX = ev.getX(left); lastY = ev.getY(left)
+                velocity?.clear()
+            }
+        }
         if (velocity == null) velocity = VelocityTracker.obtain()
         velocity!!.addMovement(ev)
         when (ev.actionMasked) {
@@ -1707,10 +1878,12 @@ window.__folio = (function(){
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - downX
                 val dy = ev.y - downY
+                val fromX = lastX
                 lastX = ev.x
                 if (abs(dx) > touchSlop || abs(dy) > touchSlop || ev.pointerCount > 1) removeCallbacks(holdTask)
                 if (dragMode == 0 && !menuOpen && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                     dragMode = when {
+                        size > 1.01f -> 5
                         cfg.scroll -> if (abs(dy) >= abs(dx)) 2 else 3
                         abs(dx) > abs(dy) * 0.6f -> beginDragTurn(dx)
                         else -> 3
@@ -1727,6 +1900,7 @@ window.__folio = (function(){
                         else if ((px > 0 && pullFromEnd) || (px < 0 && pullFromStart)) overPull += px
                         scheduleScrollReport()
                     }
+                    5 -> zoomBy(1f, ev.x, ev.y, ev.x - fromX, ev.y - lastY)
                 }
                 lastY = ev.y
             }
@@ -1747,6 +1921,12 @@ window.__folio = (function(){
                             postInvalidateOnAnimation()
                         }
                         scheduleScrollReport()
+                    }
+                    5 -> if (size > 1.01f && hypot(vx, vy) > dp(200f)) {
+                        glideX = 0; glideY = 0
+                        val far = (max(width, height) * size).roundToInt()
+                        scroller.fling(0, 0, vx.roundToInt(), vy.roundToInt(), -far, far, -far, far)
+                        postInvalidateOnAnimation()
                     }
                 }
                 velocity?.recycle()
@@ -1909,7 +2089,7 @@ window.__folio = (function(){
         if (foot != null && footPaint.measureText(foot.lead + trail) + dp(24f) + shift > width - insetL - insetR - 2 * pad) trail = ""
         c.drawText(trail, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
         val room = width - insetL - insetR - 2 * pad - footPaint.measureText(trail) - dp(24f) - shift
-        val title = old?.first ?: foot?.lead ?: b.chapterTitle(chapter) ?: b.title
+        val title = old?.first ?: foot?.lead ?: entry?.title ?: b.title
         lastFoot = title to trail
         footPaint.textAlign = if (rtlUi) Paint.Align.RIGHT else Paint.Align.LEFT
         val label = TextUtils.ellipsize(title, android.text.TextPaint(footPaint), room, TextUtils.TruncateAt.END).toString()
@@ -1959,7 +2139,7 @@ window.__folio = (function(){
     fun countPages(chapters: List<Int>) {
         countGen++
         countQueue = chapters
-        if (chapters.isEmpty() || web.width == 0) return
+        if (chapters.isEmpty() || web.width == 0 || gone) return
         val w = counter ?: makeCounter().also { counter = it; addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); placeChildren() }
         w.settings.textZoom = cfg.zoom
         countNext()
@@ -1970,7 +2150,7 @@ window.__folio = (function(){
         countQueue = emptyList()
         val w = counter ?: return
         counter = null
-        w.stopLoading()
+        if (!gone) w.stopLoading()
         w.webViewClient = WebViewClient()
         removeView(w)
         w.destroy()
@@ -1997,6 +2177,8 @@ window.__folio = (function(){
         webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? = serve(request.url)
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = true
+            // both pages are drawn by the same process
+            override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = lost()
             override fun onPageFinished(view: WebView, url: String) {
                 val g = countGen
                 val i = countQueue.firstOrNull() ?: return

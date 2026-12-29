@@ -57,6 +57,30 @@ object Sizes {
         false
     }
 
+    /**
+     * Fills [w] and [h] with what [read] says of each page. A damaged page doesn't keep the others
+     * from being read: it takes the size of the page before it (or of the first good one). Throws
+     * only when no page can be read at all.
+     */
+    fun read(w: FloatArray, h: FloatArray, read: (Int) -> Pair<Int, Int>) {
+        var good = -1
+        var wrong: Exception? = null
+        for (i in w.indices) {
+            try {
+                val (pw, ph) = read(i)
+                w[i] = max(1, pw).toFloat()
+                h[i] = max(1, ph).toFloat()
+                if (good < 0) for (k in 0 until i) { w[k] = w[i]; h[k] = h[i] }
+                good = i
+            } catch (e: Exception) {
+                if (wrong == null) Log.w("Sizes", "page $i can't be read", e)
+                wrong = e
+                if (good >= 0) { w[i] = w[good]; h[i] = h[good] }
+            }
+        }
+        if (good < 0) wrong?.let { throw it }
+    }
+
     fun save(to: File, pdf: File, w: FloatArray, h: FloatArray) {
         val tmp = File(to.path + ".tmp")
         try {
@@ -84,8 +108,14 @@ class PdfDoc private constructor(
 ) {
     val pageCount: Int get() = pw.size
 
+    /** The book is being closed: what is read from it now may be incomplete. */
     @Volatile
-    private var closing = false
+    var closed = false
+        private set
+
+    /** Render thread only: a task of [keep] is running, which is finished also while the book closes. */
+    private var keeping = false
+    private val closing get() = closed && !keeping
 
     /** The copy of the file to read text from ([PlainPdf]), being made; null once it is in use, or not needed. */
     private var plain: FutureTask<File?>? = null
@@ -138,7 +168,8 @@ class PdfDoc private constructor(
         fun letters(r: PdfRenderer): Int {
             val n = r.pageCount
             return (0..5).map { it * (n - 1) / 5 }.distinct().sumOf { i ->
-                r.openPage(i).use { pg -> pg.textContents.sumOf { t -> t.text?.count { it.isLetterOrDigit() } ?: 0 } }
+                // a damaged page has none
+                try { r.openPage(i).use { pg -> pg.textContents.sumOf { t -> t.text?.count { it.isLetterOrDigit() } ?: 0 } } } catch (e: IllegalStateException) { 0 }
             }
         }
 
@@ -154,20 +185,16 @@ class PdfDoc private constructor(
             val main = Handler(Looper.getMainLooper())
             ex.execute {
                 var pfd: ParcelFileDescriptor? = null
+                var opened: PdfRenderer? = null
                 try {
                     pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
-                    val r = renderer(pfd, password)
+                    val r = renderer(pfd, password).also { opened = it }
                     val n = r.pageCount
                     val w = FloatArray(n)
                     val h = FloatArray(n)
                     // the engine reads a page whole to tell its size, which takes seconds in a long book: once is enough
                     if (!Sizes.load(sizes, file, w, h)) {
-                        for (i in 0 until n) {
-                            r.openPage(i).use { pg ->
-                                w[i] = max(1, pg.width).toFloat()
-                                h[i] = max(1, pg.height).toFloat()
-                            }
-                        }
+                        Sizes.read(w, h) { i -> r.openPage(i).use { pg -> pg.width to pg.height } }
                         Sizes.save(sizes, file, w, h)
                     }
                     val d = PdfDoc(ex, pfd, r, w, h)
@@ -183,6 +210,7 @@ class PdfDoc private constructor(
                     main.post { cb(Result.failure(PasswordException(password != null))) }
                 } catch (e: Throwable) {
                     Log.w(TAG, "open failed", e)
+                    try { opened?.close() } catch (_: Exception) {}
                     try { pfd?.close() } catch (_: Exception) {}
                     ex.shutdown()
                     main.post { cb(Result.failure(e)) }
@@ -193,11 +221,25 @@ class PdfDoc private constructor(
 
     /** Queue work on the render thread. Silently dropped once the document is closing. */
     fun submit(task: () -> Unit) {
-        if (closing) return
+        if (closed) return
         try {
-            executor.execute { if (!closing) task() }
+            executor.execute { if (!closed) task() }
         } catch (_: Exception) {
         }
+    }
+
+    /**
+     * Like [submit], for work that must not be lost (a highlight being saved): it is finished also
+     * when the book is closed meanwhile. False when the book is closed already.
+     */
+    fun keep(task: () -> Unit): Boolean = try {
+        executor.execute {
+            keeping = true
+            try { task() } finally { keeping = false }
+        }
+        true
+    } catch (_: Exception) {
+        false
     }
 
     /**
@@ -468,7 +510,11 @@ class PdfDoc private constructor(
         return try {
             for (i in pages) {
                 if (closing || sb.length > 12000) break
-                on(i) { pg -> pg.textContents.forEach { sb.append(it.text ?: "").append(' ') } }
+                try {
+                    on(i) { pg -> pg.textContents.forEach { sb.append(it.text ?: "").append(' ') } }
+                } catch (e: IllegalStateException) {
+                    Log.w(TAG, "no text sample from p=$i", e) // a damaged page
+                }
             }
             sb.toString()
         } catch (e: Throwable) {
@@ -577,12 +623,9 @@ class PdfDoc private constructor(
         return if (render(bmp, page, m)) bmp else null
     }
 
-    /** The book is being closed: what is read from it now may be incomplete. */
-    val closed get() = closing
-
     /** From any other thread: run [task] on the render thread and wait for what it gives (null once closing). */
     fun <T> call(task: () -> T): T? = try {
-        executor.submit(java.util.concurrent.Callable { if (closing) null else task() }).get()
+        executor.submit(java.util.concurrent.Callable { if (closed) null else task() }).get()
     } catch (e: Exception) {
         null
     }
@@ -611,8 +654,8 @@ class PdfDoc private constructor(
     }
 
     fun close() {
-        if (closing) return
-        closing = true
+        if (closed) return
+        closed = true
         try {
             executor.execute {
                 letGo()

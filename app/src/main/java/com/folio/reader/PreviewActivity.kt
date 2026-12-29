@@ -3,6 +3,7 @@ package com.folio.reader
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -49,6 +50,7 @@ class PreviewActivity : Activity() {
 
     companion object {
         private const val REQ_SAVE = 11
+        private const val STATE_PLACE = "place"
 
         fun intentFor(ctx: Context, src: Intent): Intent =
             Intent(Intent.ACTION_VIEW).setClass(ctx, PreviewActivity::class.java)
@@ -87,6 +89,9 @@ class PreviewActivity : Activity() {
     private var closing = false
     private var topInset = 0
     private var pages: PreviewPagesView? = null
+    private var coverView: ImageView? = null
+    /** Where the pages were before the phone made this screen anew. */
+    private var place: FloatArray? = null
     /** Copy / Translate / Ask / More for words picked on a page. */
     private var pickCard: View? = null
     private val picked by lazy {
@@ -103,11 +108,32 @@ class PreviewActivity : Activity() {
         c = CalmColors(night)
         window.setDecorFitsSystemWindows(false)
         window.isNavigationBarContrastEnforced = false
-        buildUi()
+        place = savedInstanceState?.getFloatArray(STATE_PLACE)
+        buildUi(again = savedInstanceState != null)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             if (pages?.hasPick() == true) pages?.clearPick() else close()
         }
         load()
+    }
+
+    /** The preview is made anew when the phone goes dark, say: it comes back to the same place. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        (pages?.place() ?: place)?.let { outState.putFloatArray(STATE_PLACE, it) }
+    }
+
+    /** Folded, unfolded or turned: the sheet takes its new size and the pages stay where they are. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::pageHost.isInitialized) return
+        pages?.clearPick()
+        pageHost.layoutParams = pageHost.layoutParams.apply { height = pageBoxHeight() }
+        coverView?.maxHeight = pageBoxHeight()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) pages?.trim()
     }
 
     override fun onDestroy() {
@@ -123,7 +149,7 @@ class PreviewActivity : Activity() {
     // Layout
     // =====================================================================
 
-    private fun buildUi() {
+    private fun buildUi(again: Boolean) {
         root = FrameLayout(this)
         scrim = View(this).apply {
             setBackgroundColor(Color.argb(92, 0, 0, 0))
@@ -202,6 +228,7 @@ class PreviewActivity : Activity() {
             insets
         }
 
+        if (again) return
         // slide up over the other app
         sheet.translationY = resources.displayMetrics.heightPixels.toFloat()
         sheet.post {
@@ -389,6 +416,7 @@ class PreviewActivity : Activity() {
             pdf = l.pdf
             pageHost.clipToOutline = true
             val v = PreviewPagesView(this, l.pdf, c)
+            v.start = place
             // press and hold a word to pick it, as in the reader: Copy, Translate, Ask, More
             v.onPick = { text, anchor -> onPick(v, text, anchor) }
             pages = v
@@ -404,6 +432,7 @@ class PreviewActivity : Activity() {
                 clipToOutline = true
                 soften(c, 3f)
             }
+            coverView = iv
             pageHost.addView(iv, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         } else {
             // locked, no cover, or not readable: a badge and a line of text

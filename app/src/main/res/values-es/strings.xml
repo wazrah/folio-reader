@@ -292,6 +292,14 @@
     <string name="save">Guardar</string>
     <string name="chapter_broken">No se puede leer este capítulo</string>
     <string name="chapter_broken_body">Esta parte del archivo del libro falta o está dañada. Pasa la página para seguir con el capítulo siguiente.</string>
+    <string name="page_broken">No se puede mostrar esta página</string>
+    <string name="notes_not_saved">El cambio no se guardó</string>
+    <string name="notes_not_saved_body">Puede que el almacenamiento del teléfono esté lleno. Libera espacio y vuelve a hacer el cambio.</string>
+    <string name="link_outside">Este enlace lleva a una parte del archivo que no está entre las páginas del libro</string>
+    <string name="reader_stopped">Folio tuvo que dejar de mostrar este libro</string>
+    <string name="reader_stopped_body">El teléfono se queda sin memoria una y otra vez en este capítulo. Cierra otras aplicaciones y vuelve a abrir el libro.</string>
+    <string name="text_stopped">La vista de texto se detuvo</string>
+    <string name="text_stopped_body">El teléfono se queda sin memoria una y otra vez, así que aquí están las páginas impresas. Cierra otras aplicaciones antes de volver a activar el texto.</string>
     <!-- quick preview ("Open with" from another app) -->
     <string name="preview_open">Abrir</string>
     <string name="preview_more">Más opciones</string>

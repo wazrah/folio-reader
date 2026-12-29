@@ -63,7 +63,8 @@ phone.
   storage won't keep a password, Folio tells you and leaves the switch off.
 
 ### EPUB books
-- EPUB 2 and 3, reflowable and fixed-layout.
+- EPUB 2 and 3, reflowable and fixed-layout (pinch or double tap to zoom).
+- Older books in other encodings, such as windows-1256 for Arabic, read as they should.
 - Text size; Publisher, Serif or Sans fonts; line spacing; margins.
 - Pages or scroll, and two columns like an open book when unfolded.
 - The same page curl, a table of contents, and footnote links with "back to where I was".

@@ -7,6 +7,7 @@ import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
@@ -35,6 +36,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         const val EXTRA_ID = "book_id"
         /** The text sizes the A- / A+ buttons step through, in percent (Settings uses them too). */
         val ZOOMS = intArrayOf(70, 80, 90, 100, 110, 120, 135, 150, 170, 200)
+        /** When what draws the pages last went away while a book was being read, and in which book. */
+        private var goneAt = 0L
+        private var goneFrom = ""
     }
 
     private val io = Executors.newSingleThreadExecutor()
@@ -144,12 +148,14 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         if (!book.named) {
             // the book's own title and author, unless the reader has renamed it
             if (b.title.isNotBlank() && book.title != b.title) book.title = b.title
-            if (book.author == null) book.author = b.author
+            if (b.author != null) book.author = b.author
         }
         Library.save(this, book)
         topBar?.let { buildChrome() } // refresh title
         epub.open(b, book.page, book.pageOffset, book.place)
         makeThumb(b)
+        // where the entries of the contents begin, chapter by chapter, for the title over the slider
+        for (i in b.chaptersToSearch()) io.execute { if (doc === b) b.findStarts(i) }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -160,11 +166,14 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
+        if (renew) { renew = false; recreate(); return }
         if (::epub.isInitialized) epub.onResume()
     }
 
     override fun onPause() {
         super.onPause()
+        inFront = false
         if (::epub.isInitialized) epub.onPause()
         savePosition()
     }
@@ -226,7 +235,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         book.pageOffset = startFrac
         book.place = place
         book.progressValue = progress
-        book.chapterTitle = b.chapterTitle(chapter)
+        book.chapterTitle = epub.entry?.title
         book.lastOpenedAt = System.currentTimeMillis()
         Library.save(this, book)
         updateLabels()
@@ -243,6 +252,31 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
                 try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: Exception) {}
             }
             .show()
+    }
+
+    override fun onDeadLink() = notice(getString(R.string.link_outside), ok = false)
+
+    /** Set while Folio wasn't in front: the book is opened anew when it comes back. */
+    private var renew = false
+    private var inFront = false
+
+    /**
+     * Android took away what draws the pages, most often to free memory while another app is in
+     * front. The book opens again at the same words. If that keeps happening on the same
+     * chapter, say so instead of trying for ever.
+     */
+    override fun onGone() {
+        if (isDestroyed || isFinishing) return
+        if (!inFront) { renew = true; return }
+        val now = SystemClock.elapsedRealtime()
+        if (goneFrom == book.id && now - goneAt < 20_000) {
+            goneAt = 0L
+            failed(getString(R.string.reader_stopped), getString(R.string.reader_stopped_body))
+            return
+        }
+        goneAt = now
+        goneFrom = book.id
+        recreate()
     }
 
     override fun onLinkJump() {
@@ -271,14 +305,16 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         PickedText.remove(root, card)
     }
 
-    private fun notice(title: String) {
-        Notice.show(root, c, title, null, true, top = true, offsetPx = insetT + if (menuShown) (topBar?.height?.takeIf { it > 0 } ?: dp(68)) + dp(8) else 0)
+    private fun notice(title: String, ok: Boolean = true) {
+        Notice.show(root, c, title, null, ok, top = true, offsetPx = insetT + if (menuShown) (topBar?.height?.takeIf { it > 0 } ?: dp(68)) + dp(8) else 0)
     }
 
-    override fun onFailed(message: String) {
+    override fun onFailed(message: String) = failed(getString(R.string.cant_open_book), message)
+
+    private fun failed(title: String, message: String) {
         CalmDialog(this, c)
             .badge(LineIcon.Kind.INFO)
-            .title(getString(R.string.cant_open_book))
+            .title(title)
             .message(message)
             .actions(null, primary = getString(R.string.back_to_library), primaryIcon = null) { finish() }
             .apply { dialog.setOnCancelListener { finish() } }
@@ -340,7 +376,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private fun updateLabels() {
         val b = doc ?: return
-        val title = b.chapterTitle(curChapter) ?: getString(R.string.chapter_n, curChapter + 1)
+        val title = epub.entry?.title ?: getString(R.string.chapter_n, curChapter + 1)
         val pct = getString(R.string.percent, (progress * 100).roundToInt())
         chapterLabel?.text = title
         pctLabel?.text = pct
@@ -406,8 +442,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 if (!fromUser) return
                 val b = doc ?: return
-                val (ch, _) = b.locate(p / 1000f)
-                chapterLabel?.text = b.chapterTitle(ch) ?: getString(R.string.chapter_n, ch + 1)
+                val (ch, f) = b.locate(p / 1000f)
+                chapterLabel?.text = b.titleAt(ch, f) ?: getString(R.string.chapter_n, ch + 1)
                 pctLabel?.text = getString(R.string.percent, p / 10)
             }
             override fun onStartTrackingTouch(s: SeekBar) { seekTracking = true }
@@ -581,7 +617,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
                         val spots = Find.spots(f, text, key, BookSearch.MAX - total)
                         val hits = spots.mapIndexed { k, sp ->
                             val p = Find.passage(text, sp)
-                            Hit(i, k, spots.size, sp.at / f.text.length.coerceAtLeast(1).toFloat(), p[0], p[1], p[2])
+                            Hit(i, k, spots.size, sp.at / f.text.length.coerceAtLeast(1).toFloat(), p[0], p[1], p[2], start = sp.start, end = sp.end)
                         }
                         total += hits.size
                         job.add(hits, i + 1, n)
@@ -594,7 +630,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             chapter(0)
         }
 
-        override fun place(h: Hit): String = doc?.chapterTitle(h.at) ?: getString(R.string.chapter_n, h.at + 1)
+        override fun place(h: Hit): String = doc?.titleOf(h.at, h.start) ?: getString(R.string.chapter_n, h.at + 1)
 
         override fun show(h: Hit, all: List<Hit>, key: String) {
             if (menuShown) setMenu(false)
@@ -614,13 +650,15 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         val b = doc ?: return
         val dlg = CalmDialog(this, c, sheet = true).label(getString(R.string.contents))
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val entries = b.toc.ifEmpty {
+        // (contents that lead to none of the book's chapters are of no use)
+        val entries = b.toc.takeIf { l -> l.any { b.spineIndexOf(it.path) >= 0 } } ?: run {
             b.spine.mapIndexed { i, s -> EpubBook.TocEntry(getString(R.string.section_n, i + 1), s.path, null, 0) }
         }
+        val current = epub.entry
         val currentPath = b.spine.getOrNull(curChapter)?.path
         var currentRow: View? = null
         for (e in entries) {
-            val here = e.path == currentPath
+            val here = if (entries === b.toc) e === current else e.path == currentPath
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

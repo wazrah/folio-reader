@@ -85,9 +85,9 @@ class FlowNote(val mark: String, val block: FlowBlock) {
     var length = 0
 }
 
-/** A paragraph, heading, table row, line of a table of contents, caption or picture of the flowing text. */
+/** A paragraph, heading, table row, line of a table of contents, caption, picture or program listing of the flowing text. */
 class FlowBlock(val kind: Kind, val page: Int) {
-    enum class Kind { TEXT, HEAD, ROW, CONTENTS, CELL, CAPTION, PICTURE }
+    enum class Kind { TEXT, HEAD, ROW, CONTENTS, CELL, CAPTION, PICTURE, CODE }
 
     val text = StringBuilder()
     /**
@@ -121,6 +121,11 @@ class FlowBlock(val kind: Kind, val page: Int) {
     /** A line of a table of contents: how far it is set in, in letter heights. */
     var level = 0f
 
+    /** The printed lines of a listing: pairs of where one begins in [text] and how many letters it is set in. */
+    val rows = ArrayList<Int>()
+    /** Wider gaps in the lines of a listing: pairs of a position in [text] and how many letters of room go before it. */
+    val gaps = ArrayList<Int>()
+
     fun add(s: String, page: Int, ch: Int) {
         if (s.isEmpty()) return
         runs += text.length; runs += page; runs += ch
@@ -129,7 +134,7 @@ class FlowBlock(val kind: Kind, val page: Int) {
 
     fun copyOf(k: Kind = kind): FlowBlock = FlowBlock(k, page).also {
         it.text.append(text); it.runs += runs; it.box = box; it.size = size
-        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.pair = pair; it.table = table; it.under = under; it.cut = cut
+        it.fresh = fresh; it.indents = indents; it.room = room; it.level = level; it.set = set; it.across = across; it.pair = pair; it.table = table; it.under = under; it.cut = cut; it.rows += rows; it.gaps += gaps
     }
 }
 
@@ -179,6 +184,9 @@ class PdfFlow(private val pages: PdfPages) {
         private const val TAILS = "\u062C\u062D\u062E\u0686\u0639\u063A\u064A\u06CC\u0649\u0626\u0646\u0642\u0644\u0635\u0636\u0633\u0634\u0645\u0625"
         private const val SHORT_TAILS = "\u0648\u0624\u0631\u0632\u0698\u060C\u061B"
         private const val DEEP = "gjpqy,;()[]{}|Q"
+        /** Signs that programs are full of and prose has hardly any. */
+        private val CODE_SIGNS = Regex("[{}=<>_;#\\\\]|//|\\w\\(|\\w\\[|\\)\\)|->|::|^\\s*[-$%]\\s?\\w+ ")
+        private const val UNLIKE = -1f
     }
 
     val count = max(1, (pages.count + SECTION / 2) / SECTION)
@@ -196,7 +204,39 @@ class PdfFlow(private val pages: PdfPages) {
     /** The lines of a page with those in one box taken apart ([apart]). */
     private val partCache = Lru<List<PdfLine>>(80)
 
-    private fun lines(p: Int) = lineCache.getOrPut(p) { pages.lines(p) }
+    private fun lines(p: Int) = lineCache.getOrPut(p) { pages.lines(p).flatMap { untie(p, it) } }
+
+    /**
+     * The engine sometimes runs two lines into one, such as a label in a drawing and the caption
+     * under it. Where the pieces of [x] stand clear above one another, each height is a line of its own.
+     */
+    private fun untie(p: Int, x: PdfLine): List<PdfLine> {
+        if (x.rects.size < 2 || x.text.none { it.isWhitespace() }) return listOf(x)
+        val levels = ArrayList<FloatArray>() // top and bottom
+        var high = 0f
+        for (r in x.rects.sortedBy { it[1] }) {
+            high = max(high, r[3] - r[1])
+            val q = levels.lastOrNull()
+            if (q != null && r[1] < q[1] + high * 0.6f) q[1] = max(q[1], r[3]) else levels += floatArrayOf(r[1], r[3])
+        }
+        if (levels.size < 2) return listOf(x)
+        val t = x.text
+        val words = t.indices.filter { !t[it].isWhitespace() && (it == 0 || t[it - 1].isWhitespace()) }
+        val at = pages.boxes(p, words.map { x.start + it }).map { b ->
+            val mid = ((b ?: return listOf(x))[1] + b[3]) / 2
+            levels.indices.minBy { abs((levels[it][0] + levels[it][1]) / 2 - mid) }
+        }
+        val out = ArrayList<PdfLine>()
+        var from = 0
+        for (i in 1..words.size) {
+            if (i < words.size && at[i] == at[from]) continue
+            val q = levels[at[from]]
+            val end = if (i < words.size) words[i] else t.length
+            out += PdfLine.of(t.substring(words[from], end).trimEnd(), x.start + words[from], x.rects.filter { (it[1] + it[3]) / 2 in q[0]..q[1] }) ?: return listOf(x)
+            from = i
+        }
+        return out
+    }
 
     // =====================================================================
     // Sections
@@ -280,7 +320,7 @@ class PdfFlow(private val pages: PdfPages) {
 
     /** Whether the last paragraph of [before] runs on into the first one of [here], the next page. */
     private fun continues(before: List<FlowBlock>, here: List<FlowBlock>): Boolean {
-        val b = here.firstOrNull { it.kind != FlowBlock.Kind.PICTURE && it.kind != FlowBlock.Kind.CAPTION } ?: return false
+        val b = here.filterIndexed { i, _ -> stays(here, i) }.firstOrNull() ?: return false
         if (b.kind != FlowBlock.Kind.TEXT || BULLET.matches(b.text)) return false
         val a = unfinished(before, b) ?: return false
         val ended = SENTENCE_END.containsMatchIn(a.text)
@@ -289,9 +329,16 @@ class PdfFlow(private val pages: PdfPages) {
         return !ended || b.indents
     }
 
+    /** Block [i] is part of the text's own order, not a figure (or a listing with a caption) the text runs around. */
+    private fun stays(l: List<FlowBlock>, i: Int) = when (l[i].kind) {
+        FlowBlock.Kind.PICTURE, FlowBlock.Kind.CAPTION -> false
+        FlowBlock.Kind.CODE -> l.getOrNull(i + 1)?.kind != FlowBlock.Kind.CAPTION
+        else -> true
+    }
+
     /** The paragraph of [before] that [b], the first of the next page, could go on with: the last one, footnotes aside. */
     private fun unfinished(before: List<FlowBlock>, b: FlowBlock): FlowBlock? {
-        val last = before.lastOrNull { it.kind != FlowBlock.Kind.PICTURE && it.kind != FlowBlock.Kind.CAPTION } ?: return null
+        val last = before.filterIndexed { i, _ -> stays(before, i) }.lastOrNull() ?: return null
         if (last.kind == FlowBlock.Kind.TEXT && alike(last.size, b.size)) return last
         if (!b.text.first().isLowerCase()) return null
         return before.lastOrNull { it.kind == FlowBlock.Kind.TEXT && alike(it.size, b.size) }?.takeIf { !SENTENCE_END.containsMatchIn(it.text) }
@@ -328,8 +375,12 @@ class PdfFlow(private val pages: PdfPages) {
         val look = look(p)
         val all = partCache.getOrPut(p) { parts(p, look.size) }
         val pictures = if (withPictures) pages.pictures(p, all).let { l -> l.map { f -> if (PictureFinder.isTable(f)) whole(f, all.filter { x -> l.none { it !== f && inside(x, it) } }, look.size, h) else f } } else emptyList()
+        // a listing may have rules around it and pass for a table; one inside a larger figure is part of that
+        val code = listings(p).filter { c -> pictures.none { f -> f[0] <= c.box[0] + 2 && f[1] <= c.box[1] + 2 && f[2] >= c.box[2] - 2 && f[3] >= c.box[3] - 2 } }
+        val figures = pictures.filter { f -> code.none { c -> meet(f, c.box) > (f[2] - f[0]) * (f[3] - f[1]) * 0.4f } }
+        val listed = code.flatMapTo(HashSet()) { c -> c.lines.map { it.start } }
         val held = body(p).mapTo(HashSet()) { it.start }
-        val kept = rightFirst(all.filter { it.start in held }.filter { x -> pictures.none { inside(x, it) } }, look.size)
+        val kept = rightFirst(all.filter { it.start in held }.filter { x -> x.start !in listed && figures.none { inside(x, it) } }, look.size)
         var rows = ArrayList<Row>()
         for (x in kept) {
             val rtl = TextDir.first(x.text) == true
@@ -358,10 +409,10 @@ class PdfFlow(private val pages: PdfPages) {
             val rest = rows.filter { it.text.length >= 12 }.map { it.size }.sorted()
             if (rest.size >= 5) size = max(size, rest[rest.size / 2])
         }
-        val out = paragraphs(p, rows, w, Look(size, look.tight))
+        val out = paragraphs(p, rows, w, Look(size, look.tight), figures + code.map { it.box })
         // notes whose number wasn't found in the text open from the end of the page's last paragraph
         if (notes.list.any { it.at < 0 }) out.lastOrNull { it.kind == FlowBlock.Kind.TEXT }?.let { notes.end = last(it) }
-        if (pictures.isNotEmpty()) place(out, pictures, p, h, look, all.isEmpty())
+        if (figures.isNotEmpty() || code.isNotEmpty()) place(out, figures, code, p, h, look, all.isEmpty())
         return out
     }
 
@@ -385,9 +436,98 @@ class PdfFlow(private val pages: PdfPages) {
         return out
     }
 
+    /** How much of [a] and [b] is the same place. */
+    private fun meet(a: FloatArray, b: FloatArray) = max(0f, min(a[2], b[2]) - max(a[0], b[0])) * max(0f, min(a[3], b[3]) - max(a[1], b[1]))
+
     private fun inside(x: PdfLine, f: FloatArray): Boolean {
         val cx = (x.l + x.r) / 2; val cy = (x.t + x.b) / 2
         return cx > f[0] && cx < f[2] && cy > f[1] && cy < f[3]
+    }
+
+    // ---- program listings ----
+
+    /** A listing: its box, its lines, and the block that shows it. */
+    private class Listing(val box: FloatArray, val lines: Set<PdfLine>, val block: FlowBlock)
+    private val codeCache = Lru<List<Listing>>(160)
+
+    /**
+     * The program listings of page [p]: lines one under another whose letters all have the same
+     * width, with the signs programs are full of. Their line breaks and columns are kept, as
+     * laid out like prose (or taken for a table) they can't be read.
+     */
+    private fun listings(p: Int): List<Listing> = codeCache.getOrPut(p) {
+        val all = lines(p)
+        val signs = all.map { CODE_SIGNS.containsMatchIn(it.text) && TextDir.first(it.text) != true }
+        if (signs.count { it } < 2) return@getOrPut emptyList()
+        // only lines near such signs are measured: asking for the places of letters takes time
+        val widths = all.indices.map { i -> if ((max(0, i - 2)..min(all.lastIndex, i + 2)).any { signs[it] }) pitch(p, all[i]) else UNLIKE }
+        val out = ArrayList<Listing>()
+        var i = 0
+        while (i < all.size) {
+            val own = widths[i]
+            if (own <= 0f) { i++; continue }
+            fun like(k: Int) = widths[k] > 0f && abs(widths[k] - own) < own * 0.09f
+            // a line too short to tell ("}") goes with those around it
+            fun near(a: PdfLine, b: PdfLine): Boolean {
+                val h = max(own * 1.7f, a.b - a.t)
+                return b.t > a.t - h * 0.5f && b.t - a.b < h * 2.2f && b.l < a.r + own * 40 && b.r > a.l - own * 40
+            }
+            var from = i
+            while (from > 0 && widths[from - 1] == 0f && near(all[from - 1], all[from])) from--
+            var to = i
+            while (to < all.lastIndex && (like(to + 1) || widths[to + 1] == 0f) && near(all[to], all[to + 1])) to++
+            // (one line may measure a little off, where the engine gives whole points; not every other one)
+            val pitch = (from..to).filter { like(it) }.map { widths[it] }.sorted().let { it[it.size / 2] }
+            val sure = (from..to).count { widths[it] > 0f && abs(widths[it] - pitch) < pitch * 0.05f }
+            // (pieces beside each other, as formulas come in, are one line)
+            val rows = 1 + (from + 1..to).count { all[it].t > all[it - 1].b - (all[it - 1].b - all[it - 1].t) * 0.5f }
+            if (rows >= 3 && sure >= 2 && (from..to).count { signs[it] } >= (to - from + 1) * 0.4f) {
+                listing(p, all.subList(from, to + 1), pitch)?.let { out += it }
+            }
+            i = to + 1
+        }
+        out
+    }
+
+    /** The room each letter of [x] takes if that is the same for all of them; 0 when it has too few letters to tell, [UNLIKE] when it isn't. */
+    private fun pitch(p: Int, x: PdfLine): Float {
+        val words = Regex("\\S{4,}").findAll(x.text).map { it.range }.sortedByDescending { it.last - it.first }.take(4).toList()
+        if (words.isEmpty()) return if (x.text.length <= 12) 0f else UNLIKE
+        // the middles of letters: what they cover differs, the middle hardly
+        val at = pages.boxes(p, words.flatMap { listOf(it.first, (it.first + it.last) / 2, it.last) }.map { x.start + it }).map { b -> b?.let { (it[0] + it[2]) / 2 } ?: return UNLIKE }
+        val each = words.indices.map { (at[it * 3 + 2] - at[it * 3]) / (words[it].last - words[it].first) }
+        val own = each[0]
+        if (own <= 0f) return UNLIKE
+        for (i in words.indices) {
+            val w = words[i]
+            val half = at[i * 3] + own * ((w.first + w.last) / 2 - w.first)
+            if (abs(at[i * 3 + 1] - half) > own * 0.3f || abs(each[i] - own) * (w.last - w.first) > own * 0.3f) return UNLIKE
+        }
+        // letters of one width are about 0.6 of the size of the type
+        return if (own > (x.b - x.t) * 0.35f && own < (x.b - x.t) * 1.6f) own else UNLIKE
+    }
+
+    private fun listing(p: Int, lines: List<PdfLine>, pitch: Float): Listing? {
+        val words = lines.map { x -> x.text.indices.filter { !x.text[it].isWhitespace() && (it == 0 || x.text[it - 1].isWhitespace()) } }
+        val at = lines.indices.map { i -> pages.boxes(p, words[i].map { lines[i].start + it }).map { b -> b?.let { (it[0] + it[2]) / 2 } ?: return null } }
+        val left = at.minOf { l -> l.min() }
+        val b = FlowBlock(FlowBlock.Kind.CODE, p)
+        b.box = floatArrayOf(lines.minOf { it.l }, lines.minOf { it.t }, lines.maxOf { it.r }, lines.maxOf { it.b })
+        b.size = pitch / 0.6f
+        var column = 0
+        for ((i, x) in lines.withIndex()) {
+            val same = i > 0 && min(x.b, lines[i - 1].b) - max(x.t, lines[i - 1].t) > (x.b - x.t) * 0.5f && at[i][0] > at[i - 1].last()
+            for ((k, w) in words[i].withIndex()) {
+                val here = Math.round((at[i][k] - left) / pitch)
+                if (b.text.isNotEmpty()) { b.runs += b.text.length; b.runs += p; b.runs += max(0, x.start + w - 1); b.text.append(' ') }
+                if (k == 0 && !same) { b.rows += b.text.length; b.rows += here }
+                else if (here > column + 1) { b.gaps += b.text.length; b.gaps += here - column - 1 }
+                val end = words[i].getOrNull(k + 1)?.let { x.text.substring(0, it).trimEnd().length } ?: x.text.length
+                b.add(clean(x.text.substring(w, end)), p, x.start + w)
+                column = here + end - w
+            }
+        }
+        return Listing(b.box, lines.toHashSet(), b)
     }
 
     // ---- footnotes ----
@@ -826,7 +966,7 @@ class PdfFlow(private val pages: PdfPages) {
         return min(n, 14) * 0.5f + 0.6f < room
     }
 
-    private fun paragraphs(p: Int, rows: List<Row>, w: Float, look: Look): ArrayList<FlowBlock> {
+    private fun paragraphs(p: Int, rows: List<Row>, w: Float, look: Look, figures: List<FloatArray>): ArrayList<FlowBlock> {
         val out = ArrayList<FlowBlock>()
         if (rows.isEmpty()) return out
         val body = look.size
@@ -871,6 +1011,9 @@ class PdfFlow(private val pages: PdfPages) {
         val many = rows.count { contents(it.text, false) } >= 3
         val listed = rows.filter { contents(it.text, many) }
         val edge = listed.minOfOrNull { it.s } ?: 0f
+
+        // the first line of a caption, right under its figure, never goes on with the text before it
+        fun caption(x: Row) = CAPTION.matches(x.text) && figures.any { f -> x.line.l < f[2] && x.line.r > f[0] && x.line.t > f[3] - body && x.line.t < f[3] + body * 3.5f }
 
         var prev: Row? = null
         var open: FlowBlock? = null // the paragraph the last line went into
@@ -984,7 +1127,7 @@ class PdfFlow(private val pages: PdfPages) {
             var join = false
             var tightJoin = false
             var into: FlowBlock? = null
-            if (q != null && !row && q.line.gap <= q.size * 2.5f && !BULLET.matches(x.text)) {
+            if (q != null && !row && q.line.gap <= q.size * 2.5f && !BULLET.matches(x.text) && !caption(x)) {
                 val d = x.base - q.base
                 val same = abs(x.s - q.s) < near
                 val ended = SENTENCE_END.containsMatchIn(q.text)
@@ -1470,16 +1613,18 @@ class PdfFlow(private val pages: PdfPages) {
     // Pictures
     // =====================================================================
 
-    /** Puts [pictures] after the paragraph they are printed next to, each with its caption under it. */
-    private fun place(out: ArrayList<FlowBlock>, pictures: List<FloatArray>, p: Int, h: Float, look: Look, noText: Boolean) {
-        for (f in pictures.sortedBy { it[1] }) {
-            val pic = FlowBlock(FlowBlock.Kind.PICTURE, p)
-            pic.box = f.copyOf(4)
-            pic.table = PictureFinder.isTable(f)
-            pic.under = f.size > 4 && !pic.table
-            // a table stands for the words in it
-            val first = if (pic.table) lines(p).filter { inside(it, f) }.minOfOrNull { it.start } ?: 0 else 0
-            pic.runs += 0; pic.runs += p; pic.runs += first
+    /** Puts [pictures] and listings after the paragraph they are printed next to, each with its caption under it. */
+    private fun place(out: ArrayList<FlowBlock>, pictures: List<FloatArray>, code: List<Listing>, p: Int, h: Float, look: Look, noText: Boolean) {
+        for (f in (pictures + code.map { it.box }).sortedBy { it[1] }) {
+            val text = code.firstOrNull { it.box === f }?.block
+            val pic = text?.copyOf() ?: FlowBlock(FlowBlock.Kind.PICTURE, p).also { b ->
+                b.box = f.copyOf(4)
+                b.table = PictureFinder.isTable(f)
+                b.under = f.size > 4 && !b.table
+                // a table stands for the words in it
+                val first = if (b.table) lines(p).filter { inside(it, f) }.minOfOrNull { it.start } ?: 0 else 0
+                b.runs += 0; b.runs += p; b.runs += first
+            }
             fun across(b: FlowBlock) = b.box[0] < f[2] && b.box[2] > f[0]
             // the last paragraph that begins above it, in its own column
             var at = out.indexOfLast { it.kind != FlowBlock.Kind.CAPTION && across(it) && it.box[1] < f[1] + 2 } + 1
@@ -1499,9 +1644,9 @@ class PdfFlow(private val pages: PdfPages) {
                 val c = out.removeAt(cap)
                 if (cap < at) at--
                 // the first characters lead back to the caption's own place on the page
-                pic.runs[2] = c.runs[2]
+                if (text == null) pic.runs[2] = c.runs[2]
                 out.add(at, c.copyOf(FlowBlock.Kind.CAPTION))
-            } else {
+            } else if (text == null) {
                 val anchor = out.getOrNull(at) ?: out.getOrNull(at - 1)
                 if (anchor != null) pic.runs[2] = anchor.runs[2]
             }
@@ -1523,6 +1668,7 @@ class PdfFlow(private val pages: PdfPages) {
             when (b.kind) {
                 FlowBlock.Kind.PICTURE -> picture(sb, b, n++)
                 FlowBlock.Kind.CONTENTS -> contents(sb, b)
+                FlowBlock.Kind.CODE -> code(sb, b)
                 FlowBlock.Kind.CELL -> {
                     fun with(o: FlowBlock?) = o != null && o.kind == FlowBlock.Kind.CELL && o.page == b.page && o.set == b.set
                     if (!with(list.getOrNull(i - 1))) {
@@ -1567,6 +1713,7 @@ class PdfFlow(private val pages: PdfPages) {
         ".t .d{flex:1 1 1.6em;min-width:1.6em;position:relative;overflow:hidden;margin-inline-start:.4em}.t i{font-size:0}" +
         ".t .d::after{content:\"${".".repeat(300)}\";position:absolute;bottom:0;inset-inline-end:0;white-space:nowrap;letter-spacing:.14em;opacity:.55}" +
         // the number stays, unseen, so the count of characters does too; the button is drawn over it
+        ".cd{margin:.3em 0 1em;font-size:.76em;line-height:1.4 !important}.cd>code{display:block;text-indent:-2ch;overflow-wrap:anywhere}.cd code code{text-indent:0}" +
         ".fn{position:relative;font-size:.5em;line-height:0;vertical-align:.72em;padding:0 .5em;margin:0 .16em;color:transparent !important;text-decoration:none;white-space:nowrap}.fe{padding:0 1em}" +
         ".fn::after{content:\"?\";position:absolute;left:50%;top:50%;width:1.45em;height:1.45em;margin:-.74em 0 0 -.725em;box-sizing:border-box;border:1px solid;border-radius:50%;" +
         "color:var(--link);font:600 1.32em/1.4em sans-serif;text-align:center;text-indent:0;pointer-events:none}"
@@ -1617,6 +1764,26 @@ class PdfFlow(private val pages: PdfPages) {
             if (end < b.text.length) { sb.append("<span class=\"n\">"); escape(sb, b.text.subSequence(end, b.text.length)); sb.append("</span>") }
         }
         sb.append("</p>\n")
+    }
+
+    /** A listing, line by line. Room is made without spaces, so the count of characters stays right; a line that is too long goes on set in. */
+    private fun code(sb: StringBuilder, b: FlowBlock) {
+        sb.append("<div class=\"cd\" dir=\"ltr\"")
+        source(sb, b)
+        sb.append('>')
+        for (i in b.rows.indices step 2) {
+            var at = b.rows[i]
+            val end = if (i + 2 < b.rows.size) b.rows[i + 2] else b.text.length
+            sb.append("<code style=\"padding-left:").append(b.rows[i + 1] + 2).append("ch\">")
+            for (g in b.gaps.indices step 2) if (b.gaps[g] in at until end) {
+                escape(sb, b.text.subSequence(at, b.gaps[g]))
+                sb.append("<code style=\"padding-left:").append(b.gaps[g + 1]).append("ch\"></code>")
+                at = b.gaps[g]
+            }
+            escape(sb, b.text.subSequence(at, end))
+            sb.append("</code>")
+        }
+        sb.append("</div>\n")
     }
 
     private fun source(sb: StringBuilder, b: FlowBlock) {
