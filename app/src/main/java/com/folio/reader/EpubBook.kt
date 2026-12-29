@@ -9,6 +9,7 @@ import java.io.Closeable
 import java.io.File
 import java.io.InputStream
 import java.util.zip.ZipFile
+import kotlin.math.max
 
 /** A problem with the EPUB itself; [res] is the message to show. */
 class EpubException(res: Int) : UserError(res)
@@ -68,18 +69,49 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
         return i to (if (w > 0) ((p - starts[i]) / w).toFloat().coerceIn(0f, 0.999f) else 0f)
     }
 
-    /** Best table-of-contents title for chapter [i]. */
-    override fun chapterTitle(i: Int): String? {
-        if (i !in spine.indices) return null
-        // exact match first, then the closest earlier chapter that has an entry
-        var k = i
-        while (k >= 0) {
-            val path = spine[k].path
-            toc.firstOrNull { it.path == path }?.let { return it.title }
-            k--
+    /** The entries of the contents that lead into each spine item, in the order of the contents. */
+    private var entries: Map<Int, List<TocEntry>> = emptyMap()
+
+    override fun entriesIn(i: Int): List<TocEntry> = entries[i] ?: emptyList()
+
+    /**
+     * The entry of the contents being read in chapter [i]. Several can lead into one file, so it
+     * goes by where each begins: [starts] has that for each of [entriesIn], in the same measure as
+     * [from] and [to], the first and last thing on screen (-1: not there). The first that begins on
+     * screen counts, else the last one before it, else the one the earlier chapters end with.
+     */
+    override fun entryAt(i: Int, starts: List<Int>?, from: Int, to: Int): TocEntry? {
+        val here = entriesIn(i)
+        if (here.isNotEmpty()) {
+            val known = here.indices.filter { (starts?.getOrNull(it) ?: -1) >= 0 }.sortedBy { starts!![it] }
+            if (known.isEmpty()) return here[0]
+            if (from < 0) return here[known[0]]
+            known.firstOrNull { starts!![it] in from..max(from, to) }?.let { return here[it] }
+            known.lastOrNull { starts!![it] < from }?.let { return here[it] }
         }
+        for (k in i - 1 downTo 0) entries[k]?.let { return it.last() }
         return null
     }
+
+    /** How long each chapter's text is and where in it the entries of the contents begin, once [readChapter] has read it. */
+    private val starting = java.util.concurrent.ConcurrentHashMap<Int, Pair<Int, List<Int>>>()
+
+    /** The chapters [findStarts] needs to look into: those that several entries, or one with a place of its own, lead into. */
+    fun chaptersToSearch(): List<Int> = entries.filter { (_, l) -> l.size > 1 || l[0].anchor != null }.keys.sorted()
+
+    /** Find where the entries of chapter [i] begin, for [titleAt]. Reads the chapter: not for the main thread. */
+    fun findStarts(i: Int) {
+        if (!starting.containsKey(i)) readChapter(i)
+    }
+
+    /** Title of the part of the book [share] (0..1) of the way through chapter [i], or null. */
+    fun titleAt(i: Int, share: Float): String? = titleOf(i, ((starting[i]?.first ?: 0) * share.coerceIn(0f, 1f)).toInt())
+
+    /** Title of the part of the book that character [ch] of [chapterText] of [i] is in, or null. */
+    fun titleOf(i: Int, ch: Int): String? = entryAt(i, starting[i]?.second, ch, ch)?.title
+
+    /** For chapter [i] as a whole; [titleAt] is closer when several entries begin in it. */
+    override fun chapterTitle(i: Int): String? = entryAt(i, null, 0, 0)?.title
 
     fun coverBitmap(maxWidth: Int): Bitmap? {
         val path = coverPath ?: return null
@@ -125,7 +157,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
                         if (k < 0) break
                         len += k
                     }
-                    String(buf, 0, len, Charsets.UTF_8)
+                    buf.copyOf(len).let { TextCode.decode(it, language) }
                 }
             } catch (e: Exception) {
                 null
@@ -144,16 +176,40 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
      * scripts left out and character references decoded. Tags are dropped without a space,
      * as a page's text joins across them (EpubView counts matches in the page the same way).
      */
-    fun chapterText(i: Int): String {
-        if (i !in spine.indices) return ""
+    fun chapterText(i: Int): String = readChapter(i).first
+
+    /** [chapterText], and where in it each of [entriesIn] begins (-1: its place isn't in the file). */
+    fun readChapter(i: Int): Pair<String, List<Int>> {
+        val none = "" to emptyList<Int>()
+        if (i !in spine.indices) return none
         val raw = try {
-            open(spine[i].path)?.use { it.readBytes().toString(Charsets.UTF_8) }
+            open(spine[i].path)?.use { TextCode.decode(it.readBytes(), language) }
         } catch (e: Exception) {
             null
-        } ?: return ""
-        val stripped = raw.replace(MARKUP_COMMENT, "").replace(TEXT_SKIP_EMPTY, "").replace(TEXT_SKIP, "").replace(MARKUP_TAG, "")
-        return decodeEntities(stripped)
+        } ?: return none
+        val marked = raw.replace(MARKUP_COMMENT, "").replace(TEXT_SKIP_EMPTY, "").replace(TEXT_SKIP, "")
+        val here = entriesIn(i)
+        val ids = here.mapNotNullTo(HashSet()) { it.anchor }
+        if (ids.isEmpty()) return decodeEntities(marked.replace(MARKUP_TAG, "")) to here.map { 0 }.also { starting[i] = 1 to it }
+        val found = HashMap<String, Int>()
+        val sb = StringBuilder(marked.length)
+        var last = 0
+        for (m in MARKUP_TAG.findAll(marked)) {
+            sb.append(decodeEntities(marked.substring(last, m.range.first)))
+            last = m.range.last + 1
+            for (a in TAG_ID.findAll(m.value)) {
+                val id = decodeEntities(a.groupValues[1].ifEmpty { a.groupValues[2] })
+                if (id in ids) found.putIfAbsent(id, sb.length)
+            }
+        }
+        sb.append(decodeEntities(marked.substring(last)))
+        val at = fromTop(here.map { e -> if (e.anchor == null) 0 else found[e.anchor] ?: -1 })
+        starting[i] = sb.length to at
+        return sb.toString() to at
     }
+
+    /** A chapter's file as the page is given it: always UTF-8, whatever the book was written in. */
+    override fun chapterBytes(path: String): ByteArray? = open(path)?.use { TextCode.toUtf8(it.readBytes(), language) }
 
     override fun close() {
         try { zip.close() } catch (_: Exception) {}
@@ -178,7 +234,8 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
         var tocId: String? = null
         var coverId: String? = null
         var t: String? = null
-        var a: String? = null
+        val authors = ArrayList<StringBuilder>()
+        val roles = ArrayList<String?>()
         var lang: String? = null
         var inTitle = false
         var inCreator = false
@@ -190,7 +247,11 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
                 when (p.eventType) {
                     XmlPullParser.START_TAG -> when (p.name) {
                         "title" -> if (t == null) inTitle = true
-                        "creator" -> if (a == null) inCreator = true
+                        "creator" -> {
+                            inCreator = true
+                            authors += StringBuilder()
+                            roles += p.getAttributeValue("http://www.idpf.org/2007/opf", "role")?.trim()?.lowercase()
+                        }
                         "language" -> if (lang == null) inLanguage = true
                         "meta" -> {
                             if (p.getAttributeValue(null, "name") == "cover") coverId = p.getAttributeValue(null, "content")
@@ -215,7 +276,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
                     }
                     XmlPullParser.TEXT -> {
                         if (inTitle) t = (t ?: "") + p.text
-                        if (inCreator) a = (a ?: "") + p.text
+                        if (inCreator) authors.last().append(p.text)
                         if (inLanguage) lang = (lang ?: "") + p.text
                         if (inLayoutMeta && p.text.trim() == "pre-paginated") fixedLayout = true
                     }
@@ -229,7 +290,7 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
             }
         }
         title = t?.trim()?.replace(Regex("\\s+"), " ") ?: ""
-        author = a?.trim()?.takeIf { it.isNotEmpty() }
+        author = authorLine(authors.map { it.toString() }, roles)
         language = lang?.trim()?.takeIf { it.isNotEmpty() }
 
         val sp = ArrayList<SpineItem>()
@@ -261,6 +322,35 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
         } catch (e: Exception) {
             emptyList()
         }
+        toc = mend(toc)
+        val byChapter = LinkedHashMap<Int, ArrayList<TocEntry>>()
+        for (e in toc) spineIndex[e.path]?.let { byChapter.getOrPut(it) { ArrayList() } += e }
+        entries = byChapter
+    }
+
+    /** Entries whose file name differs from the real one only in capitals or folder still find it. */
+    private fun mend(toc: List<TocEntry>): List<TocEntry> {
+        if (toc.all { it.path in spineIndex }) return toc
+        val whole = spine.groupBy { it.path.lowercase() }
+        val names = spine.groupBy { it.path.substringAfterLast('/').lowercase() }
+        return toc.map { e ->
+            if (e.path in spineIndex) return@map e
+            val low = e.path.lowercase()
+            // a file that is there but not in the reading order is another matter: see [reachable]
+            val real = whole[low]?.singleOrNull() ?: if (zip.getEntry(e.path) == null) names[low.substringAfterLast('/')]?.singleOrNull() else null
+            if (real == null) e else TocEntry(e.title, real.path, e.anchor, e.depth)
+        }
+    }
+
+    /**
+     * [e] itself, or for an entry that leads to no page of the book (a file left out of the
+     * reading order) the next one that does, else the one before.
+     */
+    fun reachable(e: TocEntry): TocEntry? {
+        if (e.path in spineIndex) return e
+        val at = toc.indexOf(e)
+        if (at < 0) return null
+        return toc.drop(at + 1).firstOrNull { it.path in spineIndex } ?: toc.take(at).lastOrNull { it.path in spineIndex }
     }
 
     /** EPUB 3 navigation document: the <nav epub:type="toc"> list. */
@@ -363,6 +453,24 @@ class EpubBook private constructor(private val zip: ZipFile) : Closeable, FlowSo
     }
 
     companion object {
+        private val TAG_ID = Regex("\\s(?:id|name|xml:id)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')", RegexOption.IGNORE_CASE)
+
+        /** An entry that begins within the first few lines (after a picture, or a line with the book's name) has the chapter from its top. */
+        fun fromTop(starts: List<Int>): List<Int> {
+            val first = starts.filter { it >= 0 }.minOrNull() ?: return starts
+            return if (first in 1..300) starts.map { if (it == first) 0 else it } else starts
+        }
+
+        /**
+         * The authors in one line. Translators, illustrators and others named beside an author
+         * (by their role) are left out.
+         */
+        fun authorLine(names: List<String>, roles: List<String?>): String? {
+            val all = names.mapIndexed { i, s -> s.trim().replace(Regex("\\s+"), " ") to roles.getOrNull(i) }.filter { it.first.isNotEmpty() }
+            val main = all.filter { it.second.isNullOrEmpty() || it.second == "aut" }.ifEmpty { all }
+            return main.map { it.first }.distinct().joinToString(", ").ifEmpty { null }
+        }
+
         /** The <head> (title, styles) and any scripts or styles: not part of the readable text. */
         private val MARKUP_SKIP = Regex("<(head|style|script)\\b.*?</\\1\\s*>", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
         private val MARKUP_TAG = Regex("<[^>]*>")

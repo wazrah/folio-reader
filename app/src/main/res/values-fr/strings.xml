@@ -293,6 +293,14 @@
     <string name="save">Enregistrer</string>
     <string name="chapter_broken">Ce chapitre est illisible</string>
     <string name="chapter_broken_body">Cette partie du fichier du livre est manquante ou endommagée. Tournez la page pour passer au chapitre suivant.</string>
+    <string name="page_broken">Impossible d\'afficher cette page</string>
+    <string name="notes_not_saved">La modification n\'a pas été enregistrée</string>
+    <string name="notes_not_saved_body">L\'espace de stockage du téléphone est peut-être plein. Libérez de la place, puis refaites la modification.</string>
+    <string name="link_outside">Ce lien mène à une partie du fichier qui ne fait pas partie des pages du livre</string>
+    <string name="reader_stopped">Folio a dû arrêter d\'afficher ce livre</string>
+    <string name="reader_stopped_body">Le téléphone manque sans cesse de mémoire sur ce chapitre. Fermez d\'autres applications, puis rouvrez le livre.</string>
+    <string name="text_stopped">L\'affichage du texte s\'est arrêté</string>
+    <string name="text_stopped_body">Le téléphone manque sans cesse de mémoire, voici donc les pages imprimées. Fermez d\'autres applications avant de réactiver le texte.</string>
     <!-- quick preview ("Open with" from another app) -->
     <string name="preview_open">Ouvrir</string>
     <string name="preview_more">Plus d’options</string>

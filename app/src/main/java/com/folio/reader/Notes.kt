@@ -116,15 +116,19 @@ object Notes {
         return try { BookNotes.fromJson(f.readText()) } catch (e: Exception) { BookNotes() }
     }
 
-    /** Written to a temporary file first, so a crash mid-write never loses what was there. */
-    fun save(c: Context, id: String, n: BookNotes) {
+    /**
+     * Written to a temporary file first, so a crash mid-write never loses what was there. False
+     * when it couldn't be written (the phone's storage is full): what was saved before stands.
+     */
+    fun save(c: Context, id: String, n: BookNotes): Boolean {
         val f = file(c, id)
         val tmp = File(f.path + ".tmp")
-        try {
+        return try {
             tmp.writeText(n.toJson())
-            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+            tmp.renameTo(f) || run { tmp.delete(); false }
         } catch (_: Exception) {
             tmp.delete()
+            false
         }
     }
 

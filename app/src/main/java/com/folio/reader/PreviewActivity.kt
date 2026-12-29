@@ -3,6 +3,7 @@ package com.folio.reader
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ClipData
+import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.Intent
 import android.content.res.ColorStateList
@@ -23,6 +24,7 @@ import android.text.format.Formatter
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
@@ -49,6 +51,7 @@ class PreviewActivity : Activity() {
 
     companion object {
         private const val REQ_SAVE = 11
+        private const val STATE_PLACE = "place"
 
         fun intentFor(ctx: Context, src: Intent): Intent =
             Intent(Intent.ACTION_VIEW).setClass(ctx, PreviewActivity::class.java)
@@ -86,7 +89,13 @@ class PreviewActivity : Activity() {
     private var cacheFile: File? = null
     private var closing = false
     private var topInset = 0
+    private var bottomInset = 0
+    private lateinit var header: LinearLayout
+    private lateinit var openRow: FrameLayout
     private var pages: PreviewPagesView? = null
+    private var coverView: ImageView? = null
+    /** Where the pages were before the phone made this screen anew. */
+    private var place: FloatArray? = null
     /** Copy / Translate / Ask / More for words picked on a page. */
     private var pickCard: View? = null
     private val picked by lazy {
@@ -103,11 +112,31 @@ class PreviewActivity : Activity() {
         c = CalmColors(night)
         window.setDecorFitsSystemWindows(false)
         window.isNavigationBarContrastEnforced = false
-        buildUi()
+        place = savedInstanceState?.getFloatArray(STATE_PLACE)
+        buildUi(again = savedInstanceState != null)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
             if (pages?.hasPick() == true) pages?.clearPick() else close()
         }
         load()
+    }
+
+    /** The preview is made anew when the phone goes dark, say: it comes back to the same place. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        (pages?.place() ?: place)?.let { outState.putFloatArray(STATE_PLACE, it) }
+    }
+
+    /** Folded, unfolded or turned: the sheet takes its new size and the pages stay where they are. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (!::pageHost.isInitialized) return
+        pages?.clearPick()
+        arrange()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) pages?.trim()
     }
 
     override fun onDestroy() {
@@ -123,7 +152,7 @@ class PreviewActivity : Activity() {
     // Layout
     // =====================================================================
 
-    private fun buildUi() {
+    private fun buildUi(again: Boolean) {
         root = FrameLayout(this)
         scrim = View(this).apply {
             setBackgroundColor(Color.argb(92, 0, 0, 0))
@@ -154,7 +183,7 @@ class PreviewActivity : Activity() {
         sheet.addView(handle, LinearLayout.LayoutParams(MATCH_PARENT, dp(16)).apply { bottomMargin = dp(10) })
 
         // name, details, "..." and close
-        val header = LinearLayout(this).apply {
+        header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -185,7 +214,7 @@ class PreviewActivity : Activity() {
         sheet.addView(pageHost, LinearLayout.LayoutParams(MATCH_PARENT, pageBoxHeight()).apply { topMargin = dp(20) })
 
         // Open: on to the full reader
-        val openRow = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        openRow = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         openButton = primaryButton(c, getString(R.string.preview_open), null) { openFully() }.apply { minimumWidth = dp(180) }
         openRow.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         sheet.addView(openRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
@@ -199,9 +228,12 @@ class PreviewActivity : Activity() {
             sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, dp(24) + b.bottom)
             (frame.layoutParams as FrameLayout.LayoutParams).topMargin = b.top + dp(12)
             topInset = b.top
+            bottomInset = b.bottom
+            arrange()
             insets
         }
 
+        if (again) { scrim.alpha = 1f; return }
         // slide up over the other app
         sheet.translationY = resources.displayMetrics.heightPixels.toFloat()
         sheet.post {
@@ -211,9 +243,30 @@ class PreviewActivity : Activity() {
         }
     }
 
+    /** A phone held sideways: too low for a button under the page. */
+    private val low get() = resources.displayMetrics.heightPixels < dp(480)
+
+    /** Fits the sheet to the screen; on a low one Open goes up beside the name. */
+    private fun arrange() {
+        val home = if (low) header else openRow
+        if (openButton.parent !== home) {
+            (openButton.parent as? ViewGroup)?.removeView(openButton)
+            openButton.minimumWidth = if (low) 0 else dp(180)
+            if (low) header.addView(openButton, 1, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+            else openRow.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
+        openRow.visibility = if (low) View.GONE else View.VISIBLE
+        val h = pageBoxHeight()
+        val lp = pageHost.layoutParams
+        if (lp.height != h) { lp.height = h; pageHost.layoutParams = lp }
+        coverView?.maxHeight = h
+    }
+
     /** Height of the page area: most of a tall phone screen, less when it is held sideways. */
     private fun pageBoxHeight(): Int {
         val h = resources.displayMetrics.heightPixels
+        // all but what stands above and below it: the gap over the sheet, its handle, the name and the edges
+        if (low) return max(dp(96), h - topInset - bottomInset - dp(150))
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         return (h * if (landscape) 0.42f else 0.56f).toInt()
     }
@@ -389,6 +442,7 @@ class PreviewActivity : Activity() {
             pdf = l.pdf
             pageHost.clipToOutline = true
             val v = PreviewPagesView(this, l.pdf, c)
+            v.start = place
             // press and hold a word to pick it, as in the reader: Copy, Translate, Ask, More
             v.onPick = { text, anchor -> onPick(v, text, anchor) }
             pages = v
@@ -404,6 +458,7 @@ class PreviewActivity : Activity() {
                 clipToOutline = true
                 soften(c, 3f)
             }
+            coverView = iv
             pageHost.addView(iv, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         } else {
             // locked, no cover, or not readable: a badge and a line of text

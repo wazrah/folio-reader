@@ -156,10 +156,31 @@ object Library {
     fun file(c: Context, b: Book) = file(c, b.id, b.format)
     fun thumb(c: Context, id: String) = File(thumbsDir(c), "$id.jpg")
 
-    fun all(c: Context): List<Book> = prefs(c).all.values
-        .mapNotNull { (it as? String)?.let(Book::fromJson) }
-        .filter { file(c, it).exists() }
-        .sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+    /** The books as last read by [all], each with the words it was read from. */
+    private var read: Map<String, Pair<String, Book>> = emptyMap()
+
+    /** [all] has been asked before, so it is quick now. */
+    @Volatile var warm = false
+        private set
+
+    /**
+     * Every book, the latest first. A book that hasn't changed is the same object as the last time:
+     * look, don't change it ([get] gives one to change).
+     */
+    @Synchronized
+    fun all(c: Context): List<Book> {
+        val files = booksDir(c).list()?.toHashSet() ?: HashSet()
+        val now = HashMap<String, Pair<String, Book>>()
+        for ((id, v) in prefs(c).all) {
+            val json = v as? String ?: continue
+            now[id] = read[id]?.takeIf { it.first == json } ?: (json to (Book.fromJson(json) ?: continue))
+        }
+        read = now
+        warm = true
+        return now.values.map { it.second }
+            .filter { "${it.id}.${it.format}" in files }
+            .sortedByDescending { maxOf(it.lastOpenedAt, it.addedAt) }
+    }
 
     fun get(c: Context, id: String): Book? = prefs(c).getString(id, null)?.let(Book::fromJson)
 

@@ -26,8 +26,8 @@ android {
         applicationId = "com.folio.reader"
         minSdk = 35
         targetSdk = 36
-        versionCode = 42
-        versionName = "1.9.11"
+        versionCode = 44
+        versionName = "1.9.13"
     }
 
     signingConfigs {
