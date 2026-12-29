@@ -13,6 +13,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -39,6 +41,35 @@ class TextSel(
 
 /** Thrown when the PDF needs a password (wrong = a password was given but rejected). */
 class PasswordException(val wrong: Boolean) : Exception("password required")
+
+/** The sizes of a book's pages, kept from the first time it is opened. */
+object Sizes {
+    fun file(c: Context, id: String) = File(File(c.filesDir, "flow").apply { mkdirs() }, "$id.sizes")
+
+    /** Fills [w] and [h] from [from]; false when it isn't about [pdf] as it is now. */
+    fun load(from: File, pdf: File, w: FloatArray, h: FloatArray): Boolean = try {
+        from.exists() && DataInputStream(from.inputStream().buffered()).use { s ->
+            val same = s.readLong() == pdf.length() && s.readLong() == pdf.lastModified() && s.readInt() == w.size
+            if (same) for (i in w.indices) { w[i] = s.readFloat(); h[i] = s.readFloat() }
+            same && w.all { it >= 1f } && h.all { it >= 1f }
+        }
+    } catch (e: Exception) {
+        false
+    }
+
+    fun save(to: File, pdf: File, w: FloatArray, h: FloatArray) {
+        val tmp = File(to.path + ".tmp")
+        try {
+            DataOutputStream(tmp.outputStream().buffered()).use { s ->
+                s.writeLong(pdf.length()); s.writeLong(pdf.lastModified()); s.writeInt(w.size)
+                for (i in w.indices) { s.writeFloat(w[i]); s.writeFloat(h[i]) }
+            }
+            if (!tmp.renameTo(to)) tmp.delete()
+        } catch (e: Exception) {
+            tmp.delete()
+        }
+    }
+}
 
 /**
  * Wraps Android's built-in PDF engine (PDFium). Every call into PdfRenderer happens on
@@ -116,9 +147,9 @@ class PdfDoc private constructor(
 
         /**
          * [sampleText]: also read some of the book's text into [textSample]. [plainDir]: where a
-         * copy to read the text from may be kept.
+         * copy to read the text from may be kept. [sizes]: where the sizes of its pages are.
          */
-        fun open(file: File, password: String?, plainDir: File, sampleText: Boolean = false, cb: (Result<PdfDoc>) -> Unit) {
+        fun open(file: File, password: String?, plainDir: File, sizes: File, sampleText: Boolean = false, cb: (Result<PdfDoc>) -> Unit) {
             val ex = Executors.newSingleThreadExecutor { r -> Thread(r, "pdf-render") }
             val main = Handler(Looper.getMainLooper())
             ex.execute {
@@ -129,11 +160,15 @@ class PdfDoc private constructor(
                     val n = r.pageCount
                     val w = FloatArray(n)
                     val h = FloatArray(n)
-                    for (i in 0 until n) {
-                        r.openPage(i).use { pg ->
-                            w[i] = max(1, pg.width).toFloat()
-                            h[i] = max(1, pg.height).toFloat()
+                    // the engine reads a page whole to tell its size, which takes seconds in a long book: once is enough
+                    if (!Sizes.load(sizes, file, w, h)) {
+                        for (i in 0 until n) {
+                            r.openPage(i).use { pg ->
+                                w[i] = max(1, pg.width).toFloat()
+                                h[i] = max(1, pg.height).toFloat()
+                            }
                         }
+                        Sizes.save(sizes, file, w, h)
                     }
                     val d = PdfDoc(ex, pfd, r, w, h)
                     d.password = password
@@ -173,12 +208,19 @@ class PdfDoc private constructor(
         val made = plain ?: return
         plain = null
         val copy = try { made.get() } catch (e: Exception) { null } ?: return
+        letGo()
+        // judged once for each copy
+        val yes = File(copy.path + ".yes")
+        val no = File(copy.path + ".no")
+        if (no.exists()) return
         var fd: ParcelFileDescriptor? = null
         var r: PdfRenderer? = null
         try {
             fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
             r = renderer(fd, password)
-            if (r.pageCount == pageCount && letters(r) >= letters(renderer)) {
+            val good = yes.exists() || r.pageCount == pageCount && letters(r) >= letters(renderer)
+            try { (if (good) yes else no).createNewFile() } catch (_: Exception) {}
+            if (good) {
                 val oldR = renderer
                 val oldFd = pfd
                 renderer = r
@@ -191,6 +233,27 @@ class PdfDoc private constructor(
         }
         try { r?.close() } catch (_: Exception) {}
         try { fd?.close() } catch (_: Exception) {}
+    }
+
+    private var held: PdfRenderer.Page? = null
+    private var heldPage = -1
+
+    /**
+     * Render thread only. Runs [task] on [page], which stays open until another page is asked for:
+     * opening a page means reading all of it again, and the text view asks many small things of one.
+     */
+    private inline fun <T> on(page: Int, task: (PdfRenderer.Page) -> T): T {
+        val pg = held?.takeIf { heldPage == page } ?: run {
+            letGo()
+            renderer.openPage(page).also { held = it; heldPage = page }
+        }
+        return try { task(pg) } catch (e: Throwable) { letGo(); throw e }
+    }
+
+    private fun letGo() {
+        try { held?.close() } catch (_: Exception) {}
+        held = null
+        heldPage = -1
     }
 
     /** Render thread only. The text of [page], [pg] being that page, open. */
@@ -213,7 +276,7 @@ class PdfDoc private constructor(
         if (closing) return false
         return try {
             bmp.eraseColor(Color.WHITE)
-            renderer.openPage(page).use { it.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+            on(page) { it.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
             true
         } catch (e: Exception) {
             Log.w(TAG, "render failed p=$page", e)
@@ -381,7 +444,7 @@ class PdfDoc private constructor(
         // a point of room: the engine rounds its boxes
         val boxes = (0 until rects.size / 4).map { floatArrayOf(rects[it * 4] * w - 1, rects[it * 4 + 1] * h - 1, rects[it * 4 + 2] * w + 1, rects[it * 4 + 3] * h + 1) }
         return try {
-            renderer.openPage(page).use { pg -> textOf(page, pg).locate(words, boxes) { box(pg, it) } }
+            on(page) { pg -> textOf(page, pg).locate(words, boxes) { box(pg, it) } }
         } catch (e: Throwable) {
             Log.w(TAG, "locate failed p=$page", e)
             null
@@ -405,7 +468,7 @@ class PdfDoc private constructor(
         return try {
             for (i in pages) {
                 if (closing || sb.length > 12000) break
-                renderer.openPage(i).use { pg -> pg.textContents.forEach { sb.append(it.text ?: "").append(' ') } }
+                on(i) { pg -> pg.textContents.forEach { sb.append(it.text ?: "").append(' ') } }
             }
             sb.toString()
         } catch (e: Throwable) {
@@ -424,7 +487,7 @@ class PdfDoc private constructor(
         if (closing || page !in 0 until pageCount) return emptyList()
         readyText()
         return try {
-            renderer.openPage(page).use { pg ->
+            on(page) { pg ->
                 val text = pg.textContents.joinToString("") { it.text ?: "" }
                 if (text.isBlank()) return null
                 val spots = Find.spots(Find.fold(text), text, key, max)
@@ -460,7 +523,7 @@ class PdfDoc private constructor(
         if (closing || page !in 0 until pageCount) return emptyList()
         readyText()
         return try {
-            renderer.openPage(page).use { pg ->
+            on(page) { pg ->
                 val t = textOf(page, pg)
                 val text = t.text
                 PdfLine.split(text).mapNotNull { at ->
@@ -485,7 +548,7 @@ class PdfDoc private constructor(
         if (closing || chars.isEmpty() || page !in 0 until pageCount) return chars.map { null }
         readyText()
         return try {
-            renderer.openPage(page).use { pg ->
+            on(page) { pg ->
                 val t = textOf(page, pg)
                 chars.map { if (it in t.text.indices) box(pg, t.number(it)) else null }
             }
@@ -514,6 +577,9 @@ class PdfDoc private constructor(
         return if (render(bmp, page, m)) bmp else null
     }
 
+    /** The book is being closed: what is read from it now may be incomplete. */
+    val closed get() = closing
+
     /** From any other thread: run [task] on the render thread and wait for what it gives (null once closing). */
     fun <T> call(task: () -> T): T? = try {
         executor.submit(java.util.concurrent.Callable { if (closing) null else task() }).get()
@@ -526,7 +592,7 @@ class PdfDoc private constructor(
         if (closing || page !in 0 until pageCount) return false
         readyText()
         return try {
-            renderer.openPage(page).use { pg -> pg.textContents.any { !it.text.isNullOrBlank() } }
+            on(page) { pg -> pg.textContents.any { !it.text.isNullOrBlank() } }
         } catch (e: Throwable) {
             false
         }
@@ -536,7 +602,7 @@ class PdfDoc private constructor(
         if (closing || page !in 0 until pageCount) return null
         readyText()
         return try {
-            renderer.openPage(page).use { pg -> ask(pg)?.let { textSel(page, it, pw[page], ph[page]) } }
+            on(page) { pg -> ask(pg)?.let { textSel(page, it, pw[page], ph[page]) } }
         } catch (e: Throwable) {
             // older engines without text support, or a page PDFium can't read
             Log.w(TAG, "select failed p=$page", e)
@@ -549,6 +615,7 @@ class PdfDoc private constructor(
         closing = true
         try {
             executor.execute {
+                letGo()
                 try { renderer.close() } catch (_: Exception) {}
                 try { pfd.close() } catch (_: Exception) {}
             }
