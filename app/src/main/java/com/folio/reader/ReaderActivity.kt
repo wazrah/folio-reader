@@ -1,6 +1,7 @@
 package com.folio.reader
 
 import android.app.Activity
+import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.RectF
@@ -154,17 +155,26 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     override fun onResume() {
         super.onResume()
+        inFront = true
+        if (textGone) { textGone = false; onTextGone(); return }
         pane?.let { it.view.onResume(); it.resume() }
     }
 
     override fun onPause() {
         super.onPause()
+        inFront = false
         savePosition()
         pane?.let { it.pause(); it.view.onPause() }
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN && ::reader.isInitialized) reader.trim()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         pwDialog?.dismiss()
         viewer?.dismiss()
         noteCard?.dismiss()
@@ -532,7 +542,9 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         // the pages keep their size behind the text, ready to come back
         root.addView(t.view, root.indexOfChild(reader) + 1, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         reader.visibility = View.INVISIBLE
+        reader.trim()
         pane = t
+        textFrom = page to ch
         t.open(page.coerceIn(0, d.pageCount - 1), ch)
         placeMarks(d)
         updateLabels()
@@ -653,6 +665,36 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         notice(getString(R.string.no_pdf_text_title), null, ok = false)
     }
 
+    /** Where the text was opened, until it has said itself what is on screen. */
+    private var textFrom = 0 to 0
+    private var textGone = false
+    private var textGoneAt = 0L
+    private var inFront = false
+
+    /**
+     * Android took away what draws the text, most often to free memory while another app is in
+     * front: lay it out anew at the same words. If that happens again at once, go back to the pages.
+     */
+    override fun onTextGone() {
+        val t = pane
+        if (isDestroyed || t == null) return
+        if (!inFront) { textGone = true; return }
+        val now = SystemClock.elapsedRealtime()
+        if (textGoneAt > 0 && now - textGoneAt < 20_000) {
+            textGoneAt = 0L
+            closeText()
+            notice(getString(R.string.text_stopped), getString(R.string.text_stopped_body), ok = false)
+            return
+        }
+        textGoneAt = now
+        val (at, ch) = if (t.shown) t.page to t.ch else textFrom
+        clearPick()
+        pane = null
+        root.removeView(t.view)
+        t.release()
+        showText(at, ch)
+    }
+
     override fun onTextPick(text: String?, anchor: RectF?) {
         hideMarkCard()
         val v = pane?.view
@@ -679,7 +721,9 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     private fun saveTextHighlight(parts: List<IntArray>, color: Int) {
         val d = doc ?: return
         val old = notes.highlights.toList()
-        d.submit {
+        val app = applicationContext
+        // saved also when the book is closed right after: the words are read from the PDF first
+        d.keep {
             val id = Notes.newId()
             val gone = HashSet<Highlight>()
             val made = parts.mapNotNull { (page, from, to) ->
@@ -691,7 +735,15 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
                 Highlight(id, page, color, sel.text, sel.rects, System.currentTimeMillis(), a, b)
             }
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                if (isDestroyed) {
+                    if (made.isEmpty()) return@runOnUiThread
+                    val kept = Notes.load(app, book.id)
+                    val ids = gone.mapTo(HashSet()) { it.id }
+                    kept.highlights.removeAll { h -> h.id in ids && gone.any { it.id == h.id && it.page == h.page } }
+                    kept.highlights += made
+                    Notes.save(app, book.id, kept)
+                    return@runOnUiThread
+                }
                 if (made.isEmpty()) { onNoText(); return@runOnUiThread }
                 notes.highlights.removeAll(gone)
                 notes.highlights += made
@@ -1306,7 +1358,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     }
 
     private fun notesChanged() {
-        Notes.save(this, book.id, notes)
+        if (!Notes.save(this, book.id, notes)) notice(getString(R.string.notes_not_saved), getString(R.string.notes_not_saved_body), ok = false)
         reader.setNotes(notes.highlights, notes.bookmarks.map { it.page })
         pane?.setNotes(notes)
         updateBookmarkButton()
@@ -1362,24 +1414,31 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         reader.clearSelection()
         val d = doc ?: return
         val here = notes.highlights.filter { it.page == sel.page }
+        // kept at once, so it is there also when the book is closed right after; which characters
+        // it is on, and the ones it runs into, take a moment to find
+        val first = Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis())
+        notes.highlights += first
+        notesChanged()
         d.submit {
-            val at = d.locate(sel.page, sel.text, sel.rects)
-            var made = Highlight(Notes.newId(), sel.page, color, sel.text, sel.rects, System.currentTimeMillis(), at?.first ?: -1, at?.let { it.last + 1 } ?: -1)
-            var gone = emptyList<Highlight>()
-            if (at != null) {
-                here.forEach { placeMark(d, it) }
-                gone = here.filter { it.overlaps(at.first, at.last) }
-                if (gone.isNotEmpty()) {
-                    val a = minOf(at.first, gone.minOf { it.start })
-                    val b = maxOf(at.last + 1, gone.maxOf { it.stop })
-                    val all = d.selectRange(sel.page, a, b)
-                    if (all != null) made = Highlight(made.id, sel.page, color, all.text, all.rects, made.createdAt, a, b) else gone = emptyList()
-                }
+            val at = d.locate(sel.page, sel.text, sel.rects) ?: return@submit
+            here.forEach { placeMark(d, it) }
+            var gone = here.filter { it.overlaps(at.first, at.last) }
+            var a = at.first
+            var b = at.last + 1
+            var text = sel.text
+            var rects = sel.rects
+            if (gone.isNotEmpty()) {
+                val from = minOf(a, gone.minOf { it.start })
+                val to = maxOf(b, gone.maxOf { it.stop })
+                val all = d.selectRange(sel.page, from, to)
+                if (all != null) { a = from; b = to; text = all.text; rects = all.rects } else gone = emptyList()
             }
             runOnUiThread {
-                if (isDestroyed) return@runOnUiThread
+                // recoloured or taken off meanwhile: then that stands
+                val now = notes.highlights.indexOfFirst { it === first }
+                if (isDestroyed || now < 0) return@runOnUiThread
+                notes.highlights[now] = Highlight(first.id, sel.page, first.color, text, rects, first.createdAt, a, b)
                 notes.highlights.removeAll(gone.toSet())
-                notes.highlights += made
                 notesChanged()
             }
         }

@@ -292,6 +292,14 @@
     <string name="save">Save</string>
     <string name="chapter_broken">This chapter can\'t be read</string>
     <string name="chapter_broken_body">This part of the book\'s file is missing or damaged. Turn the page to go on to the next chapter.</string>
+    <string name="page_broken">This page can\'t be shown</string>
+    <string name="notes_not_saved">Your change wasn\'t saved</string>
+    <string name="notes_not_saved_body">The phone\'s storage may be full. Free some space, then make the change again.</string>
+    <string name="link_outside">This link goes to a part of the file that isn\'t among the book\'s pages</string>
+    <string name="reader_stopped">Folio had to stop showing this book</string>
+    <string name="reader_stopped_body">The phone keeps running out of memory on this chapter. Close some other apps, then open the book again.</string>
+    <string name="text_stopped">Text had to stop</string>
+    <string name="text_stopped_body">The phone keeps running out of memory, so here are the printed pages. Close some other apps before you turn Text on again.</string>
     <!-- quick preview ("Open with" from another app) -->
     <string name="pdf_label" translatable="false">PDF</string>
     <string name="preview_open">Open</string>

@@ -148,7 +148,7 @@ class PdfText(
 object PageCounts {
     private const val KEEP = 6
     /** Goes up when [PdfFlow] or the page's styles change enough to move words to other pages. */
-    private const val VERSION = 11
+    private const val VERSION = 12
 
     private fun file(c: Context, id: String) = File(File(c.filesDir, "flow").apply { mkdirs() }, "$id.json")
 
@@ -247,6 +247,8 @@ class PdfTextPane(
         /** Footnotes to show, each with its sign (empty if unknown). */
         fun onTextNotes(notes: List<Pair<String, String>>)
         fun onTextFailed()
+        /** The view can't go on (see [EpubView.Listener.onGone]): it needs a new pane. */
+        fun onTextGone()
     }
 
     val view = EpubView(act).also { it.listener = this }
@@ -444,4 +446,5 @@ class PdfTextPane(
     override fun onExternalLink(url: String) {}
     override fun onLinkJump() {}
     override fun onFailed(message: String) = host.onTextFailed()
+    override fun onGone() = host.onTextGone()
 }

@@ -312,6 +312,14 @@
     <string name="save">حفظ</string>
     <string name="chapter_broken">تعذّرت قراءة هذا الفصل</string>
     <string name="chapter_broken_body">هذا الجزء من ملف الكتاب مفقود أو تالف. اقلب الصفحة لتنتقل إلى الفصل التالي.</string>
+    <string name="page_broken">تعذّر عرض هذه الصفحة</string>
+    <string name="notes_not_saved">لم يُحفظ التغيير</string>
+    <string name="notes_not_saved_body">قد تكون ذاكرة التخزين في الهاتف ممتلئة. أفرغ بعض المساحة ثم أعد التغيير.</string>
+    <string name="link_outside">يؤدي هذا الرابط إلى جزء من الملف ليس من صفحات الكتاب</string>
+    <string name="reader_stopped">تعذّر على Folio الاستمرار في عرض هذا الكتاب</string>
+    <string name="reader_stopped_body">تنفد ذاكرة الهاتف مرارًا في هذا الفصل. أغلق بعض التطبيقات الأخرى ثم افتح الكتاب من جديد.</string>
+    <string name="text_stopped">توقّف عرض النص</string>
+    <string name="text_stopped_body">تنفد ذاكرة الهاتف مرارًا، لذلك عُدنا إلى الصفحات المطبوعة. أغلق بعض التطبيقات الأخرى قبل تشغيل عرض النص من جديد.</string>
     <!-- quick preview ("Open with" from another app) -->
     <string name="preview_open">فتح</string>
     <string name="preview_more">خيارات أخرى</string>

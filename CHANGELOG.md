@@ -4,6 +4,65 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.13 (2026-12-29)
+
+### Changed
+- **Scans get sharp sooner when you zoom in deep in the quick preview.** Near the edge of a page the drawing went
+  back and forth between two pages and read both again each time. It now finishes the page at hand first.
+- While you look at a zoomed page, the largest zoom is drawn ahead of time too.
+
+### Fixed
+- Leaving an EPUB while it was still opening could close Folio.
+- A damaged page in a PDF says that it can't be shown on Android 16 too.
+- Quick preview: with the phone held sideways, Open is beside the book's name instead of below the edge of the
+  screen, and the app behind stays dimmed after a switch to dark mode.
+
+## 1.9.12 (2026-12-29)
+
+### Fixed
+**PDFs**
+- One damaged page no longer keeps a PDF from opening. The other pages show as always, and the damaged one says
+  that it can't be shown instead of staying empty.
+- A highlight is kept also when you leave the book right after making it, and Folio says so when the phone's
+  storage is full and a change couldn't be saved.
+- **Text:** program listings keep their lines and columns, instead of being half shown as a table. A caption that
+  the PDF joins with a label of its figure starts with its first words again.
+- Pages drawn ahead are let go when Folio is in the background, so Android is less likely to close it.
+
+**Quick preview**
+- It stays on the page you were reading when you fold, unfold or turn the phone, or when it goes over to dark mode.
+- Long PDFs show their first page sooner: the other pages are measured when you get to them.
+
+**EPUBs**
+- The chapter's name is right in books that keep several chapters in one file: under the page, in the menu, in
+  the contents, over the slider and in search results.
+- Folio no longer closes when Android takes memory away from a book's page (also in Text). The book comes back at
+  the same words.
+- Books of fixed layout: links work, a pinch or a double tap makes the page larger, and one tap turns one page.
+- Chapters in older encodings, such as windows-1256 for Arabic, are readable and can be searched.
+- Entries of the contents that led nowhere go to the nearest chapter, and a link out of the book's pages says so.
+- All of a book's authors are shown, not only the first.
+
+**Library**
+- Sorting by title puts É with E.
+- It opens faster with many books, and coming back to it no longer draws every book again.
+- A book being added opens when it is ready, also if the phone goes over to dark mode or you look at another app
+  meanwhile.
+- Half-made copies are cleared away if Folio was closed while adding a book.
+
+## 1.9.11 (2026-12-29)
+
+### Changed
+- Zooming further in the quick preview, past a double tap, and zooming right after it opens get sharp sooner.
+
+## 1.9.10 (2026-12-29)
+
+### Changed
+- **Zooming in the quick preview stays sharp.** The pages are drawn sharp ahead of time, while you look at them,
+  so a pinch or a double tap no longer goes blurry first and sharp a moment later. What was drawn is kept while
+  you zoom and move about, instead of being thrown away at every change. If a page is slow to draw, the sharp
+  part fades in without a jump.
+
 ## 1.9.9 (2026-12-23)
 
 ### Fixed
