@@ -174,6 +174,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     override fun onDestroy() {
         super.onDestroy()
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         pwDialog?.dismiss()
         viewer?.dismiss()
         noteCard?.dismiss()

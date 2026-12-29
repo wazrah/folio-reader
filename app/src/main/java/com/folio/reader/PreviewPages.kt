@@ -117,7 +117,7 @@ class PreviewPdf(
             io.execute {
                 val got = ask.map { p ->
                     // a damaged page keeps the size taken for it
-                    if (closed) null else try { on(p) { floatArrayOf(max(1, it.width).toFloat(), max(1, it.height).toFloat()) } } catch (e: Throwable) { null }
+                    if (closed) null else try { on(p) { if (it.damaged) null else floatArrayOf(it.width.toFloat(), it.height.toFloat()) } } catch (e: Throwable) { null }
                 }
                 main.post {
                     measuring = false
@@ -144,7 +144,7 @@ class PreviewPdf(
             io.execute {
                 val bmp = if (closed) null else try {
                     on(page) { pg ->
-                        Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
+                        if (pg.damaged) null else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { b ->
                             b.eraseColor(Color.WHITE)
                             pg.render(b, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         }
@@ -172,7 +172,7 @@ class PreviewPdf(
                     val b = scratch ?: Bitmap.createBitmap(TilePlan.SIDE, TilePlan.SIDE, Bitmap.Config.ARGB_8888).also { scratch = it }
                     b.reconfigure(w, h, Bitmap.Config.ARGB_8888)
                     b.eraseColor(Color.WHITE)
-                    on(page) { it.render(b, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+                    on(page) { check(!it.damaged); it.render(b, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
                     (b.copy(Bitmap.Config.HARDWARE, false) ?: b.copy(Bitmap.Config.ARGB_8888, false)).also { tileMs = SystemClock.uptimeMillis() - start }
                 } catch (e: Throwable) {
                     Log.w("PreviewPdf", "square of page $page not drawn", e)

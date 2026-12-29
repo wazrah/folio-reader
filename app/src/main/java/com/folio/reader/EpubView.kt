@@ -25,6 +25,7 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.RenderProcessGoneDetail
+import android.webkit.ValueCallback
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -934,7 +935,7 @@ window.__folio = (function(){
         if (key != null) findKey = key
         val t = Target.Source(page, ch, end)
         if (ch0 == chapter && ready && loaded) {
-            if (key != null) web.evaluateJavascript("__folio.mark(" + JSONObject.quote(key) + ",-1,0,0)", null)
+            if (key != null) ask("__folio.mark(" + JSONObject.quote(key) + ",-1,0,0)", null)
             jump(t)
         } else load(ch0.coerceIn(0, b.spine.size - 1), t)
     }
@@ -954,13 +955,13 @@ window.__folio = (function(){
      */
     fun setNotes(marks: List<Array<Any>>, pages: List<IntArray>) {
         notesJs = "__folio.notes(" + JSONArray(marks.map { JSONArray(it) }) + "," + JSONArray(pages.map { JSONArray(it) }) + ")"
-        if (loaded && ready) web.evaluateJavascript(notesJs + ";__folio.where($place)") { see(it); report() }
+        if (loaded && ready) ask(notesJs + ";__folio.where($place)") { see(it); report() }
     }
 
     /** Where the picked words are in the PDF: page, from, to for each page they touch. */
     fun pickSource(cb: (List<IntArray>) -> Unit) {
         if (!picked) { cb(emptyList()); return }
-        web.evaluateJavascript("__folio.pickSrc()") { r ->
+        ask("__folio.pickSrc()") { r ->
             val a = try { JSONArray(r) } catch (e: Exception) { JSONArray() }
             cb((0 until a.length()).mapNotNull { i -> a.optJSONArray(i)?.let { q -> IntArray(3) { q.optInt(it) } } })
         }
@@ -969,7 +970,7 @@ window.__folio = (function(){
     /** The first words on screen, at most about [n] letters. */
     fun firstWords(n: Int, cb: (String) -> Unit) {
         if (!loaded || place < 0) { cb(""); return }
-        web.evaluateJavascript("__folio.words($place,$n)") { r ->
+        ask("__folio.words($place,$n)") { r ->
             cb(try { JSONTokener(r ?: "null").nextValue() as? String } catch (e: Exception) { null } ?: "")
         }
     }
@@ -997,7 +998,7 @@ window.__folio = (function(){
     /** Take the search marks off. */
     fun clearFind() {
         findKey = null
-        if (loaded) web.evaluateJavascript("window.__folio && __folio.unmark()", null)
+        if (loaded) ask("window.__folio && __folio.unmark()", null)
     }
 
     /** Drop the picked text. [notify] tells the listener (to hide its actions). */
@@ -1008,7 +1009,7 @@ window.__folio = (function(){
         picked = false; picking = false; pickBusy = false; pickPending = null
         hideLoupe()
         if (!had) return
-        if (loaded) web.evaluateJavascript("window.__folio && __folio.pickClear()", null)
+        if (loaded) ask("window.__folio && __folio.pickClear()", null)
         invalidate()
         if (notify) listener?.onPick(null, null)
     }
@@ -1059,15 +1060,41 @@ window.__folio = (function(){
     fun onPause() { if (!gone) web.onPause() }
     fun onResume() { if (!gone) web.onResume() }
 
+    /** Runs [js] in the page. Once the view is let go of there is no page to ask, and an answer still on its way is dropped. */
+    private fun ask(js: String, then: ((String?) -> Unit)? = null) {
+        if (gone) return
+        web.evaluateJavascript(js, then?.let { t -> ValueCallback<String> { if (!gone) t(it) } })
+    }
+
+    /** Calls [then] when the page as it is now has been drawn; not once the view is let go of. */
+    private fun drawn(then: () -> Unit) {
+        if (gone) return
+        web.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+            override fun onComplete(requestId: Long) { if (!gone) then() }
+        })
+    }
+
+    /** Nothing that was begun goes on from here: the page is gone, or about to be. */
+    private fun halt() {
+        ready = false
+        loaded = false
+        covered = true
+        coveredAt = 0L
+        loadGen++
+        picked = false; picking = false; pickGen++
+        removeCallbacks(holdTask); removeCallbacks(relayoutTask); removeCallbacks(scrollReport)
+    }
+
     fun release() {
-        removeCallbacks(holdTask)
+        halt()
         hideLoupe()
         overlay.cancelAnim()
         if (!gone) web.stopLoading()
         web.webViewClient = WebViewClient()
         removeView(web)
-        web.destroy()
         stopCounting()
+        gone = true
+        web.destroy()
         book = null
     }
 
@@ -1078,13 +1105,7 @@ window.__folio = (function(){
     private fun lost(): Boolean {
         if (gone) return true
         gone = true
-        ready = false
-        loaded = false
-        covered = true
-        coveredAt = 0L
-        loadGen++
-        picked = false; picking = false; pickGen++
-        removeCallbacks(holdTask); removeCallbacks(relayoutTask); removeCallbacks(scrollReport)
+        halt()
         abortTurn()
         // not from inside the page's own call: the listener takes this view away
         post { if (book != null) listener?.onGone() }
@@ -1241,7 +1262,7 @@ window.__folio = (function(){
         val into = book?.entriesIn(chapter).orEmpty()
         val js = SETUP_JS + "\n__folio.apply(" + cfgJson() + ");" + mark + (notesJs?.let { "\n$it;" } ?: "") +
             if (into.isEmpty()) "" else "\n__folio.anchors(" + JSONArray(into.map { it.anchor ?: JSONObject.NULL }) + ");"
-        web.evaluateJavascript(js) { r ->
+        ask(js) { r ->
             if (g == loadGen && into.isNotEmpty()) {
                 val a = try { JSONArray(r) } catch (e: Exception) { null }
                 starts = a?.let { EpubBook.fromTop(List(it.length()) { i -> it.optInt(i, -1) }) }
@@ -1253,18 +1274,18 @@ window.__folio = (function(){
 
     private fun measure(g: Int, settle: Boolean) {
         if (g != loadGen) return
-        web.evaluateJavascript("__folio.info()") { res ->
-            if (g != loadGen) return@evaluateJavascript
+        ask("__folio.info()") { res ->
+            if (g != loadGen) return@ask
             val a = try { JSONArray(res) } catch (e: Exception) { null }
             if (a == null) {
                 if (settle) { ready = true; settled() }
-                return@evaluateJavascript
+                return@ask
             }
             if (a.optInt(1) > 0 && !lenient) {
                 // badly formed XHTML: retry with the forgiving HTML parser
                 lenient = true
                 web.loadUrl(urlFor(book!!.spine[chapter].path))
-                return@evaluateJavascript
+                return@ask
             }
             val newPages = max(1, a.optInt(0, 1))
             docHeightCss = a.optDouble(2, 0.0).toFloat()
@@ -1275,7 +1296,7 @@ window.__folio = (function(){
                     pages = newPages
                     pageOf(place) { p -> goPage(if (p >= 0) p else floor(f * pages + 1e-4f).toInt()) { report() } }
                 }
-                return@evaluateJavascript
+                return@ask
             }
             val keepFrac = page.toFloat() / pages.coerceAtLeast(1)
             pages = newPages
@@ -1302,16 +1323,16 @@ window.__folio = (function(){
             }
             is Target.Source -> {
                 val find = if (t.end >= 0) "__folio.markSrc(${t.page},${t.ch},${t.end})" else "__folio.seek(${t.page},${t.ch})"
-                web.evaluateJavascript(find) { r ->
+                ask(find) { r ->
                     place = r?.toIntOrNull() ?: 0
                     pageOf(place) { p -> goPage(max(0, p), then = then) }
                 }
             }
             // these scroll to their spot themselves when scrolling, and otherwise say which page it is on
-            is Target.Anchor -> web.evaluateJavascript("__folio.anchorPage(${JSONObject.quote(t.id)})") { r ->
+            is Target.Anchor -> ask("__folio.anchorPage(${JSONObject.quote(t.id)})") { r ->
                 goPage(max(0, r?.toIntOrNull() ?: 0), moved = true, then)
             }
-            is Target.Find -> web.evaluateJavascript(findJs(t)) { r ->
+            is Target.Find -> ask(findJs(t)) { r ->
                 val p = r?.toIntOrNull() ?: -1
                 if (p < 0) landFrac(t.pos, then) else goPage(p, moved = true, then)
             }
@@ -1319,14 +1340,14 @@ window.__folio = (function(){
     }
 
     private fun landFrac(f: Float, then: () -> Unit) {
-        if (cfg.scroll) web.evaluateJavascript("__folio.scrollFrac($f)") { goPage(0, moved = true, then) }
+        if (cfg.scroll) ask("__folio.scrollFrac($f)") { goPage(0, moved = true, then) }
         else goPage(floor(f * pages + 1e-4f).toInt(), moved = true, then)
     }
 
     /** The page the word at [o] is on, or -1; when scrolling, scrolls to it. */
     private fun pageOf(o: Int, cb: (Int) -> Unit) {
         if (o < 0) { cb(-1); return }
-        web.evaluateJavascript("__folio.pageOf($o)") { cb(it?.toIntOrNull() ?: -1) }
+        ask("__folio.pageOf($o)") { cb(it?.toIntOrNull() ?: -1) }
     }
 
     /**
@@ -1337,7 +1358,7 @@ window.__folio = (function(){
     private fun goPage(p: Int, moved: Boolean = false, then: (() -> Unit)? = null) {
         val look = {
             val held = if (moved) -1 else place
-            web.evaluateJavascript(if (cfg.scroll) "__folio.where($held)" else "__folio.go($page,$held)") {
+            ask(if (cfg.scroll) "__folio.where($held)" else "__folio.go($page,$held)") {
                 see(it)
                 if (moved) place = seen?.place ?: -1
                 then?.invoke()
@@ -1453,31 +1474,27 @@ window.__folio = (function(){
             coveredAt = 0L
             invalidate()
         }
-        web.postVisualStateCallback(-1L, object : WebView.VisualStateCallback() {
-            override fun onComplete(requestId: Long) = off()
-        })
+        drawn { off() }
         // the page may not be drawing just now (the screen is off, say)
         postDelayed({ off() }, 400)
     }
 
     private fun settled() {
-        if (book?.fixedLayout == false) web.evaluateJavascript("window.__folio && __folio.pics()", null)
+        if (book?.fixedLayout == false) ask("window.__folio && __folio.pics()", null)
         report()
         uncover()
         if (turnDir != 0) {
             if (queuedBack != 0) { val b = queuedBack; queuedBack = 0; moveWeb(b); return }
             val id = ++vsId
-            web.postVisualStateCallback(id, object : WebView.VisualStateCallback() {
-                override fun onComplete(requestId: Long) {
-                    if (requestId != vsId || turnDir == 0) return
-                    if (!animDone) {
-                        val s = capture()
-                        if (turnDir > 0) overlay.later = s else overlay.earlier = s
-                    }
-                    webSettled = true
-                    tryFinishTurn()
+            drawn {
+                if (id != vsId || turnDir == 0) return@drawn
+                if (!animDone) {
+                    val s = capture()
+                    if (turnDir > 0) overlay.later = s else overlay.earlier = s
                 }
-            })
+                webSettled = true
+                tryFinishTurn()
+            }
         } else if (queued != 0) {
             runQueued()
         }
@@ -1526,7 +1543,7 @@ window.__folio = (function(){
             web.draw(c)
             c.translate(web.scrollX.toFloat(), web.scrollY.toFloat())
             drawRibbons(c)
-            web.evaluateJavascript("__folio.fresh()", null)
+            ask("__folio.fresh()", null)
             b
         } catch (e: Throwable) {
             null
@@ -1570,8 +1587,8 @@ window.__folio = (function(){
 
     private val scrollReport = Runnable {
         if (!ready || !cfg.scroll) return@Runnable
-        web.evaluateJavascript("__folio.where()") {
-            if (!ready) return@evaluateJavascript
+        ask("__folio.where()") {
+            if (!ready) return@ask
             see(it)
             place = seen?.place ?: -1
             report()
@@ -1613,7 +1630,7 @@ window.__folio = (function(){
         if (!ready) { otherwise(); return }
         val cx = (x - web.left) / cssScale
         val cy = (y - web.top) / cssScale
-        web.evaluateJavascript("__folio.linkAt($cx,$cy)") { r ->
+        ask("__folio.linkAt($cx,$cy)") { r ->
             val href = try { JSONTokener(r ?: "null").nextValue() as? String } catch (e: Exception) { null }
             if (!href.isNullOrEmpty()) openLink(href) else if (notesJs != null) markOr(cx, cy, otherwise) else otherwise()
         }
@@ -1621,9 +1638,9 @@ window.__folio = (function(){
 
     /** The same for a highlight in a PDF's text. */
     private fun markOr(cx: Float, cy: Float, otherwise: () -> Unit) {
-        web.evaluateJavascript("__folio.noteAt($cx,$cy)") { r ->
+        ask("__folio.noteAt($cx,$cy)") { r ->
             val a = try { JSONArray(r) } catch (e: Exception) { null }
-            if (a == null || a.length() < 5) { otherwise(); return@evaluateJavascript }
+            if (a == null || a.length() < 5) { otherwise(); return@ask }
             fun v(i: Int, off: Int) = a.optDouble(i, 0.0).toFloat() * cssScale + off
             listener?.onMarkTap(a.optString(0), RectF(v(1, web.left), v(2, web.top), v(3, web.left), v(4, web.top)))
         }
@@ -1647,10 +1664,10 @@ window.__folio = (function(){
         val g = ++pickGen
         pickBusy = true
         val x = downX; val y = downY
-        web.evaluateJavascript("__folio.pickStart(${cssX(x)},${cssY(y)})") { r ->
-            if (g != pickGen) return@evaluateJavascript
+        ask("__folio.pickStart(${cssX(x)},${cssY(y)})") { r ->
+            if (g != pickGen) return@ask
             pickBusy = false
-            if (r != "1") { picking = false; return@evaluateJavascript }
+            if (r != "1") { picking = false; return@ask }
             picked = true
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             if (picking) { showLoupe(lastX, lastY); extendPick(lastX, lastY) } else finishPick()
@@ -1663,8 +1680,8 @@ window.__folio = (function(){
         if (pickBusy) { pickPending = PointF(x, y); return }
         pickBusy = true
         val g = pickGen
-        web.evaluateJavascript("__folio.pickTo(${cssX(x)},${cssY(y)})") {
-            if (g != pickGen) return@evaluateJavascript
+        ask("__folio.pickTo(${cssX(x)},${cssY(y)})") {
+            if (g != pickGen) return@ask
             pickBusy = false
             runPending()
         }
@@ -1680,11 +1697,11 @@ window.__folio = (function(){
     private fun finishPick() {
         if (!picked) return
         val g = pickGen
-        web.evaluateJavascript("__folio.pickInfo()") { r ->
-            if (g != pickGen || picking) return@evaluateJavascript
+        ask("__folio.pickInfo()") { r ->
+            if (g != pickGen || picking) return@ask
             val a = try { JSONArray(r) } catch (e: Exception) { null }
             val text = a?.optString(0).orEmpty()
-            if (a == null || text.isBlank()) { clearPick(); return@evaluateJavascript }
+            if (a == null || text.isBlank()) { clearPick(); return@ask }
             for (i in 0 until 6) {
                 val v = a.optDouble(i + 1, 0.0).toFloat() * cssScale
                 handles[i] = v + if (i % 3 == 0) web.left else web.top
@@ -1716,8 +1733,8 @@ window.__folio = (function(){
         pickBusy = true
         listener?.onPick(null, null)
         invalidate()
-        web.evaluateJavascript("__folio.pickHandle($which)") {
-            if (g != pickGen) return@evaluateJavascript
+        ask("__folio.pickHandle($which)") {
+            if (g != pickGen) return@ask
             pickBusy = false
             runPending()
         }
@@ -1776,9 +1793,9 @@ window.__folio = (function(){
         val js = "__folio.zoomBy(" + zoomNext.joinToString(",") + ")"
         dropZoom()
         zoomBusy = true
-        web.evaluateJavascript(js) { r ->
+        ask(js) { r ->
             zoomBusy = false
-            if (g != loadGen || !ready) { dropZoom(); return@evaluateJavascript }
+            if (g != loadGen || !ready) { dropZoom(); return@ask }
             size = r?.toFloatOrNull() ?: 1f
             if (zoomNext[0] != 1f || zoomNext[3] != 0f || zoomNext[4] != 0f) sendZoom()
         }

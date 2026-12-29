@@ -180,6 +180,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     override fun onDestroy() {
         super.onDestroy()
+        onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         if (::search.isInitialized) search.release()
         if (::epub.isInitialized) epub.release()
         val d = doc

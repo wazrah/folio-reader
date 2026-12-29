@@ -24,6 +24,7 @@ import android.text.format.Formatter
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
@@ -88,6 +89,9 @@ class PreviewActivity : Activity() {
     private var cacheFile: File? = null
     private var closing = false
     private var topInset = 0
+    private var bottomInset = 0
+    private lateinit var header: LinearLayout
+    private lateinit var openRow: FrameLayout
     private var pages: PreviewPagesView? = null
     private var coverView: ImageView? = null
     /** Where the pages were before the phone made this screen anew. */
@@ -127,8 +131,7 @@ class PreviewActivity : Activity() {
         super.onConfigurationChanged(newConfig)
         if (!::pageHost.isInitialized) return
         pages?.clearPick()
-        pageHost.layoutParams = pageHost.layoutParams.apply { height = pageBoxHeight() }
-        coverView?.maxHeight = pageBoxHeight()
+        arrange()
     }
 
     override fun onTrimMemory(level: Int) {
@@ -180,7 +183,7 @@ class PreviewActivity : Activity() {
         sheet.addView(handle, LinearLayout.LayoutParams(MATCH_PARENT, dp(16)).apply { bottomMargin = dp(10) })
 
         // name, details, "..." and close
-        val header = LinearLayout(this).apply {
+        header = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
@@ -211,7 +214,7 @@ class PreviewActivity : Activity() {
         sheet.addView(pageHost, LinearLayout.LayoutParams(MATCH_PARENT, pageBoxHeight()).apply { topMargin = dp(20) })
 
         // Open: on to the full reader
-        val openRow = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
+        openRow = FrameLayout(this).apply { clipChildren = false; clipToPadding = false }
         openButton = primaryButton(c, getString(R.string.preview_open), null) { openFully() }.apply { minimumWidth = dp(180) }
         openRow.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
         sheet.addView(openRow, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
@@ -225,10 +228,12 @@ class PreviewActivity : Activity() {
             sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, dp(24) + b.bottom)
             (frame.layoutParams as FrameLayout.LayoutParams).topMargin = b.top + dp(12)
             topInset = b.top
+            bottomInset = b.bottom
+            arrange()
             insets
         }
 
-        if (again) return
+        if (again) { scrim.alpha = 1f; return }
         // slide up over the other app
         sheet.translationY = resources.displayMetrics.heightPixels.toFloat()
         sheet.post {
@@ -238,9 +243,30 @@ class PreviewActivity : Activity() {
         }
     }
 
+    /** A phone held sideways: too low for a button under the page. */
+    private val low get() = resources.displayMetrics.heightPixels < dp(480)
+
+    /** Fits the sheet to the screen; on a low one Open goes up beside the name. */
+    private fun arrange() {
+        val home = if (low) header else openRow
+        if (openButton.parent !== home) {
+            (openButton.parent as? ViewGroup)?.removeView(openButton)
+            openButton.minimumWidth = if (low) 0 else dp(180)
+            if (low) header.addView(openButton, 1, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(12) })
+            else openRow.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.CENTER))
+        }
+        openRow.visibility = if (low) View.GONE else View.VISIBLE
+        val h = pageBoxHeight()
+        val lp = pageHost.layoutParams
+        if (lp.height != h) { lp.height = h; pageHost.layoutParams = lp }
+        coverView?.maxHeight = h
+    }
+
     /** Height of the page area: most of a tall phone screen, less when it is held sideways. */
     private fun pageBoxHeight(): Int {
         val h = resources.displayMetrics.heightPixels
+        // all but what stands above and below it: the gap over the sheet, its handle, the name and the edges
+        if (low) return max(dp(96), h - topInset - bottomInset - dp(150))
         val landscape = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
         return (h * if (landscape) 0.42f else 0.56f).toInt()
     }

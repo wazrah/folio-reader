@@ -11,6 +11,12 @@ and the APK to install where one is attached.
   back and forth between two pages and read both again each time. It now finishes the page at hand first.
 - While you look at a zoomed page, the largest zoom is drawn ahead of time too.
 
+### Fixed
+- Leaving an EPUB while it was still opening could close Folio.
+- A damaged page in a PDF says that it can't be shown on Android 16 too.
+- Quick preview: with the phone held sideways, Open is beside the book's name instead of below the edge of the
+  screen, and the app behind stays dimmed after a switch to dark mode.
+
 ## 1.9.12 (2026-12-29)
 
 ### Fixed

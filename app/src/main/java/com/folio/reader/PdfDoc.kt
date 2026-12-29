@@ -39,6 +39,9 @@ class TextSel(
     val stopRtl: Boolean = false,
 )
 
+/** The page can't be read: newer Androids open it all the same, without a size, and draw nothing. */
+val PdfRenderer.Page.damaged get() = width <= 0 || height <= 0
+
 /** Thrown when the PDF needs a password (wrong = a password was given but rejected). */
 class PasswordException(val wrong: Boolean) : Exception("password required")
 
@@ -51,7 +54,8 @@ object Sizes {
         from.exists() && DataInputStream(from.inputStream().buffered()).use { s ->
             val same = s.readLong() == pdf.length() && s.readLong() == pdf.lastModified() && s.readInt() == w.size
             if (same) for (i in w.indices) { w[i] = s.readFloat(); h[i] = s.readFloat() }
-            same && w.all { it >= 1f } && h.all { it >= 1f }
+            // (1 by 1 is what a damaged page was put down as before 1.9.13)
+            same && w.all { it >= 1f } && h.all { it >= 1f } && w.indices.none { w[it] == 1f && h[it] == 1f }
         }
     } catch (e: Exception) {
         false
@@ -68,8 +72,10 @@ object Sizes {
         for (i in w.indices) {
             try {
                 val (pw, ph) = read(i)
-                w[i] = max(1, pw).toFloat()
-                h[i] = max(1, ph).toFloat()
+                // newer Androids give a page they can't read no size, instead of refusing it
+                if (pw <= 0 || ph <= 0) throw IllegalStateException("no size")
+                w[i] = pw.toFloat()
+                h[i] = ph.toFloat()
                 if (good < 0) for (k in 0 until i) { w[k] = w[i]; h[k] = h[i] }
                 good = i
             } catch (e: Exception) {
@@ -318,8 +324,7 @@ class PdfDoc private constructor(
         if (closing) return false
         return try {
             bmp.eraseColor(Color.WHITE)
-            on(page) { it.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
-            true
+            on(page) { if (it.damaged) false else { it.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY); true } }
         } catch (e: Exception) {
             Log.w(TAG, "render failed p=$page", e)
             false
