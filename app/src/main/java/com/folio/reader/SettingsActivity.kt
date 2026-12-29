@@ -3,8 +3,11 @@ package com.folio.reader
 import android.app.Activity
 import android.app.LocaleManager
 import android.app.UiModeManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.LocaleList
 import android.text.TextUtils
@@ -216,6 +219,8 @@ class SettingsActivity : Activity() {
                 addView(calmText(getString(R.string.version, version), 13f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
             }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         })
+        actionRow(about, LineIcon.Kind.GLOBE, getString(R.string.powered_by), null, enabled = true) { openLink("https://dqtech.online") }
+        actionRow(about, LineIcon.Kind.PERSON, getString(R.string.x_account), getString(R.string.x_name), enabled = true) { openLink("https://x.com/wazrah") }
         content.addView(note(getString(R.string.about_body)))
 
         setContentView(root)
@@ -291,6 +296,11 @@ class SettingsActivity : Activity() {
                 root.post { Notice.show(root, c, getString(R.string.layouts_reset), null, offsetPx = bottomInset) }
             }
             .show()
+    }
+
+    /** Hands a web address to the phone's browser, or to the app that opens it; Folio itself has no internet access. */
+    private fun openLink(url: String) {
+        try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } catch (_: ActivityNotFoundException) {}
     }
 
     private fun confirmForgetAll() {
@@ -488,7 +498,7 @@ class SettingsActivity : Activity() {
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
     }
 
-    private fun actionRow(group: LinearLayout, kind: LineIcon.Kind, label: String, sub: String, enabled: Boolean, onClick: () -> Unit) {
+    private fun actionRow(group: LinearLayout, kind: LineIcon.Kind, label: String, sub: String?, enabled: Boolean, onClick: () -> Unit) {
         divider(group)
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -500,7 +510,7 @@ class SettingsActivity : Activity() {
         row.addView(iconBadge(c, kind, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), 0, dp(8), 0) }
         texts.addView(calmText(label, 16f, c.text, CalmType.medium).apply { maxLines = 2; ellipsize = TextUtils.TruncateAt.END })
-        texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
+        if (sub != null) texts.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(3), 0, 0) })
         row.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         if (enabled) row.addView(icon(LineIcon.Kind.ARROW_RIGHT, c.text2, 20))
         group.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))

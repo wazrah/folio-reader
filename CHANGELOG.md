@@ -4,6 +4,11 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.14 (2026-12-29)
+
+### Added
+- Settings, under About: "Powered by dqtech.online" and the X account @wazrah. A tap opens the site or the account.
+
 ## 1.9.13 (2026-12-29)
 
 ### Changed
