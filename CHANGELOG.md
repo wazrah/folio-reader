@@ -9,6 +9,10 @@ and the APK to install where one is attached.
 ### Added
 - Settings, under About: "Powered by dqtech.online" and the X account @wazrah. A tap opens the site or the account.
 
+### Fixed
+- A closed book is let go of at once, instead of staying in memory for up to ten minutes when the screen is kept on
+  while reading.
+
 ## 1.9.13 (2026-12-29)
 
 ### Changed
