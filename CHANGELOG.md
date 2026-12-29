@@ -4,6 +4,19 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.11 (2026-12-29)
+
+### Changed
+- Zooming further in the quick preview, past a double tap, and zooming right after it opens get sharp sooner.
+
+## 1.9.10 (2026-12-29)
+
+### Changed
+- **Zooming in the quick preview stays sharp.** The pages are drawn sharp ahead of time, while you look at them,
+  so a pinch or a double tap no longer goes blurry first and sharp a moment later. What was drawn is kept while
+  you zoom and move about, instead of being thrown away at every change. If a page is slow to draw, the sharp
+  part fades in without a jump.
+
 ## 1.9.9 (2026-12-23)
 
 ### Fixed
