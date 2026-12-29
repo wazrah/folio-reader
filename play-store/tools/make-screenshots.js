@@ -3,7 +3,7 @@
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
-const R = process.argv[3]; // raw captures folder
+const R = require('path').resolve(process.argv[3]); // raw captures folder
 const OUT = process.argv[2];
 const iconFrag = fs.readFileSync(require('path').join(__dirname, 'icon_inner.svgfrag'), 'utf8');
 const iconSvg = (size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="13 13 82 82"><rect x="0" y="0" width="108" height="108" fill="#F4EFE8"/>${iconFrag}</svg>`;
@@ -59,10 +59,13 @@ function featureGraphic() {
 const SL = [
   ['library', 'A calm home for your books', 'PDFs and EPUBs in one quiet library. Pick up right where you left off.'],
   ['curl', 'Turns like a real book', 'Drag a corner and the page curls. Unfold for two pages side by side.'],
+  ['text', 'Read any PDF as flowing text', 'Text view lays the words out again to fit your screen, at the size you like.'],
   ['paper', 'Paper colours that are easy on the eyes', 'Ivory, Kindle, Sepia, Night and more, for PDFs and EPUBs.'],
   ['highlight', 'Highlight, translate, or ask AI', 'Pick any text to highlight it, translate it, or ask Claude, ChatGPT or Gemini.'],
   ['password', 'Locked PDFs open straight away', 'Remember the password, kept encrypted on your phone.'],
 ];
+// raw capture number for each slide (captures were taken before Text view was added)
+const RAW = { library: '01', curl: '02', text: '06', paper: '03', highlight: '04', password: '05' };
 const P = { capSide: 80, capTop: 110, eye: 26, h1: 76, p: 35, pMax: 880 };
 const SQ = { capSide: 110, capTop: 56, eye: 24, h1: 66, p: 31, pMax: 1120 };
 const LS = { capSide: 200, capTop: 56, eye: 24, h1: 70, p: 32, pMax: 1300 };
@@ -71,14 +74,17 @@ const TL = { capSide: 90, capTop: 110, eye: 26, h1: 78, p: 35, pMax: 980 };
 const jobs = [];
 SL.forEach(([k, t, sub], i) => {
   const n = String(i + 1).padStart(2, '0');
-  jobs.push([`phone/${n}-${k}.png`, 1080, 1920, shot({ w: 1080, h: 1920, s: P, img: `f-${n}-${k}.png`, iw: 884, ih: 2208, screenH: 1270, top: 585, kind: 'phone', t, sub })]);
+  jobs.push([`phone/${n}-${k}.png`, 1080, 1920, shot({ w: 1080, h: 1920, s: P, img: `f-${RAW[k]}-${k}.png`, iw: 884, ih: 2208, screenH: 1270, top: 585, kind: 'phone', t, sub })]);
 });
-const F = (n, k) => `u-${n}-${k}.png`;
-jobs.push(['foldable/01-inner-1x1-library.png', 1440, 1440, shot({ w: 1440, h: 1440, s: SQ, img: F('01', 'library'), iw: 1768, ih: 2208, screenH: 1050, top: 330, kind: 'fold', t: SL[0][1], sub: SL[0][2] })]);
-jobs.push(['foldable/02-inner-1x1-curl.png', 1440, 1440, shot({ w: 1440, h: 1440, s: SQ, img: F('02', 'curl'), iw: 1768, ih: 2208, screenH: 1050, top: 330, kind: 'fold', t: SL[1][1], sub: SL[1][2] })]);
-jobs.push(['foldable/03-inner-1x1-paper.png', 1440, 1440, shot({ w: 1440, h: 1440, s: SQ, img: F('03', 'paper'), iw: 1768, ih: 2208, screenH: 1050, top: 330, kind: 'fold', t: SL[2][1], sub: SL[2][2] })]);
-jobs.push(['foldable/04-inner-4x3-highlight.png', 1920, 1440, shot({ w: 1920, h: 1440, s: LS, img: 'u-04-highlight-landscape.png', iw: 2208, ih: 1768, screenH: 1010, top: 350, kind: 'foldL', t: SL[3][1], sub: SL[3][2] })]);
-jobs.push(['foldable/05-10x16-password.png', 1200, 1920, shot({ w: 1200, h: 1920, s: TL, img: F('05', 'password'), iw: 1768, ih: 2208, screenH: 1250, top: 590, kind: 'fold', t: SL[4][1], sub: SL[4][2] })]);
+const FOLD = { library: '1x1', curl: '1x1', text: '1x1', paper: '1x1', highlight: '4x3', password: '10x16' };
+SL.forEach(([k, t, sub], i) => {
+  const n = String(i + 1).padStart(2, '0');
+  const r = FOLD[k];
+  const name = `foldable/${n}-${r === '10x16' ? '' : 'inner-'}${r}-${k}.png`;
+  if (r === '1x1') jobs.push([name, 1440, 1440, shot({ w: 1440, h: 1440, s: SQ, img: `u-${RAW[k]}-${k}.png`, iw: 1768, ih: 2208, screenH: 1050, top: 330, kind: 'fold', t, sub })]);
+  if (r === '4x3') jobs.push([name, 1920, 1440, shot({ w: 1920, h: 1440, s: LS, img: `u-${RAW[k]}-${k}-landscape.png`, iw: 2208, ih: 1768, screenH: 1010, top: 350, kind: 'foldL', t, sub })]);
+  if (r === '10x16') jobs.push([name, 1200, 1920, shot({ w: 1200, h: 1920, s: TL, img: `u-${RAW[k]}-${k}.png`, iw: 1768, ih: 2208, screenH: 1250, top: 590, kind: 'fold', t, sub })]);
+});
 jobs.push(['graphics/feature-graphic-1024x500.png', 1024, 500, featureGraphic()]);
 
 (async () => {
@@ -87,6 +93,7 @@ jobs.push(['graphics/feature-graphic-1024x500.png', 1024, 500, featureGraphic()]
     const page = await browser.newPage({ viewport: { width: w, height: h }, deviceScaleFactor: 1 });
     fs.writeFileSync(require('path').join(require('os').tmpdir(), 'folio-shot.html'), html);
     await page.goto('file://' + require('path').join(require('os').tmpdir(), 'folio-shot.html'));
+    await page.waitForFunction(() => [...document.images].every(i => i.complete && i.naturalWidth > 0), null, { timeout: 15000 }).catch(async () => console.log("NOT LOADED", name, await page.evaluate(() => [...document.images].map(i => i.src + " " + i.naturalWidth))));
     await page.waitForTimeout(200);
     const out = path.join(OUT, name);
     fs.mkdirSync(path.dirname(out), { recursive: true });
