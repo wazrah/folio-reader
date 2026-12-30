@@ -23,11 +23,13 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.folio.reader"
+        // The name Google Play and Android know the app by; it can never change once it is on Play.
+        // Up to 1.9.15 it was com.folio.reader, which another app on Play has. The code keeps that name (namespace).
+        applicationId = "online.dqtech.folio"
         minSdk = 35
         targetSdk = 36
-        versionCode = 46
-        versionName = "1.9.15"
+        versionCode = 47
+        versionName = "1.0"
     }
 
     signingConfigs {
