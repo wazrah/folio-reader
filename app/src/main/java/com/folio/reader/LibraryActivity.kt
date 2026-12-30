@@ -214,6 +214,17 @@ class LibraryActivity : Activity() {
             }
         })
         content.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
+        // Once the search box is scrolled out of sight it lets go of the cursor (and the keyboard goes):
+        // Android brings the box with the cursor back into sight when a keyboard is connected, which
+        // threw the list back to the top.
+        root.isFocusableInTouchMode = true
+        root.defaultFocusHighlightEnabled = false
+        scroll.setOnScrollChangeListener { _, _, y, _, _ ->
+            if (y > search.bottom && search.edit.hasFocus()) {
+                root.requestFocus()
+                window.insetsController?.hide(WindowInsets.Type.ime())
+            }
+        }
 
         continueHost = FrameLayout(this).apply { clipChildren = false }
         content.addView(continueHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
