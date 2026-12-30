@@ -4,6 +4,14 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.0 for Google Play (2026-12-30)
+
+The first version for Google Play, so the numbers start again at 1.0. It does everything 1.9.15 does.
+
+### Changed
+- Android knows Folio by a new package name, `online.dqtech.folio`. It installs as a separate app beside a Folio
+  of version 1.9.15 or older, and starts with an empty library: Android keeps the files of the two apart.
+
 ## 1.9.15 (2026-12-30)
 
 ### Added
