@@ -835,6 +835,15 @@ window.__folio = (function(){
     private var pickBusy = false
     private var pickPending: PointF? = null
     private var pickGen = 0
+    /** This touch is a mouse's: dragging over words or a double click picks them. */
+    private var mouse = false
+    private var mouseTried = false
+    private var doubleClick = false
+    /** The click only put picked words down. */
+    private var putDown = false
+    private val wheel = WheelSteps()
+    /** When the wheel last moved the page: a chapter's end stops it for a moment. */
+    private var wheelMovedAt = 0L
     private var lastX = 0f
     /** Handle positions in view px: x, top, bottom of the start one, then of the end one. */
     private val handles = FloatArray(6)
@@ -1653,9 +1662,13 @@ window.__folio = (function(){
     private fun cssX(x: Float) = (x - web.left) / cssScale
     private fun cssY(y: Float) = (y - web.top) / cssScale
 
-    /** The finger has been held still on the page: pick the word under it. */
-    private fun beginPick() {
-        if (dragMode != 0 || menuOpen || !ready || turnDir != 0 || book == null) return
+    /**
+     * The finger has been held still on the page: pick the word under it. A mouse picks at once,
+     * and does what [missed] says where there are no words.
+     */
+    private fun beginPick(missed: (() -> Unit)? = null) {
+        if (dragMode != 0 || menuOpen || !ready || turnDir != 0 || book == null) { missed?.invoke(); return }
+        removeCallbacks(holdTask)
         // the rest of this touch is a pick: the tap detector must not see it end as a tap
         val now = android.os.SystemClock.uptimeMillis()
         MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, lastX, lastY, 0).also { taps.onTouchEvent(it); it.recycle() }
@@ -1667,9 +1680,9 @@ window.__folio = (function(){
         ask("__folio.pickStart(${cssX(x)},${cssY(y)})") { r ->
             if (g != pickGen) return@ask
             pickBusy = false
-            if (r != "1") { picking = false; return@ask }
+            if (r != "1") { picking = false; pickPending = null; missed?.invoke(); return@ask }
             picked = true
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if (missed == null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             if (picking) { showLoupe(lastX, lastY); extendPick(lastX, lastY) } else finishPick()
         }
     }
@@ -1718,7 +1731,7 @@ window.__folio = (function(){
     /** -1 = on the start handle, 1 = on the end handle, 0 = neither. */
     private fun handleAt(x: Float, y: Float): Int {
         if (!picked) return 0
-        val reach = dp(30f)
+        val reach = dp(if (mouse) 12f else 30f)
         if (hypot(x - handles[3], y - handles[5] - dp(8f)) < reach) return 1
         if (hypot(x - handles[0], y - handles[2] - dp(8f)) < reach) return -1
         return 0
@@ -1742,6 +1755,7 @@ window.__folio = (function(){
 
     /** The loupe over the finger while picking, so the words under it can be read. */
     private fun showLoupe(x: Float, y: Float) {
+        if (mouse) return // no finger over the words
         val m = loupe ?: Magnifier.Builder(this)
             .setSize(dp(150f).toInt(), dp(56f).toInt())
             .setInitialZoom(1.6f)
@@ -1823,10 +1837,12 @@ window.__folio = (function(){
         override fun onSingleTapUp(e: MotionEvent): Boolean {
             if (menuOpen) { listener?.onMenuTap(); closedMenu = true; return true }
             closedMenu = false
+            if (putDown) return true
             if (footerIcon.contains(e.x, e.y)) { listener?.onFooterTap(true); return true }
             if (footerTouch.contains(e.x, e.y)) { listener?.onFooterTap(false); return true }
             // on a page of fixed layout a double tap makes it larger, so there a tap waits for a second one
-            if (!waits(e)) act(e)
+            // a click waits too: a double one picks a word
+            if (!mouse && !waits(e)) act(e)
             return true
         }
         private fun waits(e: MotionEvent) = fixed && (size > 1.01f || zone(e.x) == 0)
@@ -1837,19 +1853,57 @@ window.__folio = (function(){
         override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
             val closed = closedMenu
             closedMenu = false
-            if (!closed && !menuOpen && waits(e) && !footerIcon.contains(e.x, e.y) && !footerTouch.contains(e.x, e.y)) act(e)
+            if (!closed && !putDown && !menuOpen && (mouse || waits(e)) && !footerIcon.contains(e.x, e.y) && !footerTouch.contains(e.x, e.y)) act(e)
             return true
         }
         override fun onDoubleTap(e: MotionEvent): Boolean {
             // the second tap of one that closed the menu
             if (closedMenu || menuOpen) { closedMenu = false; return true }
             if (footerIcon.contains(e.x, e.y) || footerTouch.contains(e.x, e.y)) return true
-            if (waits(e)) { zoomBy(if (size > 1.01f) 1f / size else 2.5f, e.x, e.y, 0f, 0f); return true }
-            val z = zone(e.x)
-            if (z != 0) tapTurn(z)
+            if (mouse) doubleClick = true else twice(e.x, e.y)
             return true
         }
     }).apply { setIsLongpressEnabled(false) }
+
+    /** A double tap at ([x], [y]): makes a page of fixed layout larger, and by the edges turns the page. */
+    private fun twice(x: Float, y: Float) {
+        val z = zone(x)
+        if (fixed && (size > 1.01f || z == 0)) zoomBy(if (size > 1.01f) 1f / size else 2.5f, x, y, 0f, 0f)
+        else if (z != 0) tapTurn(z)
+    }
+
+    /** A drag with the mouse that began beside the words goes on as any drag. */
+    private fun dragOn() {
+        if (velocity == null) return // it has ended
+        pickGesture = false
+        downX = lastX; downY = lastY
+    }
+
+    /** The mouse wheel, before the page in the WebView gets it: scrolls, or turns the pages. */
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (!ev.isWheel()) return super.dispatchGenericMotionEvent(ev)
+        if (book == null || velocity != null) return true
+        val (dx, dy) = ev.wheelBy(context)
+        if (fixed && size > 1.01f) { scroller.forceFinished(true); zoomBy(1f, ev.x, ev.y, -dx, -dy); return true }
+        if (cfg.scroll) {
+            if (!ready) return true
+            if (dy != 0f && web.canScrollVertically(if (dy > 0) 1 else -1)) {
+                clearPick()
+                scroller.forceFinished(true)
+                val px = (dy + scrollRemainder).toInt()
+                scrollRemainder = dy + scrollRemainder - px
+                web.scrollBy(0, px)
+                wheelMovedAt = ev.eventTime
+                scheduleScrollReport()
+                return true
+            }
+            // the end of a chapter: a turn of the wheel after a short stop goes on to the next
+            if (ev.eventTime - wheelMovedAt < 350) { wheelMovedAt = ev.eventTime; return true }
+        }
+        val d = wheel.add(ev)
+        if (d != 0) step(d)
+        return true
+    }
 
     override fun onInterceptTouchEvent(ev: MotionEvent) = true
 
@@ -1857,13 +1911,18 @@ window.__folio = (function(){
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             pickGesture = false
+            mouse = ev.isMousePress()
+            mouseTried = false
+            doubleClick = false
+            putDown = false
             if (picked && !picking) {
                 // on a handle: move that end; anywhere else: put the picked words down
                 val which = handleAt(ev.x, ev.y)
                 if (which != 0) { lastX = ev.x; lastY = ev.y; startHandleDrag(which); return true }
                 clearPick()
-                pickGesture = true
-                return true
+                // a mouse may go on to pick other words with the same press
+                if (mouse) putDown = true
+                else { pickGesture = true; return true }
             }
         }
         if (pickGesture) return pickTouch(ev)
@@ -1891,6 +1950,13 @@ window.__folio = (function(){
                 if (!scroller.isFinished) scroller.forceFinished(true)
                 pullFromEnd = !web.canScrollVertically(1)
                 pullFromStart = !web.canScrollVertically(-1)
+                if (doubleClick) {
+                    doubleClick = false
+                    mouseTried = true
+                    val x = ev.x
+                    val y = ev.y
+                    beginPick(missed = { twice(x, y) })
+                }
             }
             MotionEvent.ACTION_MOVE -> {
                 val dx = ev.x - downX
@@ -1898,6 +1964,12 @@ window.__folio = (function(){
                 val fromX = lastX
                 lastX = ev.x
                 if (abs(dx) > touchSlop || abs(dy) > touchSlop || ev.pointerCount > 1) removeCallbacks(holdTask)
+                // dragging with a mouse picks words; where there are none under it, it drags the page
+                if (mouse && !mouseTried && dragMode == 0 && hypot(dx, dy) > dp(3f)) {
+                    mouseTried = true
+                    beginPick(missed = ::dragOn)
+                    if (pickGesture) return true
+                }
                 if (dragMode == 0 && !menuOpen && (abs(dx) > touchSlop || abs(dy) > touchSlop)) {
                     dragMode = when {
                         size > 1.01f -> 5

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- a name for Android to keep the scroll position by when the screen is made anew -->
+    <item type="id" name="settings_scroll" />
+</resources>

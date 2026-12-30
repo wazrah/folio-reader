@@ -41,6 +41,8 @@ class LibraryActivity : Activity() {
 
     private companion object {
         const val REQ_OPEN = 7
+        const val STATE_QUERY = "query"
+        const val STATE_SCROLL = "scroll"
     }
 
     private val io = Executors.newSingleThreadExecutor()
@@ -48,6 +50,7 @@ class LibraryActivity : Activity() {
     private lateinit var settings: Settings
 
     private lateinit var root: FrameLayout
+    private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
     private lateinit var countLabel: TextView
     private lateinit var search: InputPill
@@ -82,7 +85,33 @@ class LibraryActivity : Activity() {
         val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         buildUi()
         window.insetsController?.setSystemBarsAppearance(if (night) 0 else mask, mask)
-        if (savedInstanceState == null) handleIntent(intent)
+        if (savedInstanceState == null) handleIntent(intent) else restore(savedInstanceState)
+    }
+
+    /** The screen is made anew when the phone goes dark, say: the words searched for and the place come back. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(STATE_QUERY, search.edit.text.toString())
+        outState.putInt(STATE_SCROLL, scroll.scrollY)
+    }
+
+    private fun restore(state: Bundle) {
+        val typed = state.getString(STATE_QUERY).orEmpty()
+        if (typed.isNotEmpty()) {
+            search.edit.setText(typed)
+            search.edit.setSelection(typed.length)
+            query = typed.trim()
+        }
+        val y = state.getInt(STATE_SCROLL)
+        if (y <= 0) return
+        // the books are put in a little at a time: wait until they reach that far, or are all there
+        content.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                if (b - t - scroll.height < y && !filled) return
+                content.removeOnLayoutChangeListener(this)
+                scroll.post { scroll.scrollTo(0, y) }
+            }
+        })
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -143,7 +172,7 @@ class LibraryActivity : Activity() {
 
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(c.bg) }
-        val scroll = ScrollView(this).apply {
+        scroll = ScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
             // no fillViewport: the content keeps its natural height even when it is shorter than the screen
@@ -278,6 +307,8 @@ class LibraryActivity : Activity() {
     private var shown: List<Book> = emptyList()
     private var shownCols = 0
     private var fillGen = 0
+    /** Every book is in the grid. */
+    private var filled = false
 
     private fun same(a: List<Book>, b: List<Book>) = a.size == b.size && a.indices.all { a[it] === b[it] }
 
@@ -347,6 +378,7 @@ class LibraryActivity : Activity() {
             fillGen++
             clearRows()
             shown = emptyList()
+            filled = true
         }
         if (books.isEmpty()) { emptyHost.addView(emptyCard()); return }
         if (list.isEmpty()) {
@@ -400,6 +432,7 @@ class LibraryActivity : Activity() {
             grid.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { if (i > 0) topMargin = gap })
             i += cols
         }
+        filled = true
     }
 
     private fun cardFor(b: Book): View {

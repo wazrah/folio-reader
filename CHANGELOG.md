@@ -8,6 +8,16 @@ and the APK to install where one is attached.
 
 The first version for Google Play, so the numbers start again at 1.0. It does everything 1.9.15 does.
 
+### Added
+- **Mouse and trackpad.** The wheel scrolls PDFs, EPUBs, the quick preview and enlarged pictures, and turns the
+  pages of books that show a page at a time. Dragging over words picks them, and so does a double click. A drag that
+  starts beside the words still moves or turns the page.
+
+### Fixed
+- Connecting a keyboard or mouse no longer starts the library, Settings or the quick preview again.
+- The library keeps the words searched for and its place in the list, and Settings its place, when the phone goes
+  over to dark mode.
+
 ### Changed
 - Android knows Folio by a new package name, `online.dqtech.folio`. It installs as a separate app beside a Folio
   of version 1.9.15 or older, and starts with an empty library: Android keeps the files of the two apart.

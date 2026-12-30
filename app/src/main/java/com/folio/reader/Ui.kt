@@ -162,6 +162,9 @@ class CappedScrollView(context: Context, private val maxHeightFrac: Float, priva
         return super.dispatchTouchEvent(ev)
     }
 
+    /** The wheel at the end of the sheet stops there, instead of going on to the page behind it. */
+    override fun onGenericMotionEvent(event: MotionEvent) = super.onGenericMotionEvent(event) || event.isWheel()
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         // use the height offered right now (not the parent's old size), so folding/unfolding re-caps it
         val offered = MeasureSpec.getSize(heightMeasureSpec)
