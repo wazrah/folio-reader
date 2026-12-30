@@ -224,6 +224,7 @@
     <string name="s_about">07.  Acerca de</string>
     <string name="version">Versión %1$s</string>
     <string name="about_body">Folio guarda todo en este teléfono: sin cuenta, sin anuncios y sin acceso a internet.</string>
+    <string name="powered_by">Con la tecnología de dqtech.online</string>
     <!-- bookmarks and highlights -->
     <string name="bookmark_page">Marcar esta página</string>
     <string name="remove_bookmark">Quitar marcador</string>

@@ -181,6 +181,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
     override fun onDestroy() {
         super.onDestroy()
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
+        // it would keep the closed book in memory until its time is up
+        if (::root.isInitialized) root.removeCallbacks(letScreenSleep)
         if (::search.isInitialized) search.release()
         if (::epub.isInitialized) epub.release()
         val d = doc

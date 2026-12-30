@@ -241,6 +241,7 @@
     <string name="s_about">07.  حول التطبيق</string>
     <string name="version">الإصدار %1$s</string>
     <string name="about_body">يحتفظ Folio بكل شيء على هذا الهاتف، بلا حساب ولا إعلانات ولا اتصال بالإنترنت.</string>
+    <string name="powered_by">بدعم من dqtech.online</string>
     <!-- bookmarks and highlights -->
     <string name="bookmark_page">إضافة إشارة مرجعية لهذه الصفحة</string>
     <string name="remove_bookmark">إزالة الإشارة المرجعية</string>
