@@ -242,6 +242,7 @@
     <string name="version">الإصدار %1$s</string>
     <string name="about_body">يحتفظ Folio بكل شيء على هذا الهاتف، بلا حساب ولا إعلانات ولا اتصال بالإنترنت.</string>
     <string name="powered_by">بدعم من dqtech.online</string>
+    <string name="privacy_policy">سياسة الخصوصية</string>
     <!-- bookmarks and highlights -->
     <string name="bookmark_page">إضافة إشارة مرجعية لهذه الصفحة</string>
     <string name="remove_bookmark">إزالة الإشارة المرجعية</string>

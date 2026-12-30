@@ -221,6 +221,9 @@ class SettingsActivity : Activity() {
         })
         actionRow(about, LineIcon.Kind.GLOBE, getString(R.string.powered_by), null, enabled = true) { openLink("https://dqtech.online") }
         actionRow(about, LineIcon.Kind.PERSON, getString(R.string.x_account), getString(R.string.x_name), enabled = true) { openLink("https://x.com/wazrah") }
+        // the policy is published in English and in Arabic
+        val policy = if (resources.configuration.locales[0].language == "ar") "https://dqtech.online/privacy" else "https://dqtech.online/en/privacy"
+        actionRow(about, LineIcon.Kind.LOCK, getString(R.string.privacy_policy), null, enabled = true) { openLink(policy) }
         content.addView(note(getString(R.string.about_body)))
 
         setContentView(root)

@@ -4,6 +4,12 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.9.15 (2026-12-30)
+
+### Added
+- Settings, under About: the privacy policy. A tap opens it in the browser, in Arabic when Folio is in Arabic and
+  in English otherwise.
+
 ## 1.9.14 (2026-12-29)
 
 ### Added
