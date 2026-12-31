@@ -28,9 +28,6 @@ For keyboards, mice and large screens, after Google's list for foldable phones a
   its buttons keep their size.
 
 ### Fixed
-- An EPUB or the Text view of a PDF, folded or unfolded: the page is hidden until it fits the new screen, instead of
-  showing words from another place, and Folio looks once more that the right page came up.
-- An EPUB of fixed layout, such as a picture book, is no longer cut off when the phone is unfolded or turned while it is open.
 - Esc no longer closes "Adding to your library…" while the book is still being copied.
 
 ## 1.0 for Google Play (2026-12-30)
@@ -46,6 +43,9 @@ The first version for Google Play, so the numbers start again at 1.0. It does ev
 - Connecting a keyboard or mouse no longer starts the library, Settings or the quick preview again.
 - The library keeps the words searched for and its place in the list, and Settings its place, when the phone goes
   over to dark mode.
+- An EPUB or the Text view of a PDF, folded, unfolded or turned: the page is hidden until it fits the new screen,
+  instead of showing words from another place for a moment.
+- An EPUB of fixed layout, such as a picture book, is no longer cut off when the phone is unfolded or turned while it is open.
 
 ### Changed
 - Android knows Folio by a new package name, `online.dqtech.folio`. It installs as a separate app beside a Folio
