@@ -30,6 +30,7 @@ For keyboards, mice and large screens, after Google's list for foldable phones a
 ### Fixed
 - An EPUB or the Text view of a PDF, folded or unfolded: the page is hidden until it fits the new screen, instead of
   showing words from another place, and Folio looks once more that the right page came up.
+- An EPUB of fixed layout, such as a picture book, is no longer cut off when the phone is unfolded or turned while it is open.
 
 ## 1.0 for Google Play (2026-12-30)
 

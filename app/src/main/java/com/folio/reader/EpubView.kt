@@ -829,6 +829,11 @@ window.__folio = (function(){
     private var layoutScroll = false
     private var loadGen = 0
     private var lenient = false
+    /** Counts the loads, and is part of the address of a page of fixed layout: only one of another address starts at its natural scale again. */
+    private var loads = 0
+    /** The size of [web] when the chapter was asked for. */
+    private var loadW = 0
+    private var loadH = 0
     private var target: Target? = null
     /** The target being gone to right now. */
     private var landing: Target? = null
@@ -1327,7 +1332,8 @@ window.__folio = (function(){
     }
 
     private fun urlFor(path: String) =
-        "https://$HOST/" + path.split('/').joinToString("/") { Uri.encode(it) } + if (lenient) "?lenient=1" else ""
+        "https://$HOST/" + path.split('/').joinToString("/") { Uri.encode(it) } +
+            (if (fixed) "?n=$loads" else "") + if (lenient) (if (fixed) "&" else "?") + "lenient=1" else ""
 
     private fun load(index: Int, t: Target) {
         val b = book ?: return
@@ -1340,6 +1346,9 @@ window.__folio = (function(){
         ready = false
         loaded = false
         lenient = false
+        loads++
+        loadW = web.width
+        loadH = web.height
         page = 0
         pages = 1
         place = -1
@@ -1434,6 +1443,9 @@ window.__folio = (function(){
     )
 
     private fun setup() {
+        // A page of fixed layout is wider than the screen, and the WebView enlarges it along with the
+        // screen by itself. Nothing but loading it anew takes that back.
+        if (fixed && loadW > 0 && (web.width != loadW || web.height != loadH)) { load(chapter, target ?: Target.Start); return }
         val g = loadGen
         layoutScroll = cfg.scroll
         laidW = floor(web.width / dens).toInt().coerceAtLeast(1)

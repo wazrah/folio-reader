@@ -28,7 +28,7 @@ android {
         applicationId = "online.dqtech.folio"
         minSdk = 35
         targetSdk = 36
-        versionCode = 52
+        versionCode = 54
         versionName = "1.1"
     }
 
