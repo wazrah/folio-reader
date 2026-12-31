@@ -106,6 +106,7 @@
     <string name="nothing_to_trim_body">Este PDF no tiene márgenes blancos.</string>
     <string name="margins_trimmed">Márgenes blancos recortados.</string>
     <string name="go_to_page">Ir a la página</string>
+    <string name="place_in_book">Posición en el libro</string>
     <string name="page_number">Número de página</string>
     <string name="pages_range">Páginas %1$,d – %2$,d</string>
     <string name="go">Ir</string>

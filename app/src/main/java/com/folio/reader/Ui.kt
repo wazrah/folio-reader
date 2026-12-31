@@ -222,6 +222,20 @@ class CappedCard(context: Context, private val maxWidthPx: Int) : LinearLayout(c
 
 /** FrameLayout that never measures wider than [maxWidthPx] (re-checked on every layout, e.g. after a fold). */
 class MaxWidthFrame(context: Context, private val maxWidthPx: Int) : FrameLayout(context) {
+    /** What Esc does while the cursor is in a text field in here; without it the first press only puts the keyboard away. */
+    var onEscape: (() -> Unit)? = null
+    private var escaping = false
+
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        val run = onEscape
+        if (run != null && event.keyCode == KeyEvent.KEYCODE_ESCAPE && findFocus()?.onCheckIsTextEditor() == true) {
+            if (event.action == KeyEvent.ACTION_DOWN) { if (event.repeatCount == 0) escaping = true }
+            else if (escaping) { escaping = false; if (!event.isCanceled) run() }
+            return true
+        }
+        return super.dispatchKeyEventPreIme(event)
+    }
+
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(cappedSpec(widthMeasureSpec, maxWidthPx + paddingLeft + paddingRight), heightMeasureSpec)
     }

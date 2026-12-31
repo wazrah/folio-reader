@@ -2327,7 +2327,9 @@ window.__folio = (function(){
             footPaint.textAlign = Paint.Align.CENTER
             footPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14f, resources.displayMetrics)
             footPaint.color = Themes.withAlpha(cfg.ink, 130)
-            c.drawText(context.getString(R.string.opening), (web.left + web.right) / 2f, (web.top + web.bottom) / 2f, footPaint)
+            // with two pages side by side in the middle of the first one, not across the fold
+            val at = if (!twoUp) 0.5f else if (cfg.rtl) 0.75f else 0.25f
+            c.drawText(context.getString(R.string.opening), web.left + web.width * at, (web.top + web.bottom) / 2f, footPaint)
         }
         return more
     }

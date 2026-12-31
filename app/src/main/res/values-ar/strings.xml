@@ -120,6 +120,7 @@
     <string name="nothing_to_trim_body">لا توجد هوامش بيضاء في هذا الملف.</string>
     <string name="margins_trimmed">قُصّت الهوامش البيضاء.</string>
     <string name="go_to_page">الانتقال إلى صفحة</string>
+    <string name="place_in_book">الموضع في الكتاب</string>
     <string name="page_number">رقم الصفحة</string>
     <string name="pages_range">الصفحات %1$,d – %2$,d</string>
     <string name="go">انتقال</string>

@@ -282,8 +282,7 @@ class LibraryActivity : Activity() {
         when {
             ctrl && keyCode == KeyEvent.KEYCODE_F && search.visibility == View.VISIBLE -> {
                 scroll.smoothScrollTo(0, 0)
-                search.edit.requestFocus()
-                search.edit.selectAll()
+                search.focusByKey()
             }
             ctrl && keyCode == KeyEvent.KEYCODE_O -> if (event.repeatCount == 0) pickPdf()
             keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_F10 && event.isShiftPressed -> currentFocus?.takeIf { it.isLongClickable && it !== search.edit }?.performLongClick()

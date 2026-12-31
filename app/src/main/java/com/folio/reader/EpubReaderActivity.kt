@@ -508,6 +508,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         val sb = SeekBar(this).apply {
             calm(c)
             layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
+            contentDescription = getString(R.string.place_in_book)
             max = 1000
             progress = (this@EpubReaderActivity.progress * 1000).roundToInt()
             setPaddingRelative(dp(10), dp(14), dp(10), dp(8))

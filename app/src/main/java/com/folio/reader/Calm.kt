@@ -27,6 +27,7 @@ import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -750,8 +751,23 @@ class InputPill(
     private var trailingImage: ImageView? = null
     /** The box with the cursor has the ring of the other buttons, but only for someone who uses the keys. */
     private val ring = ViewTreeObserver.OnTouchModeChangeListener { showRing() }
+    /** The keyboard was used in here since the last touch. Android itself doesn't count shortcuts and typed letters. */
+    private var keyed = false
 
-    private fun showRing() { foreground = if (edit.isFocused && !isInTouchMode) context.focusRing(c, context.dpf(28f)) else null }
+    private fun showRing() { foreground = if (edit.isFocused && (keyed || !isInTouchMode)) context.focusRing(c, context.dpf(28f)) else null }
+
+    /** Puts the cursor in here for a shortcut, with what is written picked. */
+    fun focusByKey() {
+        edit.requestFocus()
+        edit.selectAll()
+        keyed = true
+        showRing()
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && keyed) { keyed = false; showRing() }
+        return super.dispatchTouchEvent(e)
+    }
 
     override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnTouchModeChangeListener(ring); showRing() }
     override fun onDetachedFromWindow() { viewTreeObserver.removeOnTouchModeChangeListener(ring); super.onDetachedFromWindow() }
@@ -761,6 +777,7 @@ class InputPill(
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) escaped = onEscape()
             if (escaped) return true
         }
+        if (!keyed && event.isPrintingKey && event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0) { keyed = true; showRing() }
         return super.dispatchKeyEventPreIme(event)
     }
 
@@ -787,7 +804,7 @@ class InputPill(
             inputType = InputType.TYPE_CLASS_TEXT
             setPaddingRelative(context.dp(14), context.dp(14), context.dp(8), context.dp(14))
             defaultFocusHighlightEnabled = false
-            setOnFocusChangeListener { _, _ -> showRing() }
+            setOnFocusChangeListener { _, on -> if (!on) keyed = false; showRing() }
         }
         addView(edit, LayoutParams(0, WRAP_CONTENT, 1f))
         if (trailing != null) {
@@ -894,6 +911,7 @@ class CalmDialog(
 
     init {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
+        frame.onEscape = { dialog.cancel() }
         frame.setPaddingRelative(if (sheet) 0 else act.dp(16), act.dp(16), if (sheet) 0 else act.dp(16), if (sheet) 0 else act.dp(16))
         if (beside == null) frame.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         else {
