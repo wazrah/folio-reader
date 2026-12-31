@@ -28,8 +28,8 @@ android {
         applicationId = "online.dqtech.folio"
         minSdk = 35
         targetSdk = 36
-        versionCode = 49
-        versionName = "1.0"
+        versionCode = 51
+        versionName = "1.1"
     }
 
     signingConfigs {

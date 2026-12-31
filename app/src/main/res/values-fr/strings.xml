@@ -373,4 +373,9 @@
     <string name="switch_numbers">Passer des pages du texte à celles du PDF</string>
     <string name="see_page">Voir la page %1$,d</string>
     <string name="close">Fermer</string>
+    <!-- Names of keyboard shortcuts, in the list Android shows with Meta and / -->
+    <string name="key_select_all">Tout sélectionner</string>
+    <string name="key_zoom_in">Plus grand</string>
+    <string name="key_zoom_out">Plus petit</string>
+    <string name="key_menu">Afficher ou masquer le menu</string>
 </resources>

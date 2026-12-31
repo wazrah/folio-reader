@@ -6,6 +6,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ViewConfiguration
 import kotlin.math.abs
+import kotlin.math.pow
 
 /*
  * Mouse and trackpad. A finger drags the page and holds a word to pick it; a mouse has a wheel for
@@ -24,6 +25,20 @@ fun MotionEvent.isMousePress(): Boolean = actionMasked == MotionEvent.ACTION_DOW
 /** The wheel was turned over the view. With Ctrl it is not a scroll. */
 fun MotionEvent.isWheel(): Boolean = actionMasked == MotionEvent.ACTION_SCROLL &&
     isFromSource(InputDevice.SOURCE_CLASS_POINTER) && metaState and KeyEvent.META_CTRL_ON == 0
+
+/** The wheel was turned with Ctrl held down: larger or smaller, instead of up or down. */
+fun MotionEvent.isZoomWheel(): Boolean = actionMasked == MotionEvent.ACTION_SCROLL &&
+    isFromSource(InputDevice.SOURCE_CLASS_POINTER) && metaState and KeyEvent.META_CTRL_ON != 0
+
+/** How many times larger a turn of the wheel with Ctrl makes things. */
+fun MotionEvent.wheelZoom(): Float = ZOOM_STEP.pow(getAxisValue(MotionEvent.AXIS_VSCROLL).coerceIn(-3f, 3f))
+
+/** One step of Ctrl with + or a notch of the wheel. */
+const val ZOOM_STEP = 1.2f
+
+/** The other button of a mouse or trackpad goes down. */
+fun MotionEvent.isRightPress(): Boolean = actionMasked == MotionEvent.ACTION_DOWN &&
+    isFromSource(InputDevice.SOURCE_MOUSE) && buttonState and MotionEvent.BUTTON_SECONDARY != 0
 
 /** How far the wheel moves what is under it, in px: to the right, and down. Shift turns it sideways. */
 fun MotionEvent.wheelBy(context: Context): Pair<Float, Float> {

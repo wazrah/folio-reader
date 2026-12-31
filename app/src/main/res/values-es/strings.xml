@@ -372,4 +372,9 @@
     <string name="switch_numbers">Cambiar entre páginas de texto y páginas del PDF</string>
     <string name="see_page">Ver la página %1$,d</string>
     <string name="close">Cerrar</string>
+    <!-- Names of keyboard shortcuts, in the list Android shows with Meta and / -->
+    <string name="key_select_all">Seleccionar todo</string>
+    <string name="key_zoom_in">Más grande</string>
+    <string name="key_zoom_out">Más pequeño</string>
+    <string name="key_menu">Mostrar u ocultar el menú</string>
 </resources>

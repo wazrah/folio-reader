@@ -139,7 +139,7 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
                 cornerRadii = floatArrayOf(0f, 0f, 0f, 0f, r, r, r, r)
             }
             soften(c, 10f)
-            isClickable = true // a tap on the card itself doesn't close it
+            swallowTaps() // a tap on the card itself doesn't close it
             setPaddingRelative(act.dp(16), act.dp(12), act.dp(16), act.dp(16))
         }
         card.addView(pill, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -150,6 +150,7 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
         val screen = FrameLayout(act).apply {
             // a tap below the card (on the dimmed page) puts the search away
             setOnClickListener { d.dismiss() }
+            isFocusable = false // Esc does the same
         }
         screen.addView(width, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         screen.setOnApplyWindowInsetsListener { v, insets ->
@@ -336,20 +337,22 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
 
     private fun showBar(animate: Boolean = true) {
         if (bar == null) {
-            val b = LinearLayout(act).apply {
+            val b = CappedCard(act, act.dp(CHROME_WIDTH)).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 background = act.cardBackground(c, 26f)
                 soften(c, 6f)
                 setPaddingRelative(act.dp(6), act.dp(6), act.dp(6), act.dp(6))
-                isClickable = true
+                swallowTaps()
             }
-            b.addView(act.circleButton(c, LineIcon.Kind.CLOSE, sizeDp = 44, raised = false) { close() }.apply {
+            b.addView(act.circleButton(c, LineIcon.Kind.CLOSE, raised = false) { close() }.apply {
                 background = null
                 contentDescription = act.getString(R.string.close_search)
             })
             val col = LinearLayout(act).apply {
                 orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER_VERTICAL
+                minimumHeight = act.dp(48)
                 setPaddingRelative(act.dp(8), act.dp(4), act.dp(8), act.dp(4))
                 pressable(c, act.dpf(14f))
                 setOnClickListener { open() }
@@ -362,15 +365,15 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
             col.addView(count)
             barCount = count
             b.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            b.addView(act.circleButton(c, LineIcon.Kind.UP, sizeDp = 44, raised = false) { step(-1) }.apply {
+            b.addView(act.circleButton(c, LineIcon.Kind.UP, raised = false) { step(-1) }.apply {
                 background = null
                 contentDescription = act.getString(R.string.search_prev)
             })
-            b.addView(act.circleButton(c, LineIcon.Kind.DOWN, sizeDp = 44, raised = false) { step(1) }.apply {
+            b.addView(act.circleButton(c, LineIcon.Kind.DOWN, raised = false) { step(1) }.apply {
                 background = null
                 contentDescription = act.getString(R.string.search_next)
             })
-            root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+            root.addView(b, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
             bar = b
             placeBar()
             if (animate && !barHidden) {
@@ -386,6 +389,11 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
         val count = barCount ?: return
         if (current < 0) return
         count.text = act.getString(if (running) R.string.search_n_of_more else R.string.search_n_of, current + 1, hits.size)
+    }
+
+    /** F3: the next place found (1) or the one before (-1), or the search itself when nothing has been looked for. */
+    fun next(d: Int) {
+        if (hits.isEmpty()) open() else step(d)
     }
 
     private fun step(d: Int) {

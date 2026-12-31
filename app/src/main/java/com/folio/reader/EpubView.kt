@@ -102,6 +102,8 @@ class EpubView(context: Context) : FrameLayout(context) {
         fun onPicture(where: String) {}
         /** The button of a footnote in a PDF's text was tapped: what follows [NOTE_LINK] in its link. */
         fun onNote(where: String) {}
+        /** Ctrl and the wheel, or two fingers on a trackpad: larger text (1) or smaller (-1). */
+        fun onTextSize(d: Int) {}
         /** Chapter [chapter] takes [screens] screens with the present settings (see [countPages]). */
         fun onCounted(chapter: Int, screens: Int) {}
     }
@@ -492,6 +494,33 @@ window.__folio = (function(){
     document.documentElement.style.setProperty('transform', 'translate(' + (b.l * z + b.x) + 'px,' + (b.t * z + b.y) + 'px) scale(' + b.k * z + ')', 'important');
     return z;
   }
+  function hrefOf(e){
+    if (typeof e.href === 'string') return e.href;
+    try { return new URL(e.getAttribute('href') || e.getAttribute('xlink:href'), document.baseURI).href; } catch (x) { return ''; }
+  }
+  // ---- the keyboard: the links and highlights on screen, in reading order ----
+  // number i of them (-1: the last), or null: [i, is it a highlight, its address or id, boxes: left, top, right, bottom, ...]
+  function stop(i){
+    var all = [], id = {};
+    function add(mark, what, rects){
+      var b = [], k, r;
+      for (k = 0; k < rects.length; k++) {
+        r = rects[k];
+        if (r.width > 1 && r.height > 1 && r.left + r.width / 2 > 0 && r.left + r.width / 2 < st.W && r.top + r.height / 2 > 0 && r.top + r.height / 2 < st.H) b.push(r.left, r.top, r.right, r.bottom);
+      }
+      if (!b.length) return;
+      if (mark && id[what]) { id[what].b = id[what].b.concat(b); return; }
+      var col = Math.floor(b[0] / (st.W / st.cols)), v = {m: mark, w: what, b: b, c: st.rtl ? -col : col, n: all.length};
+      if (mark) id[what] = v;
+      all.push(v);
+    }
+    var q = document.querySelectorAll('a');
+    for (var j = 0; j < q.length; j++) if (q[j].getAttribute('href') || q[j].getAttribute('xlink:href')) add(0, hrefOf(q[j]), q[j].getClientRects());
+    for (j = 0; j < hls.length; j++) add(1, hls[j][0], hls[j][1].getClientRects());
+    all.sort(function(a, b){ return a.c - b.c || (Math.abs(a.b[1] - b.b[1]) > 4 ? a.b[1] - b.b[1] : st.rtl ? b.b[0] - a.b[0] : a.b[0] - b.b[0]) || a.n - b.n; });
+    if (i < 0) i = all.length - 1;
+    return all[i] ? [i, all[i].m, all[i].w].concat(all[i].b) : null;
+  }
   function linkAt(x, y){
     var e = document.elementFromPoint(x, y);
     while (e && !(e.tagName && e.tagName.toLowerCase() === 'a' && (e.getAttribute('href') || e.getAttribute('xlink:href')))) e = e.parentElement;
@@ -505,9 +534,7 @@ window.__folio = (function(){
         if (d < best) { best = d; e = f[i]; }
       }
     }
-    if (!e) return '';
-    if (typeof e.href === 'string') return e.href;
-    try { return new URL(e.getAttribute('href') || e.getAttribute('xlink:href'), document.baseURI).href; } catch (x) { return ''; }
+    return e ? hrefOf(e) : '';
   }
   // ---- search: the same folding as Find.kt, so "the 3rd match in this chapter" is the same one ----
   var FOLD = {};
@@ -634,6 +661,18 @@ window.__folio = (function(){
     pk = {a: w, r: w.cloneRange()};
     return pickShow();
   }
+  // all the words on screen
+  function pickAll(){
+    pickClear();
+    if (!HL) return 0;
+    var w = where(-1), q = w.slice(-2);
+    if (w[0] < 0 || q[1] < q[0]) return 0;
+    // a space at the end of the last line has its place on the next page
+    for (var h; q[1] > q[0] && (h = textAt(q[1])) && !/\S/.test(tx.n[h[0]].data.charAt(h[1])); ) q[1]--;
+    var r = rangeOf(q[0], q[1] + 1);
+    pk = {a: r, r: r.cloneRange()};
+    return pickShow();
+  }
   function pickTo(x, y){
     if (!pk) return 0;
     var w = wordAt(x, y, false) || caretAt(x, y);
@@ -731,7 +770,7 @@ window.__folio = (function(){
   }
   return {anchors: anchors, zoomBy: zoomBy, where: where, pics: pics, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
     apply: apply, info: info, go: go, fresh: fresh, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
-    pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
+    stop: stop, pickAll: pickAll, pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
 """
     }
@@ -1013,6 +1052,7 @@ window.__folio = (function(){
     /** Drop the picked text. [notify] tells the listener (to hide its actions). */
     fun clearPick(notify: Boolean = true) {
         removeCallbacks(holdTask)
+        dropMark()
         val had = picked || picking
         pickGen++
         picked = false; picking = false; pickBusy = false; pickPending = null
@@ -1024,6 +1064,100 @@ window.__folio = (function(){
     }
 
     fun hasPick() = picked || picking
+
+    /** Picks all the words on screen. */
+    fun pickScreen() {
+        if (!isReady || menuOpen || turnDir != 0) return
+        clearPick()
+        dropMark()
+        mouse = true
+        askPick("__folio.pickAll()") {}
+    }
+
+    /** The word under a right click, without a drag to follow. */
+    private fun pickAt(x: Float, y: Float, missed: () -> Unit) = askPick("__folio.pickStart(${cssX(x)},${cssY(y)})", missed)
+
+    private fun askPick(js: String, missed: () -> Unit) {
+        val g = ++pickGen
+        pickBusy = true
+        ask(js) { r ->
+            if (g != pickGen) return@ask
+            pickBusy = false
+            if (r != "1") { missed(); return@ask }
+            picked = true
+            finishPick()
+        }
+    }
+
+    /** A right click: the actions for the highlight or the word under it, and elsewhere the menu. */
+    private fun rightClick(x: Float, y: Float) {
+        if (menuOpen) { listener?.onMenuTap(); return }
+        if (!isReady || turnDir != 0 || book == null) return
+        clearPick()
+        dropMark()
+        mouse = true
+        val word = { pickAt(x, y) { listener?.onMenuTap() } }
+        if (notesJs != null) markOr(cssX(x), cssY(y), word) else word()
+    }
+
+    // ---- the keyboard: from one link or highlight to the next ----
+
+    /** The one it is on: its number among those on screen, whether it is a highlight, and its address or id. */
+    private var markAt = -1
+    private var markIsNote = false
+    private var markWhat = ""
+    private val markBoxes = ArrayList<RectF>()
+    private val markPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private var markGen = 0
+
+    /** Draws a line around the next (1) link or highlight on screen, or the one before (-1); [none] runs when there is none. */
+    fun nextMark(d: Int, none: () -> Unit) {
+        if (!isReady || menuOpen || markAt == 0 && d < 0) { dropMark(); none(); return }
+        val i = if (markAt >= 0) markAt + d else if (d > 0) 0 else -1
+        val g = ++markGen
+        ask("__folio.stop($i)") { r ->
+            if (g != markGen) return@ask
+            val a = try { JSONArray(r) } catch (e: Exception) { null }
+            dropMark()
+            if (a == null || a.length() < 7) { none(); return@ask }
+            markAt = a.optInt(0)
+            markIsNote = a.optInt(1) == 1
+            markWhat = a.optString(2)
+            for (k in 3 until a.length() - 3 step 4) {
+                fun v(n: Int) = a.optDouble(k + n, 0.0).toFloat() * cssScale
+                markBoxes += RectF(v(0) + web.left, v(1) + web.top, v(2) + web.left, v(3) + web.top)
+            }
+            invalidate()
+        }
+    }
+
+    /** Follows the link, or opens the highlight, the keyboard is on. */
+    fun openMark(): Boolean {
+        if (markAt < 0) return false
+        val box = RectF(markBoxes[0]).also { b -> markBoxes.forEach { b.union(it) } }
+        val what = markWhat
+        val note = markIsNote
+        dropMark()
+        if (note) listener?.onMarkTap(what, box) else openLink(what)
+        return true
+    }
+
+    private fun dropMark() {
+        markGen++
+        if (markAt < 0) return
+        markAt = -1
+        markBoxes.clear()
+        invalidate()
+    }
+
+    /** Ctrl with + and -, for a book of fixed layout, whose text has no other size: false for any other book. */
+    fun zoomStep(d: Int): Boolean {
+        if (!fixed) return false
+        val f = when { d > 0 -> ZOOM_STEP; d < 0 -> 1 / ZOOM_STEP; else -> 1 / size }
+        dropMark()
+        zoomBy(f, web.left + web.width / 2f, web.top + web.height / 2f, 0f, 0f)
+        return true
+    }
 
     /** A chapter is on screen, so [position] and [place] mean something. */
     val isReady get() = ready && landing == null
@@ -1430,6 +1564,7 @@ window.__folio = (function(){
     }
 
     private fun step(d: Int) {
+        dropMark()
         if (book == null) return
         clearPick()
         if (cfg.scroll) { scrollStep(d); return }
@@ -1881,8 +2016,16 @@ window.__folio = (function(){
 
     /** The mouse wheel, before the page in the WebView gets it: scrolls, or turns the pages. */
     override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.isZoomWheel()) {
+            if (book == null || velocity != null || !ready) return true
+            dropMark()
+            if (fixed) zoomBy(ev.wheelZoom(), ev.x, ev.y, 0f, 0f)
+            else wheel.add(ev).let { if (it != 0) listener?.onTextSize(-it) }
+            return true
+        }
         if (!ev.isWheel()) return super.dispatchGenericMotionEvent(ev)
         if (book == null || velocity != null) return true
+        dropMark()
         val (dx, dy) = ev.wheelBy(context)
         if (fixed && size > 1.01f) { scroller.forceFinished(true); zoomBy(1f, ev.x, ev.y, -dx, -dy); return true }
         if (cfg.scroll) {
@@ -1907,8 +2050,41 @@ window.__folio = (function(){
 
     override fun onInterceptTouchEvent(ev: MotionEvent) = true
 
+    /** This press is of the right button: what it does is done as it goes down. */
+    private var rightHeld = false
+    /** How far two fingers on a trackpad have moved apart since the text last changed its size. */
+    private var spread = 1f
+
+    /** Two fingers on a trackpad, over text that has sizes: a size up or down for each bit they move. */
+    private fun textPinch(ev: MotionEvent): Boolean {
+        if (fixed || ev.classification != MotionEvent.CLASSIFICATION_PINCH) return false
+        removeCallbacks(holdTask)
+        when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { dropMark(); spread = 1f }
+            MotionEvent.ACTION_MOVE -> {
+                for (h in 0 until ev.historySize) spread *= ev.getHistoricalAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR, h)
+                spread *= ev.getAxisValue(MotionEvent.AXIS_GESTURE_PINCH_SCALE_FACTOR)
+                val d = if (spread > 1.18f) 1 else if (spread < 1 / 1.18f) -1 else 0
+                if (d != 0) { spread = 1f; if (!menuOpen) listener?.onTextSize(d) }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                velocity?.recycle()
+                velocity = null
+                dragMode = 0
+                spread = 1f
+            }
+        }
+        return true
+    }
+
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            dropMark()
+            rightHeld = ev.isRightPress()
+            if (rightHeld) rightClick(ev.x, ev.y)
+        }
+        if (rightHeld || textPinch(ev)) return true
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
             pickGesture = false
             mouse = ev.isMousePress()
@@ -2121,6 +2297,12 @@ window.__folio = (function(){
         }
         texturePaint?.let { c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), it) }
         if (picked && !picking && overlay.visibility != View.VISIBLE) drawHandles(c)
+        if (markBoxes.isNotEmpty() && !covered) {
+            markPaint.color = cfg.ink
+            markPaint.strokeWidth = dp(2f)
+            val room = dp(3f)
+            for (b in markBoxes) c.drawRoundRect(b.left - room, b.top - room, b.right + room, b.bottom + room, dp(4f), dp(4f), markPaint)
+        }
         if (!menuOpen) drawFooter(c) else { footerTouch.setEmpty(); footerIcon.setEmpty() }
     }
 
@@ -2192,6 +2374,7 @@ window.__folio = (function(){
         val cy = y - footPaint.textSize * 0.35f
         val half = max(dp(24f), footPaint.textSize)
         val low = min(height.toFloat(), cy + half)
+        val high = min(cy - half, low - dp(48f))
         if (icon != null) {
             val s = dp(17f)
             val ix = if (rtlUi) edge - s else edge
@@ -2200,10 +2383,10 @@ window.__folio = (function(){
             d.setLayoutDirection(layoutDirection)
             d.setBounds(ix.roundToInt(), (cy - s / 2).roundToInt(), (ix + s).roundToInt(), (cy + s / 2).roundToInt())
             d.draw(c)
-            footerIcon.set(if (rtlUi) ix - dp(3f) else 0f, cy - half, if (rtlUi) width.toFloat() else ix + s + dp(3f), low)
+            footerIcon.set(if (rtlUi) ix - dp(3f) else 0f, high, if (rtlUi) width.toFloat() else ix + s + dp(3f), low)
         }
         val lw = footPaint.measureText(label)
-        footerTouch.set(if (rtlUi) x - lw - dp(14f) else x, cy - half, if (rtlUi) x else x + lw + dp(14f), low)
+        footerTouch.set(if (rtlUi) x - lw - dp(14f) else x, high, if (rtlUi) x else x + lw + dp(14f), low)
     }
 
     private var footIcon: LineIcon? = null

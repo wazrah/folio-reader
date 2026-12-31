@@ -395,4 +395,9 @@
     <string name="switch_numbers">التبديل بين صفحات النص وصفحات PDF</string>
     <string name="see_page">عرض الصفحة %1$,d</string>
     <string name="close">إغلاق</string>
+    <!-- Names of keyboard shortcuts, in the list Android shows with Meta and / -->
+    <string name="key_select_all">تحديد الكل</string>
+    <string name="key_zoom_in">تكبير</string>
+    <string name="key_zoom_out">تصغير</string>
+    <string name="key_menu">إظهار القائمة أو إخفاؤها</string>
 </resources>

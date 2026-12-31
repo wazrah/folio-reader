@@ -22,6 +22,7 @@ import android.provider.OpenableColumns
 import android.text.TextUtils
 import android.text.format.Formatter
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -115,9 +116,46 @@ class PreviewActivity : Activity() {
         place = savedInstanceState?.getFloatArray(STATE_PLACE)
         buildUi(again = savedInstanceState != null)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) {
-            if (pages?.hasPick() == true) pages?.clearPick() else close()
+            goBack()
         }
         load()
+    }
+
+    private fun goBack() { if (pages?.hasPick() == true) pages?.clearPick() else close() }
+
+    /** The words picked on a page, for Ctrl+C. */
+    private var pickedWords: String? = null
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val v = pages
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE) { if (event.repeatCount == 0) goBack(); return true }
+        if (event.isAltPressed || event.isMetaPressed) return super.onKeyDown(keyCode, event)
+        if (event.isCtrlPressed) {
+            when (keyCode) {
+                KeyEvent.KEYCODE_C, KeyEvent.KEYCODE_INSERT -> pickedWords?.let { v?.clearPick(); picked.copy(it) }
+                KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_NUMPAD_ADD -> v?.zoomStep(1)
+                KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> v?.zoomStep(-1)
+                KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> v?.zoomStep(0)
+                else -> return super.onKeyDown(keyCode, event)
+            }
+            return true
+        }
+        // with the focus on a button the arrows go from one to the next, but these always move the pages
+        when (keyCode) {
+            KeyEvent.KEYCODE_PAGE_DOWN -> { v?.scrollStep(1, whole = true); return true }
+            KeyEvent.KEYCODE_PAGE_UP -> { v?.scrollStep(-1, whole = true); return true }
+            KeyEvent.KEYCODE_MOVE_HOME -> { v?.toEdge(false); return true }
+            KeyEvent.KEYCODE_MOVE_END -> { v?.toEdge(true); return true }
+        }
+        if (currentFocus.let { it != null && it !== root }) return super.onKeyDown(keyCode, event)
+        when (keyCode) {
+            KeyEvent.KEYCODE_DPAD_DOWN -> v?.scrollStep(1, whole = false)
+            KeyEvent.KEYCODE_DPAD_UP -> v?.scrollStep(-1, whole = false)
+            KeyEvent.KEYCODE_SPACE -> v?.scrollStep(if (event.isShiftPressed) -1 else 1, whole = true)
+            KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> if (event.repeatCount == 0) openFully()
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
     }
 
     /** The preview is made anew when the phone goes dark, say: it comes back to the same place. */
@@ -153,18 +191,24 @@ class PreviewActivity : Activity() {
     // =====================================================================
 
     private fun buildUi(again: Boolean) {
-        root = FrameLayout(this)
+        root = FrameLayout(this).apply {
+            // holds the focus while no button has it, so that the first key already counts
+            isFocusableInTouchMode = true
+            defaultFocusHighlightEnabled = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
         scrim = View(this).apply {
             setBackgroundColor(Color.argb(92, 0, 0, 0))
             alpha = 0f
             setOnClickListener { close() }
+            isFocusable = false // Esc does the same
         }
         root.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         val frame = MaxWidthFrame(this, dp(640))
         sheet = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            isClickable = true // taps on the sheet don't fall through to the scrim
+            swallowTaps() // taps on the sheet don't fall through to the scrim
             val r = dpf(28f)
             background = GradientDrawable().apply {
                 setColor(c.card)
@@ -196,12 +240,12 @@ class PreviewActivity : Activity() {
         texts.addView(titleView)
         texts.addView(metaView)
         header.addView(texts, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        header.addView(circleButton(c, LineIcon.Kind.MORE, sizeDp = 44, raised = false) { showMenu() }.apply {
+        header.addView(circleButton(c, LineIcon.Kind.MORE, raised = false) { showMenu() }.apply {
             contentDescription = getString(R.string.preview_more)
-        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(12) })
-        header.addView(circleButton(c, LineIcon.Kind.CLOSE, sizeDp = 44, raised = false) { close() }.apply {
+        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(12) })
+        header.addView(circleButton(c, LineIcon.Kind.CLOSE, raised = false) { close() }.apply {
             contentDescription = getString(R.string.preview_close)
-        }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { marginStart = dp(10) })
+        }, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(10) })
         sheet.addView(header, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         // the first page (or the cover), with a spinner until it is drawn
@@ -223,6 +267,7 @@ class PreviewActivity : Activity() {
         dragToDismiss(texts)
 
         setContentView(root)
+        root.requestFocus()
         root.setOnApplyWindowInsetsListener { _, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, dp(24) + b.bottom)
@@ -504,10 +549,12 @@ class PreviewActivity : Activity() {
         val hostTop = a[1] - b[1]
         r.top = r.top.coerceAtLeast(hostTop.toFloat())
         r.bottom = r.bottom.coerceAtMost((hostTop + v.height).toFloat()).coerceAtLeast(r.top)
+        pickedWords = text
         pickCard = picked.showCard(root, r, 0, topInset, 0, 0, text) { v.clearPick() }
     }
 
     private fun hidePickCard() {
+        pickedWords = null
         val card = pickCard ?: return
         pickCard = null
         PickedText.remove(root, card)

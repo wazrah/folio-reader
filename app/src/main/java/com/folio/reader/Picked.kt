@@ -68,6 +68,8 @@ class PickedText(
             card.alpha = 0f
             card.scaleX = 0.96f; card.scaleY = 0.96f
             card.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(140).start()
+            // opened with the keyboard: it goes on inside the card
+            if (!root.isInTouchMode) card.requestFocus()
         }
 
         /** Takes a floating card off [root], safely even while the window is being laid out. */
@@ -95,15 +97,15 @@ class PickedText(
             background = activity.cardBackground(c, 24f)
             soften(c, 8f)
             setPaddingRelative(activity.dp(8), activity.dp(4), activity.dp(8), activity.dp(4))
-            isClickable = true
+            swallowTaps()
         }
         fun action(kind: LineIcon.Kind, label: String, run: (String) -> Unit) {
-            val b = activity.circleButton(c, kind, sizeDp = 44, raised = false) { done(); run(text) }.apply {
+            val b = activity.circleButton(c, kind, raised = false) { done(); run(text) }.apply {
                 background = null
                 contentDescription = label
                 tooltipText = label
             }
-            card.addView(b, LinearLayout.LayoutParams(activity.dp(44), activity.dp(44)))
+            card.addView(b, LinearLayout.LayoutParams(activity.dp(48), activity.dp(48)))
         }
         action(LineIcon.Kind.COPY, activity.getString(R.string.copy)) { copy(it) }
         action(LineIcon.Kind.TRANSLATE, activity.getString(R.string.translate)) { translate(it) }

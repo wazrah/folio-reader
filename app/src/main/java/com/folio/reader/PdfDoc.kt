@@ -471,6 +471,13 @@ class PdfDoc private constructor(
         return select(page) { it.selectContent(SelectionBoundary(pt), SelectionBoundary(pt)) }
     }
 
+    /** All the words of [page]. */
+    fun selectAll(page: Int): TextSel? {
+        if (!hasText(page)) return null
+        val n = try { on(page) { pg -> textOf(page, pg).text.length } } catch (e: Throwable) { Log.w(TAG, "select all failed p=$page", e); return null }
+        return selectRange(page, 0, n)
+    }
+
     /** The characters [start] until [stop] of [page]'s text. */
     fun selectRange(page: Int, start: Int, stop: Int): TextSel? {
         val from = minOf(start, stop)

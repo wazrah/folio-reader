@@ -8,14 +8,18 @@ import android.view.MotionEvent
 import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.ViewTreeObserver
 import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.LinearLayout
 import android.widget.ScrollView
 import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 fun Context.dp(v: Int): Int = (v * resources.displayMetrics.density).roundToInt()
@@ -198,12 +202,68 @@ class ProgressLine(context: Context) : View(context) {
     }
 }
 
+/** The width offered by [spec], but no more than [maxPx] (0: no limit). */
+fun cappedSpec(spec: Int, maxPx: Int): Int =
+    if (maxPx > 0 && View.MeasureSpec.getMode(spec) != View.MeasureSpec.UNSPECIFIED && View.MeasureSpec.getSize(spec) > maxPx)
+        View.MeasureSpec.makeMeasureSpec(maxPx, View.MeasureSpec.EXACTLY) else spec
+
+/** The reader's cards and search bar are no wider than this (dp), so that on a large screen their buttons stay close together. */
+const val CHROME_WIDTH = 720
+
+/** LinearLayout that never measures wider than [maxWidthPx], for the reader's cards on a large screen. */
+class CappedCard(context: Context, private val maxWidthPx: Int) : LinearLayout(context) {
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = super.onMeasure(cappedSpec(widthMeasureSpec, maxWidthPx), heightMeasureSpec)
+}
+
 /** FrameLayout that never measures wider than [maxWidthPx] (re-checked on every layout, e.g. after a fold). */
 class MaxWidthFrame(context: Context, private val maxWidthPx: Int) : FrameLayout(context) {
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        super.onMeasure(cappedSpec(widthMeasureSpec, maxWidthPx + paddingLeft + paddingRight), heightMeasureSpec)
+    }
+}
+
+/**
+ * Sections one under the other, or on a large screen in two columns: [second] beside all the others.
+ * Whether there is room for two is looked at again on every layout, so it follows a fold.
+ */
+class SectionColumns(context: Context) : ViewGroup(context) {
+    var second: View? = null
+    private val gap = context.dp(32)
+    private val narrowest = context.dp(332)
+    private val widest = context.dp(640)
+    private var two = false
+    private var column = 0
+
+    init { clipChildren = false; clipToPadding = false }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val capped = if (MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED && w > maxWidthPx + paddingLeft + paddingRight)
-            MeasureSpec.makeMeasureSpec(maxWidthPx + paddingLeft + paddingRight, MeasureSpec.EXACTLY) else widthMeasureSpec
-        super.onMeasure(capped, heightMeasureSpec)
+        two = second != null && w >= 2 * narrowest + gap
+        column = min(widest, if (two) (w - gap) / 2 else w)
+        var a = 0
+        var b = 0
+        val cw = MeasureSpec.makeMeasureSpec(column, MeasureSpec.EXACTLY)
+        val ch = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            v.measure(cw, ch)
+            if (two && v === second) b += v.measuredHeight else a += v.measuredHeight
+        }
+        setMeasuredDimension(w, max(a, b))
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        var y = 0
+        var y2 = 0
+        for (i in 0 until childCount) {
+            val v = getChildAt(i)
+            val beside = two && v === second
+            val start = if (beside) column + gap else 0
+            val x = if (rtl) width - start - column else start
+            val top = if (beside) y2 else y
+            v.layout(x, top, x + column, top + v.measuredHeight)
+            if (beside) y2 += v.measuredHeight else y += v.measuredHeight
+        }
     }
 }

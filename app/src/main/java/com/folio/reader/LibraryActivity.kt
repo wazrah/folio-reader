@@ -9,6 +9,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Outline
+import android.graphics.Point
 import android.net.Uri
 import android.os.Bundle
 import android.text.Editable
@@ -16,6 +17,11 @@ import android.text.InputType
 import android.text.TextUtils
 import android.text.TextWatcher
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.KeyboardShortcutInfo
+import android.view.Menu
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -213,11 +219,13 @@ class LibraryActivity : Activity() {
                 content.postDelayed(searchTask, 180)
             }
         })
+        search.maxWidthPx = dp(520)
         content.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
         // Once the search box is scrolled out of sight it lets go of the cursor (and the keyboard goes):
         // Android brings the box with the cursor back into sight when a keyboard is connected, which
         // threw the list back to the top.
         root.isFocusableInTouchMode = true
+        root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         root.defaultFocusHighlightEnabled = false
         scroll.setOnScrollChangeListener { _, _, y, _, _ ->
             if (y > search.bottom && search.edit.hasFocus()) {
@@ -226,7 +234,7 @@ class LibraryActivity : Activity() {
             }
         }
 
-        continueHost = FrameLayout(this).apply { clipChildren = false }
+        continueHost = MaxWidthFrame(this, dp(640)).apply { clipChildren = false }
         content.addView(continueHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         tabs = Segmented(
@@ -234,6 +242,7 @@ class LibraryActivity : Activity() {
             listOf(LineIcon.Kind.GRID to getString(R.string.tab_all), LineIcon.Kind.BOOK to getString(R.string.tab_reading), LineIcon.Kind.CHECK_CIRCLE to getString(R.string.tab_finished)),
             settings.libTab.coerceIn(0, 2),
         ) { settings.libTab = it; renderGrid() }
+        tabs.maxWidthPx = dp(520)
         content.addView(tabs, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(24) })
 
         gridLabel = sectionLabel(c, "")
@@ -265,6 +274,33 @@ class LibraryActivity : Activity() {
     }
 
     private val searchTask = Runnable { renderGrid() }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        val ctrl = event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed
+        when {
+            ctrl && keyCode == KeyEvent.KEYCODE_F && search.visibility == View.VISIBLE -> {
+                scroll.smoothScrollTo(0, 0)
+                search.edit.requestFocus()
+                search.edit.selectAll()
+            }
+            ctrl && keyCode == KeyEvent.KEYCODE_O -> if (event.repeatCount == 0) pickPdf()
+            keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_F10 && event.isShiftPressed -> currentFocus?.takeIf { it.isLongClickable && it !== search.edit }?.performLongClick()
+            // Esc takes back what is under way: first the words searched for, then the place of the cursor.
+            // It doesn't leave the app: Back does that.
+            keyCode == KeyEvent.KEYCODE_ESCAPE -> if (search.edit.text.isNotEmpty()) search.edit.setText("") else root.requestFocus()
+            else -> return super.onKeyDown(keyCode, event)
+        }
+        return true
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data += KeyboardShortcutGroup(getString(R.string.app_name), listOf(
+            KeyboardShortcutInfo(getString(R.string.search_books), KeyEvent.KEYCODE_F, KeyEvent.META_CTRL_ON),
+            KeyboardShortcutInfo(getString(R.string.open_book), KeyEvent.KEYCODE_O, KeyEvent.META_CTRL_ON),
+            KeyboardShortcutInfo(getString(R.string.clear_search), KeyEvent.KEYCODE_ESCAPE, 0),
+        ))
+    }
 
     private fun notice(title: String, message: String? = null, ok: Boolean = true) {
         Notice.show(root, c, title, message, ok, offsetPx = bottomInset + dp(76))
@@ -345,7 +381,7 @@ class LibraryActivity : Activity() {
             setPaddingRelative(dp(14), dp(14), dp(16), dp(14))
             pressable(c, dpf(24f))
             setOnClickListener { openBook(b.id) }
-            setOnLongClickListener { bookOptions(b); true }
+            bookMenu(this, b)
         }
         card.addView(cover(b, 12f) { goingOn = b to it }, LinearLayout.LayoutParams(dp(64), dp(92)))
         val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), 0, dp(12), 0) }
@@ -471,7 +507,7 @@ class LibraryActivity : Activity() {
             setPaddingRelative(dp(10), dp(10), dp(10), dp(14))
             pressable(c, dpf(22f))
             setOnClickListener { openBook(b.id) }
-            setOnLongClickListener { bookOptions(b); true }
+            bookMenu(this, b)
         }
         val frame = AspectFrame(this, 1.42f)
         val coverView = cover(b, 14f, made)
@@ -579,8 +615,34 @@ class LibraryActivity : Activity() {
             .show()
     }
 
-    private fun bookOptions(b: Book) {
-        val d = CalmDialog(this, c, sheet = true)
+    /** Where the finger or the pointer last was, in the window, and when. */
+    private val pointer = Point()
+    private var pointerAt = 0L
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean { follow(ev); return super.dispatchTouchEvent(ev) }
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean { follow(ev); return super.dispatchGenericMotionEvent(ev) }
+    private fun follow(ev: MotionEvent) {
+        pointer.set(ev.x.roundToInt(), ev.y.roundToInt())
+        pointerAt = android.os.SystemClock.uptimeMillis()
+    }
+
+    /**
+     * The menu of [b] on its [card]: with a right click beside the pointer; and when it is held down
+     * (or the Menu key pressed) a sheet from below, or on a large screen beside the book.
+     */
+    private fun bookMenu(card: View, b: Book) {
+        card.setOnContextClickListener { bookOptions(b, Point(pointer)); true }
+        card.setOnLongClickListener {
+            val wide = resources.configuration.let { it.screenWidthDp >= 600 && it.screenHeightDp >= 480 }
+            val held = android.os.SystemClock.uptimeMillis() - pointerAt < 1500
+            val at = IntArray(2).also(card::getLocationInWindow)
+            bookOptions(b, if (!wide) null else if (held) Point(pointer) else Point(at[0] + card.width / 2, at[1] + card.height / 3))
+            true
+        }
+    }
+
+    private fun bookOptions(b: Book, beside: Point?) {
+        val d = CalmDialog(this, c, sheet = beside == null, beside = beside)
             .title(b.title)
             .message(listOfNotNull(b.author, if (b.lastOpenedAt > 0 && b.pageCount > 0) whereLine(b) else getString(R.string.not_opened)).joinToString("  ·  "))
         d.row(LineIcon.Kind.BOOK, getString(R.string.open)) { openBook(b.id) }

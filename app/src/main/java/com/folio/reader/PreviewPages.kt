@@ -613,7 +613,13 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         invalidate()
     }
 
+    /** This press is of the right button: what it does is done as it goes down. */
+    private var rightHeld = false
+    /** What the zoom under way is going to. */
+    private var zoomGoal = 1f
+
     private fun animateZoom(to: Float, fx: Float, fy: Float) {
+        zoomGoal = to
         zoomAnim?.cancel()
         zoomAnim = ValueAnimator.ofFloat(zoom, to).apply {
             duration = 220
@@ -628,6 +634,17 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            rightHeld = e.isRightPress()
+            if (rightHeld) {
+                // a right click picks the word under it
+                mouse = true
+                clearPick()
+                beginPick(e.x, e.y, missed = {})
+                picking = false
+            }
+        }
+        if (rightHeld) return true
         parent?.requestDisallowInterceptTouchEvent(true)
         lastX = e.x; lastY = e.y
         when (e.actionMasked) {
@@ -687,8 +704,36 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lastX, lastY, 0).also { gestures.onTouchEvent(it); it.recycle() }
     }
 
-    /** The mouse wheel scrolls the pages. */
+    /** The keyboard: up or down by a line or ([whole]) by about a screen. */
+    fun scrollStep(d: Int, whole: Boolean) {
+        clearPick()
+        scroller.forceFinished(true)
+        scrollTo(sx, sy + d * if (whole) height * 0.9f else context.dpf(64f))
+    }
+
+    fun toEdge(end: Boolean) {
+        clearPick()
+        scroller.forceFinished(true)
+        scrollTo(sx, if (end) maxSy() else 0f)
+    }
+
+    /** Ctrl with + and -: a step larger (1) or smaller (-1); 0: the whole page. */
+    fun zoomStep(d: Int) {
+        clearPick()
+        val from = zoomGoal.takeIf { zoomAnim?.isRunning == true } ?: zoom
+        animateZoom((if (d == 0) 1f else if (d > 0) from * ZOOM_STEP else from / ZOOM_STEP).coerceIn(1f, MAX_ZOOM), width / 2f, height / 2f)
+    }
+
+    /** The mouse wheel scrolls the pages, and with Ctrl it makes them larger or smaller around the pointer. */
     override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        if (e.isZoomWheel()) {
+            if (down || scaling) return true
+            clearPick()
+            scroller.forceFinished(true)
+            zoomAnim?.cancel()
+            zoomAround(zoom * e.wheelZoom(), e.x, e.y)
+            return true
+        }
         if (!e.isWheel()) return super.onGenericMotionEvent(e)
         if (down || scaling) return true
         val (dx, dy) = e.wheelBy(context)
