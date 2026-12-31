@@ -112,6 +112,7 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
         val d = Dialog(act)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
         val pill = InputPill(act, c, LineIcon.Kind.SEARCH, act.getString(R.string.search_hint), LineIcon.Kind.CLOSE) {}
+        pill.onEscape = { d.dismiss(); true }
         val edit = pill.edit
         edit.imeOptions = EditorInfo.IME_ACTION_SEARCH
         edit.setText(typed)

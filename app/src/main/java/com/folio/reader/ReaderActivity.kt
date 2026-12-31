@@ -395,6 +395,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             pill.setTrailing(if (visible) LineIcon.Kind.EYE_OFF else LineIcon.Kind.EYE)
         }
         pill.edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        pill.getChildAt(pill.childCount - 1).contentDescription = getString(R.string.show_password)
         pill.edit.typeface = CalmType.regular
         pill.edit.imeOptions = EditorInfo.IME_ACTION_DONE
 
@@ -978,6 +979,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         bottom.addView(row)
         val sb = SeekBar(this).apply {
             calm(c)
+            contentDescription = getString(R.string.go_to_page)
             layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             setPaddingRelative(dp(10), dp(12), dp(14), dp(8))
         }
@@ -1984,7 +1986,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         }
         row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
         val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
-        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value; contentDescription = label }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 valueText.text = getString(R.string.number, p)

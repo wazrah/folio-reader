@@ -878,7 +878,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         }
         row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
         val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
-        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value; contentDescription = label }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 valueText.text = getString(R.string.number, p)

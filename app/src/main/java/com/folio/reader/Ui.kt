@@ -3,6 +3,7 @@ package com.folio.reader
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -265,5 +266,20 @@ class SectionColumns(context: Context) : ViewGroup(context) {
             v.layout(x, top, x + column, top + v.measuredHeight)
             if (beside) y2 += v.measuredHeight else y += v.measuredHeight
         }
+    }
+}
+
+/**
+ * ScrollView under bars or buttons that lie over its edges ([above] and [below], in pixels): what
+ * gets the keyboard's focus is brought to where they don't cover it.
+ */
+class RoomyScrollView(context: Context) : ScrollView(context) {
+    var above = 0
+    var below = 0
+
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
+        val r = Rect(rect)
+        if (r.height() + above + below <= height) { r.top = max(0, r.top - above); r.bottom += below }
+        return super.computeScrollDeltaToGetChildRectOnScreen(r)
     }
 }

@@ -191,12 +191,7 @@ class PreviewActivity : Activity() {
     // =====================================================================
 
     private fun buildUi(again: Boolean) {
-        root = FrameLayout(this).apply {
-            // holds the focus while no button has it, so that the first key already counts
-            isFocusableInTouchMode = true
-            defaultFocusHighlightEnabled = false
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
+        root = FrameLayout(this)
         scrim = View(this).apply {
             setBackgroundColor(Color.argb(92, 0, 0, 0))
             alpha = 0f
@@ -267,7 +262,7 @@ class PreviewActivity : Activity() {
         dragToDismiss(texts)
 
         setContentView(root)
-        root.requestFocus()
+        root.holdFocus()
         root.setOnApplyWindowInsetsListener { _, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             sheet.setPadding(sheet.paddingLeft, sheet.paddingTop, sheet.paddingRight, dp(24) + b.bottom)

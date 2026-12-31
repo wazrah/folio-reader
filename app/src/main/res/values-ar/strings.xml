@@ -400,4 +400,5 @@
     <string name="key_zoom_in">تكبير</string>
     <string name="key_zoom_out">تصغير</string>
     <string name="key_menu">إظهار القائمة أو إخفاؤها</string>
+    <string name="show_password">إظهار كلمة المرور</string>
 </resources>

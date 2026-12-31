@@ -56,7 +56,7 @@ class LibraryActivity : Activity() {
     private lateinit var settings: Settings
 
     private lateinit var root: FrameLayout
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: RoomyScrollView
     private lateinit var content: LinearLayout
     private lateinit var countLabel: TextView
     private lateinit var search: InputPill
@@ -178,7 +178,7 @@ class LibraryActivity : Activity() {
 
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(c.bg) }
-        scroll = ScrollView(this).apply {
+        scroll = RoomyScrollView(this).apply {
             isVerticalScrollBarEnabled = false
             clipToPadding = false
             // no fillViewport: the content keeps its natural height even when it is shorter than the screen
@@ -220,16 +220,15 @@ class LibraryActivity : Activity() {
             }
         })
         search.maxWidthPx = dp(520)
+        search.getChildAt(search.childCount - 1).contentDescription = getString(R.string.sort_by)
+        search.onEscape = { escape(); true }
         content.addView(search, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
         // Once the search box is scrolled out of sight it lets go of the cursor (and the keyboard goes):
         // Android brings the box with the cursor back into sight when a keyboard is connected, which
         // threw the list back to the top.
-        root.isFocusableInTouchMode = true
-        root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        root.defaultFocusHighlightEnabled = false
         scroll.setOnScrollChangeListener { _, _, y, _, _ ->
             if (y > search.bottom && search.edit.hasFocus()) {
-                root.requestFocus()
+                root.holdFocus()
                 window.insetsController?.hide(WindowInsets.Type.ime())
             }
         }
@@ -257,11 +256,14 @@ class LibraryActivity : Activity() {
         root.addView(openButton, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.END))
 
         setContentView(root)
+        root.holdFocus()
         root.setOnApplyWindowInsetsListener { _, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             content.setPadding(b.left + dp(20), b.top + dp(24), b.right + dp(20), b.bottom + dp(120))
             statusScrim?.let { v -> v.layoutParams = (v.layoutParams as FrameLayout.LayoutParams).apply { height = b.top } }
             bottomInset = b.bottom
+            scroll.above = b.top + dp(8)
+            scroll.below = b.bottom + dp(20 + 56 + 12) // the button over the list
             (openButton.layoutParams as FrameLayout.LayoutParams).apply {
                 // the button sits at the END corner: right in English, left in Arabic
                 leftMargin = b.left + dp(20)
@@ -285,13 +287,20 @@ class LibraryActivity : Activity() {
             }
             ctrl && keyCode == KeyEvent.KEYCODE_O -> if (event.repeatCount == 0) pickPdf()
             keyCode == KeyEvent.KEYCODE_MENU || keyCode == KeyEvent.KEYCODE_F10 && event.isShiftPressed -> currentFocus?.takeIf { it.isLongClickable && it !== search.edit }?.performLongClick()
-            // Esc takes back what is under way: first the words searched for, then the place of the cursor.
-            // It doesn't leave the app: Back does that.
-            keyCode == KeyEvent.KEYCODE_ESCAPE -> if (search.edit.text.isNotEmpty()) search.edit.setText("") else root.requestFocus()
+            keyCode == KeyEvent.KEYCODE_ESCAPE -> escape()
+            // nothing has the focus yet: start at the top of what is on screen
+            (keyCode in KeyEvent.KEYCODE_DPAD_UP..KeyEvent.KEYCODE_DPAD_RIGHT || keyCode == KeyEvent.KEYCODE_TAB && event.hasNoModifiers()) &&
+                currentFocus.let { it == null || it === root } -> if (!root.focusFirst()) return super.onKeyDown(keyCode, event)
             else -> return super.onKeyDown(keyCode, event)
         }
         return true
     }
+
+    /**
+     * Esc takes back what is under way: first the words searched for, then the place of the cursor.
+     * It doesn't leave the app: Back does that.
+     */
+    private fun escape() { if (search.edit.text.isNotEmpty()) search.edit.setText("") else root.holdFocus() }
 
     override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
         super.onProvideKeyboardShortcuts(data, menu, deviceId)
@@ -392,7 +401,11 @@ class LibraryActivity : Activity() {
         col.addView(calmText(whereLine(b), 13f, c.text2).apply { setPaddingRelative(0, dp(5), 0, 0); maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
         col.addView(progressRow(b.progress), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         card.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        card.addView(circleButton(c, LineIcon.Kind.ARROW_RIGHT, filled = true, raised = false) { openBook(b.id) })
+        card.addView(circleButton(c, LineIcon.Kind.ARROW_RIGHT, filled = true, raised = false) { openBook(b.id) }.apply {
+            // it does what the whole card does: no second stop for the keyboard or a screen reader
+            isFocusable = false
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        })
         continueHost.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(22) })
     }
 

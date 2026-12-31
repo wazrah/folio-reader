@@ -1,6 +1,7 @@
 package com.folio.reader
 
 import android.app.Activity
+import android.graphics.Rect
 import android.view.KeyEvent
 import android.view.KeyboardShortcutGroup
 import android.view.KeyboardShortcutInfo
@@ -50,11 +51,7 @@ class ReaderKeys(private val act: Activity, private val root: ViewGroup, private
     }
 
     init {
-        root.isFocusableInTouchMode = true
-        root.defaultFocusHighlightEnabled = false
-        // it only holds the focus: a screen reader goes to what is in it
-        root.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        root.requestFocus()
+        root.holdFocus()
     }
 
     /** No button has the focus: the keys are the page's. */
@@ -62,7 +59,7 @@ class ReaderKeys(private val act: Activity, private val root: ViewGroup, private
 
     /** [parts] are going away: the focus goes back to the page if one of them has it. */
     fun backToPage(vararg parts: View?) {
-        if (parts.any { it?.hasFocus() == true }) root.requestFocus()
+        if (parts.any { it?.hasFocus() == true }) root.holdFocus()
     }
 
     fun down(code: Int, e: KeyEvent): Boolean {
@@ -146,4 +143,27 @@ fun ViewGroup.focusPlace(place: Int) {
     if (place < 0) return
     val all = getFocusables(View.FOCUS_FORWARD)
     if (all.isNotEmpty()) all[place.coerceAtMost(all.size - 1)].requestFocus()
+}
+
+/**
+ * This screen itself takes the focus while none of its buttons has it, so that the first key after a
+ * touch already counts. Once a button gets it, the screen is no stop on the way round with Tab.
+ */
+fun ViewGroup.holdFocus() {
+    isFocusableInTouchMode = true
+    defaultFocusHighlightEnabled = false
+    // it only holds the focus: a screen reader goes to what is in it
+    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    setOnFocusChangeListener { _, has -> if (!has) post { if (!isFocused) isFocusable = false } }
+    requestFocus()
+}
+
+/** Gives the focus to the topmost button in sight; false when there is none. */
+fun ViewGroup.focusFirst(): Boolean {
+    val r = Rect()
+    val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
+    return getFocusables(View.FOCUS_FORWARD)
+        .filter { it !== this && it.getGlobalVisibleRect(r) && r.height() * 2 >= it.height }
+        .minWithOrNull(compareBy<View>({ it.getGlobalVisibleRect(r); r.top }, { if (rtl) -r.right else r.left }))
+        ?.requestFocus() ?: false
 }

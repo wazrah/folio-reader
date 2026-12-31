@@ -377,4 +377,5 @@
     <string name="key_zoom_in">Más grande</string>
     <string name="key_zoom_out">Más pequeño</string>
     <string name="key_menu">Mostrar u ocultar el menú</string>
+    <string name="show_password">Mostrar la contraseña</string>
 </resources>

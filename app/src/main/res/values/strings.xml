@@ -380,4 +380,5 @@
     <string name="key_zoom_in">Larger</string>
     <string name="key_zoom_out">Smaller</string>
     <string name="key_menu">Show or hide the menu</string>
+    <string name="show_password">Show password</string>
 </resources>

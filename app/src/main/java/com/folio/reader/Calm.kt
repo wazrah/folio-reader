@@ -26,10 +26,12 @@ import android.graphics.drawable.StateListDrawable
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -371,7 +373,7 @@ fun View.soften(c: CalmColors, elevationDp: Float) {
 fun View.pressable(c: CalmColors, radius: Float) {
     isClickable = true
     defaultFocusHighlightEnabled = false
-    foreground = LayerDrawable(arrayOf(
+    foreground = LayerDrawable(arrayOf<Drawable>(
         RippleDrawable(ColorStateList.valueOf(c.ripple), null, roundRect(Color.WHITE, radius)),
         StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), context.focusRing(c, radius))
@@ -383,7 +385,7 @@ fun View.pressable(c: CalmColors, radius: Float) {
 /** Two lines, a sage one around a light (at night dark) one, so that one of them shows on any colour. */
 private fun Context.focusRing(c: CalmColors, radius: Float): Drawable {
     val w = dp(2)
-    return LayerDrawable(arrayOf(
+    return LayerDrawable(arrayOf<Drawable>(
         roundRect(Color.TRANSPARENT, radius, c.accent, w),
         roundRect(Color.TRANSPARENT, (radius - w).coerceAtLeast(0f), c.onAccent, w),
     )).apply { setLayerInset(1, w, w, w, w) }
@@ -742,7 +744,25 @@ class InputPill(
     val edit: EditText
     /** Never wider than this, on a large screen; 0 for no limit. */
     var maxWidthPx = 0
+    /** What Esc does while the cursor is in here, before anything else sees it: false to leave it to others. */
+    var onEscape: () -> Boolean = { false }
+    private var escaped = false
     private var trailingImage: ImageView? = null
+    /** The box with the cursor has the ring of the other buttons, but only for someone who uses the keys. */
+    private val ring = ViewTreeObserver.OnTouchModeChangeListener { showRing() }
+
+    private fun showRing() { foreground = if (edit.isFocused && !isInTouchMode) context.focusRing(c, context.dpf(28f)) else null }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnTouchModeChangeListener(ring); showRing() }
+    override fun onDetachedFromWindow() { viewTreeObserver.removeOnTouchModeChangeListener(ring); super.onDetachedFromWindow() }
+
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && edit.isFocused) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) escaped = onEscape()
+            if (escaped) return true
+        }
+        return super.dispatchKeyEventPreIme(event)
+    }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = super.onMeasure(cappedSpec(widthMeasureSpec, maxWidthPx), heightMeasureSpec)
 
@@ -766,6 +786,8 @@ class InputPill(
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             setPaddingRelative(context.dp(14), context.dp(14), context.dp(8), context.dp(14))
+            defaultFocusHighlightEnabled = false
+            setOnFocusChangeListener { _, _ -> showRing() }
         }
         addView(edit, LayoutParams(0, WRAP_CONTENT, 1f))
         if (trailing != null) {
