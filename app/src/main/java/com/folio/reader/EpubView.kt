@@ -235,6 +235,14 @@ window.__folio = (function(){
     return [pages, document.getElementsByTagName('parsererror').length, dh, st.H, st.W, st.rtl ? 1 : 0];
   }
   function go(p, o){ scroller().scrollLeft = st.rtl ? -p * st.W : p * st.W; st.p = p; return where(o); }
+  // page p is still the one on screen: a new size of the screen can move it after it was put there. 1 if it had to be put back
+  function hold(p){
+    if (st.scroll || st.fx) return 0;
+    var b = scroller(), x = Math.min(p * st.W, b.scrollWidth - b.clientWidth);
+    if (Math.abs(Math.abs(b.scrollLeft) - x) < 2) return 0;
+    go(p, -1);
+    return 1;
+  }
   // A change over the whole screen that nobody can see (the paper one step lighter or darker in its
   // last colour part): makes the engine draw the page anew.
   function fresh(){
@@ -731,7 +739,7 @@ window.__folio = (function(){
   }
   return {anchors: anchors, zoomBy: zoomBy, where: where, pics: pics, pageOf: pageOf, seek: seek, notes: notes, noteAt: noteAt, markSrc: markSrc, pickSrc: pickSrc, words: words,
     apply: apply, info: info, go: go, fresh: fresh, scrollFrac: scrollFrac, anchorPage: anchorPage, linkAt: linkAt, mark: mark, unmark: unmark,
-    pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
+    hold: hold, pickStart: pickStart, pickTo: pickTo, pickHandle: pickHandle, pickInfo: pickInfo, pickClear: pickClear};
 })();
 """
     }
@@ -896,6 +904,9 @@ window.__folio = (function(){
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail) = lost()
         }
         addView(web, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        web.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+            if (book != null && chapter >= 0 && loaded && !sizeLaid()) relayoutSoon()
+        }
         overlay.visibility = View.INVISIBLE
         addView(overlay, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         placeChildren()
@@ -1137,10 +1148,36 @@ window.__folio = (function(){
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         if (book != null && chapter >= 0) {
-            // let the WebView take its new size first, then re-paginate
-            removeCallbacks(relayoutTask)
-            postDelayed(relayoutTask, 120)
+            // paper over the pages until they fit the new size: what they show until then is of no use
+            if (loaded && !cfg.scroll && oldw > 0 && turnDir == 0) {
+                if (!covered) coveredAt = SystemClock.uptimeMillis()
+                covered = true
+                resized = true
+                postInvalidateDelayed(SLOW + 20)
+            }
+            relayoutSoon()
         }
+    }
+
+    /** The screen changed its size and the pages haven't been drawn for the new one yet. */
+    private var resized = false
+    /** The size, in CSS pixels, the chapter was last laid out for. */
+    private var laidW = -1
+    private var laidH = -1
+
+    private fun relayoutSoon() {
+        // let the WebView take its new size first, then re-paginate
+        removeCallbacks(relayoutTask)
+        postDelayed(relayoutTask, 120)
+    }
+
+    /** The page's own size can change without this view's, or later: the camera's cutout is somewhere else after a fold. */
+    private fun sizeLaid() = laidW == floor(web.width / dens).toInt().coerceAtLeast(1) && laidH == floor(web.height / dens).toInt().coerceAtLeast(1)
+
+    /** Looks once more, a while after the layout, whether the right page is on screen. */
+    private fun holdPage(g: Int) {
+        if (g != loadGen || !ready || turnDir != 0 || cfg.scroll) return
+        ask("__folio.hold($page)") { r -> if (r == "1" && g == loadGen) { ask("__folio.fresh()", null); report() } }
     }
 
     private val relayoutTask = Runnable { relayout() }
@@ -1265,6 +1302,8 @@ window.__folio = (function(){
     private fun setup() {
         val g = loadGen
         layoutScroll = cfg.scroll
+        laidW = floor(web.width / dens).toInt().coerceAtLeast(1)
+        laidH = floor(web.height / dens).toInt().coerceAtLeast(1)
         // with a search open, mark its words in this chapter too (a Find target marks them itself)
         val mark = findKey?.takeIf { target !is Target.Find }?.let { "\n__folio.mark(" + JSONObject.quote(it) + ",-1,0,0);" } ?: ""
         size = 1f
@@ -1304,7 +1343,7 @@ window.__folio = (function(){
                     val f = page.toFloat() / pages
                     pages = newPages
                     pageOf(place) { p -> goPage(if (p >= 0) p else floor(f * pages + 1e-4f).toInt()) { report() } }
-                }
+                } else holdPage(g)
                 return@ask
             }
             val keepFrac = page.toFloat() / pages.coerceAtLeast(1)
@@ -1314,6 +1353,7 @@ window.__folio = (function(){
             landing = t
             land(t) { landing = null; ready = true; settled() }
             web.postDelayed({ measure(g, settle = false) }, 700)
+            web.postDelayed({ holdPage(g) }, 2500)
         }
     }
 
@@ -1483,9 +1523,13 @@ window.__folio = (function(){
             coveredAt = 0L
             invalidate()
         }
+        // after a fold the new size can take a slow phone longer to draw, and the old page would show till then
+        val most = if (resized) 1500L else 400L
+        if (resized) ask("window.__folio && __folio.fresh()", null)
+        resized = false
         drawn { off() }
         // the page may not be drawing just now (the screen is off, say)
-        postDelayed({ off() }, 400)
+        postDelayed({ off() }, most)
     }
 
     private fun settled() {

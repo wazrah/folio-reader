@@ -17,6 +17,8 @@ The first version for Google Play, so the numbers start again at 1.0. It does ev
 - Connecting a keyboard or mouse no longer starts the library, Settings or the quick preview again.
 - The library keeps the words searched for and its place in the list, and Settings its place, when the phone goes
   over to dark mode.
+- An EPUB or the Text view of a PDF, folded, unfolded or turned: the page is hidden until it fits the new screen,
+  instead of showing words from another place for a moment.
 
 ### Changed
 - Android knows Folio by a new package name, `online.dqtech.folio`. It installs as a separate app beside a Folio
