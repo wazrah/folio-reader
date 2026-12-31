@@ -19,6 +19,7 @@ The first version for Google Play, so the numbers start again at 1.0. It does ev
   over to dark mode.
 - An EPUB or the Text view of a PDF, folded, unfolded or turned: the page is hidden until it fits the new screen,
   instead of showing words from another place for a moment.
+- An EPUB of fixed layout, such as a picture book, is no longer cut off when the phone is unfolded or turned while it is open.
 
 ### Changed
 - Android knows Folio by a new package name, `online.dqtech.folio`. It installs as a separate app beside a Folio
