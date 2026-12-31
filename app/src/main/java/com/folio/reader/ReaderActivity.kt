@@ -1065,6 +1065,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             it.layoutParams = lp
         }
         panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
+        panel?.below = insetB + dp(12)
         if (::search.isInitialized) search.place(insetL, insetR, insetB)
     }
 
@@ -1748,6 +1749,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         var selectedSwatch: View? = null
         for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == reading.theme) selectedSwatch = it })
         val swatchScroll = HorizontalScrollView(this).apply {
+            isFocusable = false // the colours in it are the stops
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             addView(swatches)
@@ -1956,7 +1958,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+            setPaddingRelative(dp(6), dp(4), dp(6), dp(7))
             pressable(c, dpf(16f))
             setOnClickListener {
                 reading.theme = p.id
@@ -1972,7 +1974,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             soften(c, 2f)
             if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         }
-        box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
+        box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(2), dp(2), dp(2), dp(8)) })
         box.addView(calmText(getString(p.labelRes), 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
         box.addView(calmText("#%06X".format(paper and 0xFFFFFF), 10.5f, c.text3).apply { setPaddingRelative(0, dp(3), 0, 0) })
         return box

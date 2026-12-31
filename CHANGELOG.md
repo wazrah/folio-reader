@@ -27,6 +27,10 @@ For keyboards, mice and large screens, after Google's list for foldable phones a
 - Every button is at least 48 dp high and wide. On a narrow cover screen the card of a picked word has two lines, so that
   its buttons keep their size.
 
+### Fixed
+- An EPUB or the Text view of a PDF, folded or unfolded: the page is hidden until it fits the new screen, instead of
+  showing words from another place, and Folio looks once more that the right page came up.
+
 ## 1.0 for Google Play (2026-12-30)
 
 The first version for Google Play, so the numbers start again at 1.0. It does everything 1.9.15 does.

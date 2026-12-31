@@ -16,6 +16,7 @@ import android.text.TextWatcher
 import android.text.style.BackgroundColorSpan
 import android.text.style.StyleSpan
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -186,6 +187,12 @@ class BookSearch(private val act: Activity, private var c: CalmColors, private v
                     if (hits.isEmpty() && !running) WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
                     else WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
             )
+        }
+        // the next place found, straight from the list
+        d.setOnKeyListener { _, code, e ->
+            if (code != KeyEvent.KEYCODE_F3 || hits.isEmpty()) return@setOnKeyListener false
+            if (e.action == KeyEvent.ACTION_DOWN && e.repeatCount == 0) { d.dismiss(); step(if (e.isShiftPressed) -1 else 1) }
+            true
         }
         sheet = d; status = st; list = col; scroll = sc
 

@@ -45,7 +45,7 @@ class SettingsActivity : Activity() {
     private lateinit var c: CalmColors
     private lateinit var settings: Settings
     private lateinit var root: FrameLayout
-    private lateinit var scroll: ScrollView
+    private lateinit var scroll: RoomyScrollView
     private lateinit var columns: SectionColumns
     /** The section being built. */
     private lateinit var content: LinearLayout
@@ -80,7 +80,7 @@ class SettingsActivity : Activity() {
         val place = if (::root.isInitialized) root.focusedPlace() else -1
         val scrolled = if (::scroll.isInitialized) SparseArray<android.os.Parcelable>().also { scroll.saveHierarchyState(it) } else null
         root = FrameLayout(this).apply { setBackgroundColor(c.bg) }
-        scroll = ScrollView(this).apply { id = R.id.settings_scroll; isVerticalScrollBarEnabled = false; clipToPadding = false }
+        scroll = RoomyScrollView(this).apply { id = R.id.settings_scroll; isVerticalScrollBarEnabled = false; clipToPadding = false }
         // on a very wide screen the page stays in the middle, and doesn't run from edge to edge
         val page = CappedCard(this, dp(1200)).apply {
             orientation = LinearLayout.VERTICAL
@@ -254,6 +254,8 @@ class SettingsActivity : Activity() {
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
             page.setPadding(b.left + dp(20), b.top + dp(16), b.right + dp(20), b.bottom + dp(40))
             bottomInset = b.bottom
+            scroll.above = b.top + dp(8)
+            scroll.below = b.bottom + dp(12)
             insets
         }
         scrolled?.let { scroll.restoreHierarchyState(it) }
@@ -391,7 +393,7 @@ class SettingsActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+                setPaddingRelative(dp(6), dp(4), dp(6), dp(7))
                 pressable(c, dpf(16f))
                 setOnClickListener {
                     if (settings.theme == p.id) return@setOnClickListener
@@ -408,12 +410,12 @@ class SettingsActivity : Activity() {
                     setStroke(if (sel) dp(3) else dp(1), if (sel) c.accent else c.line)
                 }
                 if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), dp(4), dp(4), dp(6)) })
+            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), dp(2), dp(4), dp(6)) })
             item.addView(calmText(getString(p.labelRes), 12.5f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
             row.addView(item)
             if (sel) chosen = item
         }
-        val sv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(row) }
+        val sv = HorizontalScrollView(this).apply { isFocusable = false; isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(row) }
         box.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         chosen?.let { ch -> sv.post { if (sv.scrollX == 0) sv.scrollTo((ch.left - dp(24)).coerceAtLeast(0), 0) } }
         if (settings.theme == "custom") {

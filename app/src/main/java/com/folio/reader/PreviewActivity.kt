@@ -197,6 +197,7 @@ class PreviewActivity : Activity() {
             alpha = 0f
             setOnClickListener { close() }
             isFocusable = false // Esc does the same
+            contentDescription = getString(R.string.close)
         }
         root.addView(scrim, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 

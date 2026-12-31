@@ -52,6 +52,10 @@ class AspectFrame(context: Context, private val ratio: Float) : FrameLayout(cont
  */
 class CappedScrollView(context: Context, private val maxHeightFrac: Float, private val maxWidthPx: Int) : ScrollView(context) {
     var onSwipeDown: (() -> Unit)? = null
+    /** As in [RoomyScrollView]: room for the navigation bar under what the keyboard is on. */
+    var below = 0
+
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int = super.computeScrollDeltaToGetChildRectOnScreen(roomFor(rect, 0, below, height))
 
     private var pendingOpen: ViewTreeObserver.OnPreDrawListener? = null
 
@@ -277,9 +281,9 @@ class RoomyScrollView(context: Context) : ScrollView(context) {
     var above = 0
     var below = 0
 
-    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int {
-        val r = Rect(rect)
-        if (r.height() + above + below <= height) { r.top = max(0, r.top - above); r.bottom += below }
-        return super.computeScrollDeltaToGetChildRectOnScreen(r)
-    }
+    override fun computeScrollDeltaToGetChildRectOnScreen(rect: Rect): Int = super.computeScrollDeltaToGetChildRectOnScreen(roomFor(rect, above, below, height))
+}
+
+private fun roomFor(rect: Rect, above: Int, below: Int, height: Int) = Rect(rect).apply {
+    if (height() + above + below <= height) { top = max(0, top - above); bottom += below }
 }
