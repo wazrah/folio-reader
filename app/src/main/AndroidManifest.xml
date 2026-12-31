@@ -26,9 +26,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.Folio">
 
+        <!-- configChanges: folding, turning, resizing, or connecting a keyboard or mouse must not start a screen again -->
         <activity
             android:name=".LibraryActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen"
             android:exported="true"
             android:launchMode="singleTop">
             <intent-filter>
@@ -103,7 +104,7 @@
         <!-- the quick preview sheet for a file opened with "Open with" (Settings can turn it off) -->
         <activity
             android:name=".PreviewActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -111,18 +112,18 @@
 
         <activity
             android:name=".SettingsActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen"
             android:exported="false" />
 
         <activity
             android:name=".EpubReaderActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode"
             android:exported="false"
             android:theme="@style/Theme.Folio.Reader" />
 
         <activity
             android:name=".ReaderActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|touchscreen|uiMode"
             android:exported="false"
             android:theme="@style/Theme.Folio.Reader" />
     </application>

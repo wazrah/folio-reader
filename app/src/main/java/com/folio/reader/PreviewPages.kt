@@ -420,6 +420,15 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private var selPending: PointF? = null
     private var selGen = 0
     private var loupe: Magnifier? = null
+    /** This touch is a mouse's: dragging over words or a double click picks them. */
+    private var mouse = false
+    private var mouseTried = false
+    private var doubleClick = false
+    private var downX = 0f
+    private var downY = 0f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var down = false
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x667FB0F0 }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF3C7FD9.toInt() }
 
@@ -474,8 +483,9 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
             if (scaling) return
             beginPick(e.x, e.y)
         }
-        override fun onDoubleTap(e: MotionEvent) = true
+        override fun onDoubleTap(e: MotionEvent): Boolean { doubleClick = mouse; return true }
         override fun onDoubleTapEvent(e: MotionEvent): Boolean {
+            if (mouse) return true
             when (e.actionMasked) {
                 MotionEvent.ACTION_DOWN -> quickScaled = false
                 MotionEvent.ACTION_UP -> if (!quickScaled) animateZoom(if (zoom > 1.2f) 1f else DOUBLE_TAP_ZOOM, e.x, e.y)
@@ -619,6 +629,11 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(e: MotionEvent): Boolean {
         parent?.requestDisallowInterceptTouchEvent(true)
+        lastX = e.x; lastY = e.y
+        when (e.actionMasked) {
+            MotionEvent.ACTION_DOWN -> { mouse = e.isMousePress(); mouseTried = false; doubleClick = false; downX = e.x; downY = e.y; down = true }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> down = false
+        }
         if (e.actionMasked == MotionEvent.ACTION_DOWN && selection != null && !picking) {
             // on a handle: move that end; anywhere else: put the picked words down, then scroll as usual
             val which = handleAt(e.x, e.y)
@@ -636,8 +651,50 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
             }
             return true
         }
+        // dragging with a mouse picks words; where there are none under it, it drags the page
+        if (mouse && !mouseTried && !scaling && e.actionMasked == MotionEvent.ACTION_MOVE && hypot(e.x - downX, e.y - downY) > context.dpf(3f)) {
+            mouseTried = true
+            stopGestures(e)
+            beginPick(downX, downY, missed = ::dragOn)
+            if (picking) extendPick(e.x, e.y)
+            return true
+        }
         scaleDetector.onTouchEvent(e)
         gestures.onTouchEvent(e)
+        if (doubleClick) {
+            doubleClick = false
+            mouseTried = true
+            stopGestures(e)
+            val x = e.x
+            val y = e.y
+            beginPick(x, y, missed = { animateZoom(if (zoom > 1.2f) 1f else DOUBLE_TAP_ZOOM, x, y) })
+        }
+        return true
+    }
+
+    /** The rest of this touch picks words: it is no tap, drag or zoom. */
+    private fun stopGestures(e: MotionEvent) {
+        val stop = MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }
+        scaleDetector.onTouchEvent(stop)
+        gestures.onTouchEvent(stop)
+        stop.recycle()
+    }
+
+    /** A drag with the mouse that began beside the words goes on as any drag. */
+    private fun dragOn() {
+        if (!down) return
+        val now = android.os.SystemClock.uptimeMillis()
+        MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lastX, lastY, 0).also { gestures.onTouchEvent(it); it.recycle() }
+    }
+
+    /** The mouse wheel scrolls the pages. */
+    override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+        if (!e.isWheel()) return super.onGenericMotionEvent(e)
+        if (down || scaling) return true
+        val (dx, dy) = e.wheelBy(context)
+        clearPick()
+        scroller.forceFinished(true)
+        scrollTo(sx + dx, sy + dy)
         return true
     }
 
@@ -675,8 +732,9 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     private fun vx(nx: Float) = (pad + nx * baseW) * zoom - sx
     private fun vy(p: Int, ny: Float) = (tops[p] + ny * heights[p]) * zoom - sy + offsetY()
 
-    private fun beginPick(x: Float, y: Float) {
-        val (page, pt) = pagePoint(x, y) ?: return
+    /** [missed]: what a mouse does where there are no words. */
+    private fun beginPick(x: Float, y: Float, missed: (() -> Unit)? = null) {
+        val (page, pt) = pagePoint(x, y) ?: run { missed?.invoke(); return }
         val g = ++selGen
         selAnchorPt = pt
         picking = true
@@ -684,10 +742,10 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         doc.selectWord(page, pt.x, pt.y) { w ->
             if (g != selGen) return@selectWord
             selBusy = false
-            if (w == null) { picking = false; hideLoupe(); return@selectWord }
+            if (w == null) { picking = false; selPending = null; hideLoupe(); missed?.invoke(); return@selectWord }
             selection = w
             selAnchor = w
-            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            if (missed == null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             invalidate()
             val p = selPending
             selPending = null
@@ -756,7 +814,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
         val sel = selection ?: return 0
         val n = sel.rects.size
         if (n < 4) return 0
-        val reach = context.dpf(30f)
+        val reach = context.dpf(if (mouse) 12f else 30f)
         if (hypot(x - vx(endEdge(sel)), y - vy(sel.page, sel.rects[n - 1]) - context.dpf(8f)) < reach) return 1
         if (hypot(x - vx(startEdge(sel)), y - vy(sel.page, sel.rects[3]) - context.dpf(8f)) < reach) return -1
         return 0
@@ -781,6 +839,7 @@ class PreviewPagesView(context: Context, private val doc: PreviewPdf, private va
     }
 
     private fun showLoupe(x: Float, y: Float) {
+        if (mouse) return // no finger over the words
         val m = loupe ?: Magnifier.Builder(this)
             .setSize(context.dp(150), context.dp(56))
             .setInitialZoom(1.6f)

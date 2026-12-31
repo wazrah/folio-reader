@@ -61,7 +61,7 @@ class SettingsActivity : Activity() {
 
     private fun build() {
         root = FrameLayout(this).apply { setBackgroundColor(c.bg) }
-        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false; clipToPadding = false }
+        val scroll = ScrollView(this).apply { id = R.id.settings_scroll; isVerticalScrollBarEnabled = false; clipToPadding = false }
         content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false

@@ -143,6 +143,15 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
             override fun onDoubleTap(e: MotionEvent): Boolean { zoomTo(if (zoom > 1.2f) 1f else 2.5f, e.x, e.y); return true }
         })
 
+        /** The wheel moves a picture that is larger than the screen. */
+        override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+            if (!e.isWheel()) return super.onGenericMotionEvent(e)
+            val (x, y) = e.wheelBy(context)
+            dx -= x; dy -= y
+            settle()
+            return true
+        }
+
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(e: MotionEvent): Boolean {
             pinch.onTouchEvent(e)

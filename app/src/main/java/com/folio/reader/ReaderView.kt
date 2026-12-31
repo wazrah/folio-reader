@@ -246,6 +246,16 @@ class ReaderView(context: Context) : View(context) {
     private var swallowTap = false
     /** The loupe over the finger while picking text, so the words under it can be read. */
     private var loupe: Magnifier? = null
+    /** This touch is a mouse's: dragging over words or a double click picks them. */
+    private var mouse = false
+    /** It has been tried whether this drag picks words; [mousePick]: it does, so nothing else moves. */
+    private var mouseTried = false
+    private var mousePick = false
+    private var lastX = 0f
+    private var lastY = 0f
+    private val wheel = WheelSteps()
+    /** When the wheel last moved the page. */
+    private var wheelMovedAt = 0L
     /** A tap in the middle opens the menu after a short wait (a second tap in time zooms instead). */
     private var menuSoonFired = false
     private val menuSoon = Runnable { menuSoonFired = true; listener?.onMenuTap() }
@@ -425,6 +435,7 @@ class ReaderView(context: Context) : View(context) {
      * the fingertip so the enlarged words are the ones being picked, not the finger.
      */
     private fun showLoupe(x: Float, y: Float) {
+        if (mouse) return // no finger over the words
         val m = loupe ?: Magnifier.Builder(this)
             .setSize(dp(150f).toInt(), dp(56f).toInt())
             .setInitialZoom(1.6f)
@@ -1274,19 +1285,22 @@ class ReaderView(context: Context) : View(context) {
     private fun canPick() = laidOut && !menuOpen && !scaling && curl == null && curlAnim == null &&
         turnX == 0f && turnAnim == null && !peekDragging && peekAnim == null && zoomAnim == null
 
-    /** Press and hold: open a saved highlight, or pick the word under the finger. */
-    private fun startPick(x: Float, y: Float) {
-        val d = doc ?: return
-        if (!canPick()) return
-        highlightAt(x, y)?.let { h ->
+    /**
+     * Press and hold: open a saved highlight, or pick the word under the finger. A mouse only picks
+     * words, and does what [missed] says where there are none; false when picking can't start at all.
+     */
+    private fun startPick(x: Float, y: Float, missed: (() -> Unit)? = null): Boolean {
+        val d = doc ?: return false
+        if (!canPick()) return false
+        if (missed == null) highlightAt(x, y)?.let { h ->
             clearSelection(notify = false)
             activeHl = h
             invalidate()
             performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
             screenBounds(h.page, h.rects)?.let { listener?.onHighlightTap(h, it) }
-            return
+            return true
         }
-        val (p, r) = pageAt(x, y) ?: return
+        val (p, r) = pageAt(x, y) ?: return false
         clearSelection(notify = false)
         listener?.onSelection(null, null)
         showLoupe(x, y)
@@ -1297,7 +1311,7 @@ class ReaderView(context: Context) : View(context) {
         selecting = true
         val gen = ++selGen
         selBusy = true
-        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+        if (missed == null) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
         d.submit {
             val w = d.selectWord(p, px, py)
             // nothing under the finger: say so only when the whole page is a picture (a scan)
@@ -1308,7 +1322,8 @@ class ReaderView(context: Context) : View(context) {
                 if (w == null) {
                     selecting = false
                     hideLoupe()
-                    if (scanned) listener?.onNoText()
+                    selPending = null
+                    if (missed != null) missed() else if (scanned) listener?.onNoText()
                     return@post
                 }
                 selAnchor = w
@@ -1320,6 +1335,17 @@ class ReaderView(context: Context) : View(context) {
                 else if (!selecting) finishPick()
             }
         }
+        return true
+    }
+
+    /** A drag with the mouse that began beside the words goes on as any drag: it moves or turns the page. */
+    private fun dragOn() {
+        if (!mousePick) return
+        mousePick = false
+        if (!touching) return
+        downX = lastX; downY = lastY
+        val now = android.os.SystemClock.uptimeMillis()
+        MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, lastX, lastY, 0).also { gestures.onTouchEvent(it); it.recycle() }
     }
 
     /** Move the free end of the selection to the word under the finger. */
@@ -1383,7 +1409,7 @@ class ReaderView(context: Context) : View(context) {
         val r = rectOf(sel.page) ?: return 0
         val n = sel.rects.size
         if (n < 4) return 0
-        val reach = dp(30f)
+        val reach = dp(if (mouse) 12f else 30f)
         val ex = vx(sel.page, r, endEdge(sel), 0f); val ey = vy(sel.page, r, sel.rects[n - 1])
         if (hypot(x - ex, y - ey - dp(8f)) < reach) return 1
         val sx0 = vx(sel.page, r, startEdge(sel), 0f); val sy0 = vy(sel.page, r, sel.rects[3])
@@ -1576,6 +1602,8 @@ class ReaderView(context: Context) : View(context) {
                 swallowTap = true
                 return true
             }
+            // a click waits to see whether it is a double one, which picks a word
+            if (mouse) return false
             val z = zone(e.x)
             if (z != 0) { tapTurn(z); return true }
             // The middle: open the menu without waiting out the whole double-tap time (about 0.3 s).
@@ -1591,6 +1619,7 @@ class ReaderView(context: Context) : View(context) {
             if (menuSoonFired) { menuSoonFired = false; return true }
             removeCallbacks(menuSoon)
             if (menuOpen || zone(e.x) == 0 || !laidOut) listener?.onMenuTap()
+            else if (mouse) tapTurn(zone(e.x))
             return true
         }
 
@@ -1600,8 +1629,14 @@ class ReaderView(context: Context) : View(context) {
             // a slow double tap: the menu had already opened, so put it away again and zoom
             if (menuSoonFired) { menuSoonFired = false; listener?.onMenuTap() }
             if (menuOpen || !laidOut) return true
-            val z = zone(e.x)
-            if (z != 0) tapTurn(z) else toggleZoom(e.x, e.y)
+            val x = e.x
+            val y = e.y
+            val turnOrZoom = { val z = zone(x); if (z != 0) tapTurn(z) else toggleZoom(x, y) }
+            if (mouse) {
+                mouseTried = true
+                if (startPick(x, y, missed = turnOrZoom)) return true
+            }
+            turnOrZoom()
             return true
         }
 
@@ -1670,7 +1705,7 @@ class ReaderView(context: Context) : View(context) {
         }
 
         override fun onLongPress(e: MotionEvent) {
-            startPick(e.x, e.y)
+            if (!selecting) startPick(e.x, e.y)
         }
     }).apply { setIsLongpressEnabled(true) }
 
@@ -1707,7 +1742,35 @@ class ReaderView(context: Context) : View(context) {
         }
     }).apply { isQuickScaleEnabled = false }
 
+    /** The mouse wheel: scrolls, moves a page that is zoomed in, and turns pages that fit the screen. */
+    override fun onGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (!ev.isWheel()) return super.onGenericMotionEvent(ev)
+        if (!laidOut || touching || scaling || zoomAnim != null) return true
+        if (scrollMode || zoom > 1.001f) {
+            val (dx, dy) = ev.wheelBy(context)
+            val x = sx
+            val y = sy
+            scroller.forceFinished(true)
+            sx += dx; sy += dy
+            clamp()
+            if (sx != x || sy != y) {
+                if (selection != null || activeHl != null) clearSelection()
+                afterMove()
+                wheelMovedAt = ev.eventTime
+                return true
+            }
+            // the foot of a zoomed page: a turn of the wheel after a short stop goes on to the next one
+            if (scrollMode || dy == 0f) return true
+            if (ev.eventTime - wheelMovedAt < 350) { wheelMovedAt = ev.eventTime; return true }
+        }
+        val d = wheel.add(ev)
+        if (d != 0) { clearSelection(); step(d) }
+        return true
+    }
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        lastX = ev.x; lastY = ev.y
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) { mouse = ev.isMousePress(); mouseTried = false; mousePick = false }
         // dragging a selection handle: the page itself stays put
         if (ev.actionMasked == MotionEvent.ACTION_DOWN && selection != null && !selecting) {
             val which = handleAt(ev.x, ev.y)
@@ -1733,8 +1796,22 @@ class ReaderView(context: Context) : View(context) {
             downY = ev.y
             if (turnAnim == null) dragX = turnX
         }
-        scaleDetector.onTouchEvent(ev)
-        gestures.onTouchEvent(ev)
+        // dragging with a mouse picks words; where there are none under it, it drags the page
+        if (mouse && !mouseTried && !selecting && ev.actionMasked == MotionEvent.ACTION_MOVE && hypot(ev.x - downX, ev.y - downY) > dp(3f)) {
+            mouseTried = true
+            mousePick = true
+            if (startPick(downX, downY, missed = ::dragOn)) {
+                val stop = MotionEvent.obtain(ev).apply { action = MotionEvent.ACTION_CANCEL }
+                scaleDetector.onTouchEvent(stop)
+                gestures.onTouchEvent(stop)
+                stop.recycle()
+                extendPick(ev.x, ev.y)
+            } else mousePick = false
+        }
+        if (!mousePick) {
+            scaleDetector.onTouchEvent(ev)
+            gestures.onTouchEvent(ev)
+        }
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) {
             touching = false
             if (selecting) { selecting = false; hideLoupe(); if (!selBusy) finishPick() }
