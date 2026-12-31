@@ -1311,7 +1311,7 @@ window.__folio = (function(){
     private fun setup() {
         // A page of fixed layout is wider than the screen, and the WebView enlarges it along with the
         // screen by itself. Nothing but loading it anew takes that back.
-        if (fixed && loadW > 0 && (web.width != loadW || web.height != loadH)) { load(chapter, target ?: Target.Start); return }
+        if (fixed && (web.width != loadW || web.height != loadH)) { load(chapter, target ?: Target.Start); return }
         val g = loadGen
         layoutScroll = cfg.scroll
         laidW = floor(web.width / dens).toInt().coerceAtLeast(1)
