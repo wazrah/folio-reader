@@ -805,7 +805,11 @@ class LibraryActivity : Activity() {
             addView(ProgressBar(this@LibraryActivity).apply { indeterminateTintList = ColorStateList.valueOf(c.accent) }, LinearLayout.LayoutParams(dp(34), dp(34)))
             addView(calmText(getString(R.string.adding), 16f, c.text, CalmType.medium).apply { setPaddingRelative(dp(18), 0, 0, 0) })
         }
-        busy = CalmDialog(this, c).add(row, 0).apply { dialog.setCancelable(false) }.show()
+        busy = CalmDialog(this, c).add(row, 0).apply {
+            dialog.setCancelable(false)
+            // Android closes a dialog on Esc even when Back can't
+            dialog.setOnKeyListener { _, code, _ -> code == KeyEvent.KEYCODE_ESCAPE }
+        }.show()
     }
 
     private fun hideBusy() {
