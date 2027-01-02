@@ -163,6 +163,10 @@
     <string name="volume_keys">أزرار الصوت تقلب الصفحات</string>
     <string name="keep_screen_on">إبقاء الشاشة مضاءة</string>
     <string name="keep_screen_on_sub">أثناء القراءة. وبعد %1$d دقائق دون لمس يمكن أن تنطفئ.</string>
+    <string name="save_battery">توفير البطارية</string>
+    <string name="save_battery_sub">عند تشغيل «توفير شحن البطارية» في الهاتف: يمكن أن تنطفئ الشاشة بعد %1$d دقائق، وتنزلق الصفحات بدل أن تنثني، وتظهر أرقام الصفحات في عرض النص تقريبية.</string>
+    <string name="save_battery_sub_epub">عند تشغيل «توفير شحن البطارية» في الهاتف: يمكن أن تنطفئ الشاشة بعد %1$d دقائق، وتنزلق الصفحات بدل أن تنثني.</string>
+    <string name="save_battery_turn">«توفير شحن البطارية» يعمل، لذلك تنزلق الصفحات بدل أن تنثني.</string>
 
     <!-- page colours -->
     <string name="pc_white">أبيض</string>

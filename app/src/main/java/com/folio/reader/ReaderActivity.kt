@@ -58,6 +58,8 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     }
 
     private lateinit var settings: Settings
+    private lateinit var saver: Saver
+    private val whileSeen = WhileSeen()
     private lateinit var book: Book
     /** This book's reading settings: what Aa changes is kept for this book only. */
     private lateinit var reading: BookSettings
@@ -116,6 +118,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         super.onCreate(savedInstanceState)
         CalmType.init(this)
         settings = Settings(this)
+        saver = Saver(this, settings) { onSaver() }
         val id = intent.getStringExtra(EXTRA_ID)
         book = id?.let { Library.get(this, it) } ?: run { finish(); return }
         reading = settings.forBook(this, book)
@@ -158,6 +161,18 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !menuShown) hideSystemBars()
         if (hasFocus) keepAwake()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::saver.isInitialized) saver.start()
+        whileSeen.start()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        whileSeen.stop()
+        if (::saver.isInitialized) saver.stop()
     }
 
     override fun onResume() {
@@ -608,6 +623,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         if (search.active) search.close()
         dropReturnPill()
         val t = PdfTextPane(this, d, book, this)
+        t.lean = saver.on
         configureText(t.view)
         t.view.setSafeInsets(safe[0], safe[1], safe[2], safe[3])
         t.view.menuOpen = menuShown
@@ -668,7 +684,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         scroll = reading.textScroll
         pagesSetting = reading.textPages
         rtl = book.rtl
-        turnStyle = reading.turnStyle
+        turnStyle = saver.turn(reading.turnStyle)
         paper = look.paper
         ink = look.ink
         dark = look.dark
@@ -1072,7 +1088,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     private fun applyAll() {
         look = Themes.look(reading)
         reader.setLook(look, reading.grayscale, reading.texture)
-        reader.turnStyle = reading.turnStyle
+        reader.turnStyle = saver.turn(reading.turnStyle)
         reader.setScrollMode(settings.scrollFor(book))
         reader.setPagesSetting(settings.pagesFor(book))
         reader.setBookOptions(book.rtl, book.coverAlone)
@@ -1106,7 +1122,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     /**
      * "Keep screen on" holds the screen on while you read: every touch, page turn or key press
-     * starts the time again, and after [KEEP_AWAKE_MINUTES] without one the phone's own screen
+     * starts the time again, and after [Saver.awakeMinutes] without one the phone's own screen
      * timeout takes over, so a book left open doesn't keep the screen lit until the battery runs out.
      */
     private fun applyKeepScreen() {
@@ -1129,7 +1145,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             screenHeld = true
         }
         root.removeCallbacks(letScreenSleep)
-        root.postDelayed(letScreenSleep, KEEP_AWAKE_MINUTES * 60_000L)
+        root.postDelayed(letScreenSleep, saver.awakeMinutes * 60_000L)
     }
 
     override fun onUserInteraction() {
@@ -1193,7 +1209,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
                     }
                     if (!job.cancelled) {
                         job.add(out, p, n)
-                        if (p < n && total < BookSearch.MAX) chunk(p) else job.finish(noText = !anyText)
+                        if (p < n && total < BookSearch.MAX) whileSeen.run { chunk(p) } else job.finish(noText = !anyText)
                     }
                 }
             }
@@ -1822,6 +1838,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         col.addView(turn, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         section(turn, getString(R.string.s_page_turn))
         turn.addView(turnChoice())
+        turn.addView(turnNote())
 
         // 05. Text
         section(col, getString(R.string.t_s_text))
@@ -1839,8 +1856,31 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     /** Curl, slide or none (0 = Curl (style 2), 1 = Slide (1), 2 = None (0)). */
     private fun turnChoice() = Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
         reading.turnStyle = 2 - it
-        reader.turnStyle = 2 - it
-        pane?.view?.cfg?.turnStyle = 2 - it
+        applyTurn()
+    }
+
+    private fun applyTurn() {
+        val style = saver.turn(reading.turnStyle)
+        reader.turnStyle = style
+        pane?.view?.cfg?.turnStyle = style
+        showTurnNote()
+    }
+
+    /** Under the page turn: why pages slide although Curl is chosen. */
+    private var turnNote: View? = null
+
+    private fun turnNote() = note(getString(R.string.save_battery_turn)).also { turnNote = it; showTurnNote() }
+
+    private fun showTurnNote() {
+        turnNote?.visibility = if (saver.turn(reading.turnStyle) != reading.turnStyle) View.VISIBLE else View.GONE
+    }
+
+    /** Battery Saver went on or off, or "Save battery" did. */
+    private fun onSaver() {
+        applyTurn()
+        applyKeepScreen()
+        pane?.lean = saver.on
+        root.post { if (!isDestroyed) rebuildPanelKeepingScroll() }
     }
 
     private fun pagePanel(col: LinearLayout) {
@@ -1864,6 +1904,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         // Pages don't turn in continuous scroll, so this hides with the side-by-side choices.
         section(sideBySide, getString(R.string.s_page_turn))
         sideBySide.addView(turnChoice())
+        sideBySide.addView(turnNote())
         sideBySide.addView(note(getString(R.string.curl_note)))
 
         // 05. This book
@@ -1922,7 +1963,8 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         toggleRow(g2, getString(R.string.eink), einkSub, reading.grayscale) { reading.grayscale = it; reader.setLook(look, it, reading.texture); restyleText() }
         toggleRow(g2, getString(R.string.texture), null, reading.texture) { reading.texture = it; reader.setLook(look, reading.grayscale, it); restyleText() }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, saver.awakeMinutes), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.save_battery), getString(R.string.save_battery_sub, KEEP_AWAKE_MINUTES_SAVING), settings.saveBattery) { settings.saveBattery = it; saver.look() }
     }
 
     private var swatchRow: HorizontalScrollView? = null

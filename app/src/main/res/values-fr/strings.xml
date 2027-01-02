@@ -150,6 +150,10 @@
     <string name="volume_keys">Tourner les pages avec les touches de volume</string>
     <string name="keep_screen_on">Garder l’écran allumé</string>
     <string name="keep_screen_on_sub">Pendant la lecture. Après %1$d minutes sans contact, il peut se mettre en veille.</string>
+    <string name="save_battery">Économiser la batterie</string>
+    <string name="save_battery_sub">Quand l’économiseur de batterie du téléphone est activé : l’écran peut se mettre en veille après %1$d minutes, les pages glissent au lieu de se courber et Texte affiche des numéros de page approximatifs.</string>
+    <string name="save_battery_sub_epub">Quand l’économiseur de batterie du téléphone est activé : l’écran peut se mettre en veille après %1$d minutes et les pages glissent au lieu de se courber.</string>
+    <string name="save_battery_turn">L’économiseur de batterie est activé : les pages glissent au lieu de se courber.</string>
 
     <!-- page colours -->
     <string name="pc_white">Blanc</string>

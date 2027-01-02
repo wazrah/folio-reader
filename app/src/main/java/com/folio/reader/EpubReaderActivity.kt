@@ -45,6 +45,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     private val io = Executors.newSingleThreadExecutor()
     private lateinit var settings: Settings
+    private lateinit var saver: Saver
+    private val whileSeen = WhileSeen()
     private lateinit var book: Book
     /** This book's reading settings: what Aa changes is kept for this book only. */
     private lateinit var reading: BookSettings
@@ -93,6 +95,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         super.onCreate(savedInstanceState)
         CalmType.init(this)
         settings = Settings(this)
+        saver = Saver(this, settings) { onSaver() }
         book = intent.getStringExtra(EXTRA_ID)?.let { Library.get(this, it) } ?: run { finish(); return }
         reading = settings.forBook(this, book)
         onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, back)
@@ -169,6 +172,18 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus && !menuShown) hideSystemBars()
         if (hasFocus) keepAwake()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::saver.isInitialized) saver.start()
+        whileSeen.start()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        whileSeen.stop()
+        if (::saver.isInitialized) saver.stop()
     }
 
     override fun onResume() {
@@ -405,7 +420,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             scroll = settings.scrollFor(book)
             pagesSetting = settings.pagesFor(book)
             rtl = book.rtl
-            turnStyle = reading.turnStyle
+            turnStyle = saver.turn(reading.turnStyle)
             paper = look.paper
             ink = look.ink
             dark = look.dark
@@ -592,7 +607,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
 
     /**
      * "Keep screen on" holds the screen on while you read: every touch, page turn or key press
-     * starts the time again, and after [KEEP_AWAKE_MINUTES] without one the phone's own screen
+     * starts the time again, and after [Saver.awakeMinutes] without one the phone's own screen
      * timeout takes over, so a book left open doesn't keep the screen lit until the battery runs out.
      */
     private fun applyKeepScreen() {
@@ -615,7 +630,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
             screenHeld = true
         }
         root.removeCallbacks(letScreenSleep)
-        root.postDelayed(letScreenSleep, KEEP_AWAKE_MINUTES * 60_000L)
+        root.postDelayed(letScreenSleep, saver.awakeMinutes * 60_000L)
     }
 
     override fun onUserInteraction() {
@@ -702,7 +717,7 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
                         }
                         total += hits.size
                         job.add(hits, i + 1, n)
-                        if (i + 1 < n && total < BookSearch.MAX) chapter(i + 1) else job.finish()
+                        if (i + 1 < n && total < BookSearch.MAX) whileSeen.run { chapter(i + 1) } else job.finish()
                     }
                 } catch (_: RejectedExecutionException) {
                     // the book is closing
@@ -776,6 +791,32 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         col.focusPlace(at)
     }
 
+    private fun applyTurn() {
+        epub.cfg.turnStyle = saver.turn(reading.turnStyle)
+        showTurnNote()
+    }
+
+    /** Battery Saver went on or off, or "Save battery" did. */
+    private fun onSaver() {
+        applyTurn()
+        applyKeepScreen()
+        root.post {
+            if (isDestroyed) return@post
+            val y = panel?.scrollY ?: 0
+            rebuildPanel()
+            panel?.post { panel?.scrollTo(0, y) }
+        }
+    }
+
+    /** Under the page turn: why pages slide although Curl is chosen. */
+    private var turnNote: View? = null
+
+    private fun turnNote() = note(getString(R.string.save_battery_turn)).also { turnNote = it; showTurnNote() }
+
+    private fun showTurnNote() {
+        turnNote?.visibility = if (saver.turn(reading.turnStyle) != reading.turnStyle) View.VISIBLE else View.GONE
+    }
+
     private fun fillPanel(col: LinearLayout) {
         col.removeAllViews()
         col.addView(View(this).apply { background = roundRect(c.line, dpf(2f)) }, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
@@ -822,8 +863,9 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         section(columns, getString(R.string.e_s_page_turn))
         columns.addView(Segmented(this, c, listOf(null to getString(R.string.curl), null to getString(R.string.slide), null to getString(R.string.none)), (2 - reading.turnStyle).coerceIn(0, 2)) {
             reading.turnStyle = 2 - it
-            epub.cfg.turnStyle = 2 - it
+            applyTurn()
         })
+        columns.addView(turnNote())
 
         section(col, getString(R.string.e_s_this_book))
         val g1 = toggleGroup(col)
@@ -837,7 +879,8 @@ class EpubReaderActivity : Activity(), EpubView.Listener {
         toggleRow(g2, getString(R.string.eink), getString(R.string.eink_sub_epub), reading.grayscale) { reading.grayscale = it; reconfigure() }
         toggleRow(g2, getString(R.string.texture), null, reading.texture) { reading.texture = it; reconfigure() }
         toggleRow(g2, getString(R.string.volume_keys), null, settings.volumeKeys) { settings.volumeKeys = it }
-        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, KEEP_AWAKE_MINUTES), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.keep_screen_on), getString(R.string.keep_screen_on_sub, saver.awakeMinutes), settings.keepScreenOn) { settings.keepScreenOn = it; applyKeepScreen() }
+        toggleRow(g2, getString(R.string.save_battery), getString(R.string.save_battery_sub_epub, KEEP_AWAKE_MINUTES_SAVING), settings.saveBattery) { settings.saveBattery = it; saver.look() }
     }
 
     private var swatchRow: HorizontalScrollView? = null

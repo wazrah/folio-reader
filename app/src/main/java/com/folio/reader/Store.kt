@@ -237,6 +237,10 @@ class Settings(c: Context) {
     var keepScreenOn: Boolean
         get() = p.getBoolean("keepScreenOn", true)
         set(v) = p.edit().putBoolean("keepScreenOn", v).apply()
+    /** Do less while the phone's Battery Saver is on (see [Saver]). */
+    var saveBattery: Boolean
+        get() = p.getBoolean("saveBattery", true)
+        set(v) = p.edit().putBoolean("saveBattery", v).apply()
     // ---- EPUB text settings ----
     /** Text size in percent. */
     var epubZoom: Int
@@ -434,6 +438,3 @@ object Secrets {
 
 /** An error the user should see; [res] is a string resource with the message. */
 open class UserError(val res: Int) : Exception()
-
-/** A book left open on the table lets the screen sleep after this many minutes without a touch. */
-const val KEEP_AWAKE_MINUTES = 10

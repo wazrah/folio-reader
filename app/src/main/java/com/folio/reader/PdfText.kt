@@ -354,7 +354,7 @@ class PdfTextPane(
     }
 
     private val count = Runnable {
-        val missing = counts.indices.filter { counts[it] == 0 }
+        val missing = counts.indices.filter { counts[it] == 0 && (!lean || abs(it - section) <= 1) }
         // its neighbours first, so turning on or back finds them ready; then the ones before: they
         // decide the number of the page being read
         view.countPages(missing.sortedBy { if (abs(it - section) <= 1) 0 else if (it < section) 1 else 2 })
@@ -367,12 +367,25 @@ class PdfTextPane(
             countKey = key
             view.stopCounting()
             counts = PageCounts.load(act, book.id, key, text.sections) ?: IntArray(text.sections)
-            if (!exact) {
-                view.removeCallbacks(count)
-                view.postDelayed(count, 500)
-            }
+            countSoon()
         }
     }
+
+    private fun countSoon() {
+        view.removeCallbacks(count)
+        if (!exact) view.postDelayed(count, 500)
+    }
+
+    /**
+     * To save battery: only the sections beside the one being read are counted, and the page numbers
+     * stay "about". Counting a whole book means working out the text of every page of it.
+     */
+    var lean = false
+        set(v) {
+            if (v == field) return
+            field = v
+            if (shown) countSoon()
+        }
 
     fun pause() {
         view.removeCallbacks(count)
@@ -415,6 +428,7 @@ class PdfTextPane(
     // ---- EpubView.Listener ----
 
     override fun onPosition(chapter: Int, startFrac: Float, endFrac: Float, page: Int, pages: Int, place: Int, seen: EpubView.Seen?) {
+        val turned = section != chapter
         section = chapter
         if (seen != null && seen.page >= 0) {
             firstPage = min(seen.page, seen.lastPage)
@@ -428,6 +442,7 @@ class PdfTextPane(
         recount()
         val k = view.screen().second
         if (counts[chapter] != k) counts[chapter] = k
+        if (lean && turned) countSoon()
         host.onTextMoved(true)
     }
 

@@ -149,6 +149,10 @@
     <string name="volume_keys">Pasar página con las teclas de volumen</string>
     <string name="keep_screen_on">Mantener la pantalla encendida</string>
     <string name="keep_screen_on_sub">Mientras lees. Tras %1$d minutos sin tocarla, puede apagarse.</string>
+    <string name="save_battery">Ahorrar batería</string>
+    <string name="save_battery_sub">Con el ahorro de batería del teléfono activado: la pantalla puede apagarse tras %1$d minutos, las páginas se deslizan en vez de curvarse y Texto muestra números de página aproximados.</string>
+    <string name="save_battery_sub_epub">Con el ahorro de batería del teléfono activado: la pantalla puede apagarse tras %1$d minutos y las páginas se deslizan en vez de curvarse.</string>
+    <string name="save_battery_turn">El ahorro de batería está activado: las páginas se deslizan en vez de curvarse.</string>
 
     <!-- page colours -->
     <string name="pc_white">Blanco</string>

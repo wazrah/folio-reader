@@ -147,6 +147,10 @@
     <string name="volume_keys">Volume keys turn pages</string>
     <string name="keep_screen_on">Keep screen on</string>
     <string name="keep_screen_on_sub">While you read. After %1$d minutes without a touch, it can sleep.</string>
+    <string name="save_battery">Save battery</string>
+    <string name="save_battery_sub">When the phone’s Battery Saver is on: the screen can sleep after %1$d minutes, pages slide instead of curling, and Text shows “about” page numbers.</string>
+    <string name="save_battery_sub_epub">When the phone’s Battery Saver is on: the screen can sleep after %1$d minutes, and pages slide instead of curling.</string>
+    <string name="save_battery_turn">Battery Saver is on, so pages slide instead of curling.</string>
 
     <!-- page colours -->
     <string name="pc_white">White</string>

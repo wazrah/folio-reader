@@ -2467,9 +2467,10 @@ window.__folio = (function(){
 
     /** Count the screens of [chapters], in that order, reporting each to the listener. Replaces a count that is going on. */
     fun countPages(chapters: List<Int>) {
+        if (chapters.isEmpty()) { stopCounting(); return }
         countGen++
         countQueue = chapters
-        if (chapters.isEmpty() || web.width == 0 || gone) return
+        if (web.width == 0 || gone) return
         val w = counter ?: makeCounter().also { counter = it; addView(it, 0, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)); placeChildren() }
         w.settings.textZoom = cfg.zoom
         countNext()
