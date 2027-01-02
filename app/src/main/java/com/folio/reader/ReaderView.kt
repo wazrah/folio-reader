@@ -409,6 +409,80 @@ class ReaderView(context: Context) : View(context) {
     fun next() = step(1)
     fun prev() = step(-1)
 
+    /** Ctrl with + and -: a step larger (1) or smaller (-1) around the middle; 0: the whole page again. */
+    fun zoomStep(d: Int) {
+        if (!laidOut || touching || curlAnim != null || turnAnim != null) return
+        clearSelection()
+        val now = zoomGoal.takeIf { zoomAnim != null } ?: zoom
+        animateZoom(if (d == 0) 1f else (now * if (d > 0) ZOOM_STEP else 1 / ZOOM_STEP), width / 2f, height / 2f)
+    }
+
+    /**
+     * The keyboard goes from one highlight on screen to the next (1) or the one before (-1), and draws
+     * a line around it. False when there is none further on; then none has a line.
+     */
+    fun nextMark(d: Int): Boolean {
+        if (!canPick()) return false
+        val all = visible().sortedBy { it.first }.flatMap { (p, _) ->
+            highlights[p].orEmpty().filter { h ->
+                val b = screenBounds(p, h.rects)
+                b != null && b.right > 0 && b.left < width && b.bottom > 0 && b.top < height
+            }.sortedBy { it.rects.getOrElse(1) { 0f } }
+        }
+        val at = all.indexOfFirst { it === activeHl }
+        val next = all.getOrNull(if (at >= 0) at + d else if (d > 0) 0 else all.size - 1)
+        clearSelection()
+        activeHl = next
+        invalidate()
+        return next != null
+    }
+
+    /** Opens the highlight the keyboard is on. */
+    fun openMark(): Boolean {
+        val h = activeHl ?: return false
+        val box = screenBounds(h.page, h.rects) ?: return false
+        listener?.onHighlightTap(h, box)
+        return true
+    }
+
+    /** Picks all the words of the page being read. */
+    fun pickPage() {
+        val d = doc ?: return
+        if (!canPick()) return
+        clearSelection()
+        val p = focusPage()
+        val gen = ++selGen
+        selBusy = true
+        d.submit {
+            val all = d.selectAll(p)
+            post {
+                selBusy = false
+                if (gen != selGen || doc !== d) return@post
+                if (all == null) { listener?.onNoText(); return@post }
+                selAnchor = all
+                selection = all
+                invalidate()
+                finishPick()
+            }
+        }
+    }
+
+    /** A right click: the actions for the highlight or the word under it, and elsewhere the menu. */
+    private fun rightClick(x: Float, y: Float) {
+        if (!laidOut) return
+        if (menuOpen) { listener?.onMenuTap(); return }
+        if (!canPick()) return
+        mouse = true
+        val h = highlightAt(x, y)
+        if (h != null) {
+            clearSelection()
+            activeHl = h
+            invalidate()
+            openMark()
+        } else if (startPick(x, y, missed = { listener?.onMenuTap() })) selecting = false // no drag follows: it is done with the word
+        else listener?.onMenuTap()
+    }
+
     /** Saved highlights and bookmarked pages to draw on the pages. */
     fun setNotes(hl: List<Highlight>, bookmarked: Collection<Int>) {
         highlights = hl.groupBy { it.page }
@@ -1539,9 +1613,16 @@ class ReaderView(context: Context) : View(context) {
     // =====================================================================
 
     private fun toggleZoom(x: Float, y: Float) {
-        if (!laidOut) return
+        if (laidOut) animateZoom(if (zoom > 1.2f) 1f else 2.5f, x, y)
+    }
+
+    /** What the zoom under way is going to. */
+    private var zoomGoal = 1f
+
+    private fun animateZoom(goal: Float, x: Float, y: Float) {
         val from = zoom
-        val to = if (zoom > 1.2f) 1f else 2.5f
+        val to = goal.coerceIn(1f, 6f)
+        zoomGoal = to
         val cx = (x + sx) / zoom
         val cy = (y + sy) / zoom
         zoomAnim?.cancel()
@@ -1742,8 +1823,25 @@ class ReaderView(context: Context) : View(context) {
         }
     }).apply { isQuickScaleEnabled = false }
 
+    /** Ctrl and the wheel: larger or smaller around the pointer. */
+    private fun wheelZoom(ev: MotionEvent) {
+        if (!laidOut || touching || scaling || zoomAnim != null || curlAnim != null || turnAnim != null || peekAnim != null) return
+        val to = (zoom * ev.wheelZoom()).let { if (it < 1.04f) 1f else min(it, 6f) }
+        if (to == zoom) return
+        clearSelection()
+        scroller.forceFinished(true)
+        val cx = (ev.x + sx) / zoom
+        val cy = (ev.y + sy) / zoom
+        zoom = to
+        sx = cx * zoom - ev.x
+        sy = cy * zoom - ev.y
+        if (zoom == 1f) patches.clear()
+        clamp(); afterMove()
+    }
+
     /** The mouse wheel: scrolls, moves a page that is zoomed in, and turns pages that fit the screen. */
     override fun onGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.isZoomWheel()) { wheelZoom(ev); return true }
         if (!ev.isWheel()) return super.onGenericMotionEvent(ev)
         if (!laidOut || touching || scaling || zoomAnim != null) return true
         if (scrollMode || zoom > 1.001f) {
@@ -1768,7 +1866,15 @@ class ReaderView(context: Context) : View(context) {
         return true
     }
 
+    /** This press is of the right button: what it does is done as it goes down. */
+    private var rightHeld = false
+
     override fun onTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
+            rightHeld = ev.isRightPress()
+            if (rightHeld) rightClick(ev.x, ev.y)
+        }
+        if (rightHeld) return true
         lastX = ev.x; lastY = ev.y
         if (ev.actionMasked == MotionEvent.ACTION_DOWN) { mouse = ev.isMousePress(); mouseTried = false; mousePick = false }
         // dragging a selection handle: the page itself stays put
@@ -1991,7 +2097,8 @@ class ReaderView(context: Context) : View(context) {
         val tx0 = if (rtlUi) edge - lw else edge
         val slack = dp(14f)
         val half = max(dp(24f), footPaint.textSize)
-        footerTouch.set(tx0 - slack, cy - half, tx0 + lw + slack, min(height.toFloat(), cy + half))
+        val low = min(height.toFloat(), cy + half)
+        footerTouch.set(tx0 - slack, min(cy - half, low - dp(48f)), tx0 + lw + slack, low)
         footPaint.textAlign = if (rtlUi) Paint.Align.LEFT else Paint.Align.RIGHT
         c.drawText(pct, if (rtlUi) insetL + pad else width - insetR - pad, y, footPaint)
     }

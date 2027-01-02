@@ -106,6 +106,7 @@
     <string name="nothing_to_trim_body">Este PDF no tiene márgenes blancos.</string>
     <string name="margins_trimmed">Márgenes blancos recortados.</string>
     <string name="go_to_page">Ir a la página</string>
+    <string name="place_in_book">Posición en el libro</string>
     <string name="page_number">Número de página</string>
     <string name="pages_range">Páginas %1$,d – %2$,d</string>
     <string name="go">Ir</string>
@@ -372,4 +373,10 @@
     <string name="switch_numbers">Cambiar entre páginas de texto y páginas del PDF</string>
     <string name="see_page">Ver la página %1$,d</string>
     <string name="close">Cerrar</string>
+    <!-- Names of keyboard shortcuts, in the list Android shows with Meta and / -->
+    <string name="key_select_all">Seleccionar todo</string>
+    <string name="key_zoom_in">Más grande</string>
+    <string name="key_zoom_out">Más pequeño</string>
+    <string name="key_menu">Mostrar u ocultar el menú</string>
+    <string name="show_password">Mostrar la contraseña</string>
 </resources>

@@ -4,6 +4,32 @@ What each version of Folio brought. The newest version is at the top.
 Every version has a [GitHub Release](https://github.com/wazrah/folio-reader/releases) with its notes,
 and the APK to install where one is attached.
 
+## 1.1 (not released yet)
+
+For keyboards, mice and large screens, after Google's list for foldable phones and tablets.
+
+### Added
+- **The whole app with a keyboard.** Tab and the arrows go to every button, with a ring around the one it is on. While
+  reading, Tab goes from one link or highlight to the next and Enter opens it, or the menu when there is none. Home and
+  End go to the beginning and the end.
+- **Shortcuts.** Ctrl+F searches, F3 goes to the next place found, Ctrl+G to a page, Ctrl+D bookmarks it. Ctrl+A picks
+  what is on screen and Ctrl+C copies it. Ctrl with + and - makes the page or the text larger and smaller, and Ctrl+0
+  puts it back. Ctrl+O in the library opens a file. Meta and / lists them all.
+- **Esc** closes what is open, clears a search and lets go of picked words.
+- **The right mouse button** shows the actions for a word, a highlight or a book, beside the pointer.
+- **Ctrl and the wheel, or two fingers on a trackpad,** zoom PDFs, the quick preview and pictures, and change the text
+  size in EPUBs and Text view.
+- Buttons show when the pointer is over them.
+
+### Changed
+- On an unfolded phone or a tablet, Settings shows its sections in two columns, and the reader's menu, the search box and
+  the library's tabs no longer stretch from edge to edge. A book's menu opens beside the book.
+- Every button is at least 48 dp high and wide. On a narrow cover screen the card of a picked word has two lines, so that
+  its buttons keep their size.
+
+### Fixed
+- Esc no longer closes "Adding to your library…" while the book is still being copied.
+
 ## 1.0 for Google Play (2026-12-30)
 
 The first version for Google Play, so the numbers start again at 1.0. It does everything 1.9.15 does.

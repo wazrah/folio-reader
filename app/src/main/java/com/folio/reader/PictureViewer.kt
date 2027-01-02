@@ -14,6 +14,7 @@ import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -44,7 +45,9 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
         val see = act.calmText(pageLabel, 15f, Color.WHITE, CalmType.medium).apply {
             gravity = Gravity.CENTER
             background = pill(act.dpf(100f))
+            minimumHeight = act.dp(48)
             setPaddingRelative(act.dp(22), act.dp(13), act.dp(22), act.dp(13))
+            pressable(CalmColors(dark = true), act.dpf(100f))
             setOnClickListener { dialog.dismiss(); seePage() }
         }
         root.addView(see, FrameLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
@@ -57,6 +60,8 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
             insets
         }
         dialog.setContentView(root)
+        // Esc closes it, as any dialog
+        dialog.setOnKeyListener { _, key, e -> e.action == KeyEvent.ACTION_DOWN && e.isCtrlPressed && image.zoomKey(key) }
         dialog.window?.apply {
             setBackgroundDrawable(ColorDrawable(0xFF141715.toInt()))
             setLayout(MATCH_PARENT, MATCH_PARENT)
@@ -79,6 +84,7 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
     private fun round(kind: LineIcon.Kind, onClick: () -> Unit) = FrameLayout(act).apply {
         background = pill(act.dpf(24f))
         addView(icon(kind, Color.WHITE, 20), FrameLayout.LayoutParams(act.dp(20), act.dp(20), Gravity.CENTER))
+        pressable(CalmColors(dark = true), act.dpf(24f))
         setOnClickListener { onClick() }
     }
 
@@ -143,8 +149,21 @@ class PictureViewer(private val act: Activity, pageLabel: String, seePage: () ->
             override fun onDoubleTap(e: MotionEvent): Boolean { zoomTo(if (zoom > 1.2f) 1f else 2.5f, e.x, e.y); return true }
         })
 
-        /** The wheel moves a picture that is larger than the screen. */
+        /** Ctrl with +, - or 0. */
+        fun zoomKey(key: Int): Boolean {
+            val to = when (key) {
+                KeyEvent.KEYCODE_PLUS, KeyEvent.KEYCODE_EQUALS, KeyEvent.KEYCODE_NUMPAD_ADD -> zoom * ZOOM_STEP
+                KeyEvent.KEYCODE_MINUS, KeyEvent.KEYCODE_NUMPAD_SUBTRACT -> zoom / ZOOM_STEP
+                KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> 1f
+                else -> return false
+            }
+            zoomTo(to, width / 2f, height / 2f)
+            return true
+        }
+
+        /** The wheel moves a picture that is larger than the screen; with Ctrl it makes it larger or smaller. */
         override fun onGenericMotionEvent(e: MotionEvent): Boolean {
+            if (e.isZoomWheel()) { zoomTo(zoom * e.wheelZoom(), e.x, e.y); return true }
             if (!e.isWheel()) return super.onGenericMotionEvent(e)
             val (x, y) = e.wheelBy(context)
             dx -= x; dy -= y

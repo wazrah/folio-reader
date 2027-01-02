@@ -247,6 +247,8 @@ class PdfTextPane(
         /** Footnotes to show, each with its sign (empty if unknown). */
         fun onTextNotes(notes: List<Pair<String, String>>)
         fun onTextFailed()
+        /** Larger text (1) or smaller (-1) was asked for on the page itself. */
+        fun onTextSize(d: Int)
         /** The view can't go on (see [EpubView.Listener.onGone]): it needs a new pane. */
         fun onTextGone()
     }
@@ -447,4 +449,5 @@ class PdfTextPane(
     override fun onLinkJump() {}
     override fun onFailed(message: String) = host.onTextFailed()
     override fun onGone() = host.onTextGone()
+    override fun onTextSize(d: Int) = host.onTextSize(d)
 }

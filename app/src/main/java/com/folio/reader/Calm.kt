@@ -9,9 +9,11 @@ import android.content.res.ColorStateList
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorFilter
+import android.graphics.Insets
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.Point
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.ClipDrawable
@@ -20,13 +22,17 @@ import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
+import android.graphics.drawable.StateListDrawable
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
+import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.ViewTreeObserver
 import android.view.Window
 import android.view.WindowManager
 import android.view.animation.DecelerateInterpolator
@@ -34,6 +40,7 @@ import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import kotlin.math.min
@@ -360,10 +367,56 @@ fun View.soften(c: CalmColors, elevationDp: Float) {
     outlineAmbientShadowColor = c.shadow
 }
 
-/** Ripple on top of whatever the view already draws. */
+/**
+ * On top of whatever the view already draws: a ripple when it is pressed, a light fill while a
+ * mouse is over it, and a ring while the keyboard is on it.
+ */
 fun View.pressable(c: CalmColors, radius: Float) {
     isClickable = true
-    foreground = RippleDrawable(ColorStateList.valueOf(c.ripple), null, roundRect(Color.WHITE, radius))
+    defaultFocusHighlightEnabled = false
+    foreground = LayerDrawable(arrayOf<Drawable>(
+        RippleDrawable(ColorStateList.valueOf(c.ripple), null, roundRect(Color.WHITE, radius)),
+        StateListDrawable().apply {
+            addState(intArrayOf(android.R.attr.state_focused), context.focusRing(c, radius))
+            addState(intArrayOf(android.R.attr.state_hovered), roundRect(c.ripple, radius))
+        },
+    ))
+}
+
+/** Two lines, a sage one around a light (at night dark) one, so that one of them shows on any colour. */
+private fun Context.focusRing(c: CalmColors, radius: Float): Drawable {
+    val w = dp(2)
+    return LayerDrawable(arrayOf<Drawable>(
+        roundRect(Color.TRANSPARENT, radius, c.accent, w),
+        roundRect(Color.TRANSPARENT, (radius - w).coerceAtLeast(0f), c.onAccent, w),
+    )).apply { setLayerInset(1, w, w, w, w) }
+}
+
+/** Taps on a card's empty parts stop there; there is nothing to press, so the keyboard passes it by. */
+fun View.swallowTaps() {
+    isClickable = true
+    isFocusable = false
+}
+
+/**
+ * Makes the row one switch: a tap, Enter or Space anywhere on it does [turn]. [knob], the switch or
+ * the box drawn on it, only shows how it stands ([on]).
+ */
+fun View.switchRow(c: CalmColors, knob: View, radius: Float, kind: Class<*>, on: () -> Boolean, turn: () -> Unit) {
+    knob.isClickable = false
+    knob.isFocusable = false
+    knob.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    minimumHeight = maxOf(minimumHeight, context.dp(48))
+    pressable(c, radius)
+    setOnClickListener { turn() }
+    accessibilityDelegate = object : View.AccessibilityDelegate() {
+        override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
+            super.onInitializeAccessibilityNodeInfo(host, info)
+            info.className = kind.name
+            info.isCheckable = true
+            info.isChecked = on()
+        }
+    }
 }
 
 fun Context.cardBackground(c: CalmColors, radiusDp: Float = 22f) =
@@ -409,6 +462,7 @@ fun Context.primaryButton(
 ): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER
+    minimumHeight = dp(48)
     background = roundRect(c.accent, dpf(100f))
     setPaddingRelative(dp(26), dp(14), dp(if (trailing != null) 22 else 26), dp(14))
     soften(c, 3f)
@@ -423,6 +477,7 @@ fun Context.primaryButton(
 fun Context.secondaryButton(c: CalmColors, label: String, onClick: () -> Unit): LinearLayout = LinearLayout(this).apply {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER
+    minimumHeight = dp(48)
     background = roundRect(Color.TRANSPARENT, dpf(100f), c.outline, dp(1))
     setPaddingRelative(dp(26), dp(14), dp(26), dp(14))
     addView(calmText(label, 16f, c.text, CalmType.medium))
@@ -468,12 +523,18 @@ fun SeekBar.calm(c: CalmColors) {
     }
     maxHeight = h
     minHeight = h
-    thumb = GradientDrawable().apply {
+    fun knob(fill: Int, edge: Int, edgeDp: Int) = GradientDrawable().apply {
         shape = GradientDrawable.OVAL
-        setColor(Color.WHITE)
-        setStroke(context.dp(2), c.accent)
+        setColor(fill)
+        setStroke(context.dp(edgeDp), edge)
         setSize(context.dp(22), context.dp(22))
     }
+    thumb = StateListDrawable().apply {
+        addState(intArrayOf(android.R.attr.state_focused), knob(c.accent, c.text, 3))
+        addState(intArrayOf(android.R.attr.state_hovered), knob(Color.WHITE, c.accent, 4))
+        addState(intArrayOf(), knob(Color.WHITE, c.accent, 2))
+    }
+    defaultFocusHighlightEnabled = false
     splitTrack = false
     background = null
 }
@@ -613,6 +674,9 @@ class Segmented(
     selected: Int,
     private val onSelect: (Int) -> Unit,
 ) : LinearLayout(context) {
+    /** Never wider than this, on a large screen; 0 for no limit. */
+    var maxWidthPx = 0
+
     private val cells = ArrayList<LinearLayout>()
     private val labels = ArrayList<TextView>()
     private val icons = ArrayList<LineIcon?>()
@@ -638,6 +702,8 @@ class Segmented(
                 orientation = VERTICAL
                 gravity = Gravity.CENTER
                 setPaddingRelative(context.dp(6), context.dp(if (withIcons) 12 else 13), context.dp(6), context.dp(if (withIcons) 10 else 13))
+                minimumHeight = context.dp(48)
+                pressable(c, context.dpf(18f))
                 setOnClickListener { select(i); onSelect(i) }
             }
             val ic = kind?.let { LineIcon(it, c.text2) }
@@ -653,6 +719,8 @@ class Segmented(
         }
         restyle()
     }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = super.onMeasure(cappedSpec(widthMeasureSpec, maxWidthPx), heightMeasureSpec)
 
     fun select(i: Int) { selected = i; restyle() }
     fun setLabel(i: Int, text: String) { labels.getOrNull(i)?.text = text }
@@ -675,7 +743,45 @@ class InputPill(
     trailing: LineIcon.Kind?, onTrailing: (() -> Unit)? = null,
 ) : LinearLayout(context) {
     val edit: EditText
+    /** Never wider than this, on a large screen; 0 for no limit. */
+    var maxWidthPx = 0
+    /** What Esc does while the cursor is in here, before anything else sees it: false to leave it to others. */
+    var onEscape: () -> Boolean = { false }
+    private var escaped = false
     private var trailingImage: ImageView? = null
+    /** The box with the cursor has the ring of the other buttons, but only for someone who uses the keys. */
+    private val ring = ViewTreeObserver.OnTouchModeChangeListener { showRing() }
+    /** The keyboard was used in here since the last touch. Android itself doesn't count shortcuts and typed letters. */
+    private var keyed = false
+
+    private fun showRing() { foreground = if (edit.isFocused && (keyed || !isInTouchMode)) context.focusRing(c, context.dpf(28f)) else null }
+
+    /** Puts the cursor in here for a shortcut, with what is written picked. */
+    fun focusByKey() {
+        edit.requestFocus()
+        edit.selectAll()
+        keyed = true
+        showRing()
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && keyed) { keyed = false; showRing() }
+        return super.dispatchTouchEvent(e)
+    }
+
+    override fun onAttachedToWindow() { super.onAttachedToWindow(); viewTreeObserver.addOnTouchModeChangeListener(ring); showRing() }
+    override fun onDetachedFromWindow() { viewTreeObserver.removeOnTouchModeChangeListener(ring); super.onDetachedFromWindow() }
+
+    override fun dispatchKeyEventPreIme(event: KeyEvent): Boolean {
+        if (event.keyCode == KeyEvent.KEYCODE_ESCAPE && edit.isFocused) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) escaped = onEscape()
+            if (escaped) return true
+        }
+        if (!keyed && event.isPrintingKey && event.flags and KeyEvent.FLAG_SOFT_KEYBOARD == 0) { keyed = true; showRing() }
+        return super.dispatchKeyEventPreIme(event)
+    }
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = super.onMeasure(cappedSpec(widthMeasureSpec, maxWidthPx), heightMeasureSpec)
 
     fun setTrailing(kind: LineIcon.Kind) { trailingImage?.setImageDrawable(LineIcon(kind, c.text2)) }
 
@@ -684,7 +790,7 @@ class InputPill(
         gravity = Gravity.CENTER_VERTICAL
         background = context.cardBackground(c, 100f)
         soften(c, 2f)
-        setPaddingRelative(context.dp(20), 0, context.dp(if (trailing != null) 10 else 20), 0)
+        setPaddingRelative(context.dp(20), 0, context.dp(if (trailing != null) 6 else 20), 0)
         minimumHeight = context.dp(56)
         addView(context.icon(leading, c.text2, 22))
         edit = EditText(context).apply {
@@ -697,6 +803,8 @@ class InputPill(
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT
             setPaddingRelative(context.dp(14), context.dp(14), context.dp(8), context.dp(14))
+            defaultFocusHighlightEnabled = false
+            setOnFocusChangeListener { _, on -> if (!on) keyed = false; showRing() }
         }
         addView(edit, LayoutParams(0, WRAP_CONTENT, 1f))
         if (trailing != null) {
@@ -705,10 +813,10 @@ class InputPill(
             trailingImage = img
             val btn = FrameLayout(context).apply {
                 addView(img, FrameLayout.LayoutParams(context.dp(22), context.dp(22), Gravity.CENTER))
-                pressable(c, context.dpf(22f))
+                pressable(c, context.dpf(24f))
                 setOnClickListener { onTrailing?.invoke() }
             }
-            addView(btn, LayoutParams(context.dp(44), context.dp(44)).apply { marginStart = context.dp(4) })
+            addView(btn, LayoutParams(context.dp(48), context.dp(48)).apply { marginStart = context.dp(4) })
         }
     }
 }
@@ -749,7 +857,7 @@ object Notice {
         card.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         val close = FrameLayout(ctx).apply {
             addView(ctx.icon(LineIcon.Kind.CLOSE, c.text2, 18), FrameLayout.LayoutParams(ctx.dp(18), ctx.dp(18), Gravity.CENTER))
-            pressable(c, ctx.dpf(20f))
+            pressable(c, ctx.dpf(24f))
         }
         card.addView(close, LinearLayout.LayoutParams(ctx.dp(48), ctx.dp(48)))
         val w = min(host.width.takeIf { it > 0 } ?: ctx.resources.displayMetrics.widthPixels, ctx.dp(480) + ctx.dp(32)) - ctx.dp(32)
@@ -776,8 +884,12 @@ object Notice {
  * [sheet]: a bottom sheet. [top]: a card pinned to the top of the screen, for boxes you type in,
  * so the keyboard can never cover it (some keyboards, split ones on foldables in particular,
  * don't report their height to a dialog, and a bottom sheet then stays hidden behind them).
+ * [beside]: a menu next to this point of the window, for a right click or on a large screen.
  */
-class CalmDialog(private val act: Activity, private val c: CalmColors, private val sheet: Boolean = false, private val top: Boolean = false) {
+class CalmDialog(
+    private val act: Activity, private val c: CalmColors, private val sheet: Boolean = false, private val top: Boolean = false,
+    private val beside: Point? = null,
+) {
     val dialog = Dialog(act)
     val body: LinearLayout = LinearLayout(act).apply {
         orientation = LinearLayout.VERTICAL
@@ -787,8 +899,10 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         } else roundRect(c.card, r, c.cardEdge, act.dp(1))
         soften(c, 10f)
-        setPaddingRelative(act.dp(24), act.dp(if (sheet) 12 else 26), act.dp(24), act.dp(if (sheet) 28 else 24))
+        if (beside != null) setPaddingRelative(act.dp(14), act.dp(18), act.dp(14), act.dp(10))
+        else setPaddingRelative(act.dp(24), act.dp(if (sheet) 12 else 26), act.dp(24), act.dp(if (sheet) 28 else 24))
     }
+    private val frame = MaxWidthFrame(act, act.dp(if (sheet) 640 else 440))
 
     private val bodyPadBottom = act.dp(if (sheet) 28 else 24)
 
@@ -797,10 +911,19 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
 
     init {
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val frame = MaxWidthFrame(act, act.dp(if (sheet) 640 else 440)).apply {
-            setPaddingRelative(if (sheet) 0 else act.dp(16), act.dp(16), if (sheet) 0 else act.dp(16), if (sheet) 0 else act.dp(16))
+        frame.onEscape = { dialog.cancel() }
+        frame.setPaddingRelative(if (sheet) 0 else act.dp(16), act.dp(16), if (sheet) 0 else act.dp(16), if (sheet) 0 else act.dp(16))
+        if (beside == null) frame.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
+        else {
+            // a low window: the menu scrolls
+            frame.addView(ScrollView(act).apply {
+                isVerticalScrollBarEnabled = false
+                clipChildren = false
+                addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            }, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            frame.clipChildren = false
+            frame.clipToPadding = false
         }
-        frame.addView(body, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER))
         if (sheet) {
             frame.setOnApplyWindowInsetsListener { _, insets ->
                 // stay above the navigation bar, and above the keyboard when a sheet has a text field
@@ -904,7 +1027,36 @@ class CalmDialog(private val act: Activity, private val c: CalmColors, private v
         body.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = act.dp(24) })
     }
 
-    fun show() = apply { dialog.show() }
+    /** Puts the menu with a corner at [at], on the side where it fits, whole inside the window. */
+    @SuppressLint("RtlHardcoded") // a place in the window, whichever way the words run
+    private fun moveTo(at: Point) {
+        val app = act.window.decorView
+        val bars = app.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()) ?: Insets.NONE
+        val w = min(act.dp(344), app.width - bars.left - bars.right)
+        val room = app.height - bars.top - bars.bottom
+        frame.measure(View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(room, View.MeasureSpec.AT_MOST))
+        val h = frame.measuredHeight
+        // the frame leaves room for the shadow around the card itself
+        val pad = act.dp(16)
+        val right = at.x - pad
+        val left = at.x - w + pad
+        val x = if (act.rtlUi()) { if (left >= bars.left) left else right } else if (right + w <= app.width - bars.right) right else left
+        val y = if (at.y - pad + h <= app.height - bars.bottom) at.y - pad else at.y - h + pad
+        dialog.window?.apply {
+            setGravity(Gravity.TOP or Gravity.LEFT)
+            setLayout(w, WRAP_CONTENT)
+            setDimAmount(0.14f)
+            attributes = attributes.apply {
+                fitInsetsTypes = 0
+                fitInsetsSides = 0
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                this.x = x.coerceIn(bars.left, maxOf(bars.left, app.width - bars.right - w))
+                this.y = y.coerceIn(bars.top, maxOf(bars.top, app.height - bars.bottom - h))
+            }
+        }
+    }
+
+    fun show() = apply { beside?.let(::moveTo); dialog.show() }
     fun dismiss() = dialog.dismiss()
 }
 
@@ -923,7 +1075,7 @@ fun Context.spacing(em: Float): Float = if (rtlUi()) 0f else em
  * small split window), the title moves to its own line under the buttons instead of being cut to
  * a word. It checks on every measure, so rotating, folding or resizing the window switches it back.
  */
-class TopCard(context: Context, private val minTitleDp: Int = 150) : LinearLayout(context) {
+class TopCard(context: Context, private val maxWidthPx: Int = 0, private val minTitleDp: Int = 150) : LinearLayout(context) {
     /** Add the buttons here, and the title with [addTitle] where it sits in the wide layout. */
     val row = LinearLayout(context).apply { orientation = HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
     private val inline = FrameLayout(context)
@@ -947,7 +1099,8 @@ class TopCard(context: Context, private val minTitleDp: Int = 150) : LinearLayou
         inline.addView(v, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_VERTICAL))
     }
 
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+    override fun onMeasure(offered: Int, heightMeasureSpec: Int) {
+        val widthMeasureSpec = cappedSpec(offered, maxWidthPx)
         val t = title
         if (t != null && MeasureSpec.getMode(widthMeasureSpec) != MeasureSpec.UNSPECIFIED) {
             val avail = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight -

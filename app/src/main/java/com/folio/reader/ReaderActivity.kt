@@ -19,6 +19,8 @@ import android.text.util.Linkify
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import android.view.View
 import android.view.View.MeasureSpec
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -88,6 +90,10 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     private lateinit var notes: BookNotes
     private lateinit var search: BookSearch
+    private lateinit var keys: ReaderKeys
+    /** Where the focus goes when the menu is opened with the keyboard, and when the "Aa" sheet closes. */
+    private var searchButton: View? = null
+    private var aaButton: View? = null
 
     private var doc: PdfDoc? = null
     private var menuShown = false
@@ -127,6 +133,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         reader = ReaderView(this).also { it.listener = this }
         root.addView(reader, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         setContentView(root)
+        keys = ReaderKeys(this, root, keyHost)
         search = BookSearch(this, c, root, finder)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
@@ -176,7 +183,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         super.onDestroy()
         onBackInvokedDispatcher.unregisterOnBackInvokedCallback(back)
         // it would keep the closed book in memory until its time is up
-        if (::root.isInitialized) root.removeCallbacks(letScreenSleep)
+        if (::root.isInitialized) { root.removeCallbacks(letScreenSleep); root.removeCallbacks(seekSoon) }
         pwDialog?.dismiss()
         viewer?.dismiss()
         noteCard?.dismiss()
@@ -192,7 +199,9 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
      * Back closes what is open (picked text, the settings sheet, the menu, the search bar), and
      * otherwise the book. Android 16 no longer calls onBackPressed, so this is a back callback.
      */
-    private val back = OnBackInvokedCallback {
+    private val back = OnBackInvokedCallback { goBack() }
+
+    private fun goBack() {
         when {
             markCard != null || pane?.view?.hasPick() == true -> clearPick()
             panelShown -> setPanel(false)
@@ -203,17 +212,78 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (doc != null && !panelShown) {
-            when (keyCode) {
-                KeyEvent.KEYCODE_VOLUME_DOWN -> if (settings.volumeKeys) { turn(1); return true }
-                KeyEvent.KEYCODE_VOLUME_UP -> if (settings.volumeKeys) { turn(-1); return true }
-                KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_DPAD_DOWN, KeyEvent.KEYCODE_SPACE -> { turn(1); return true }
-                KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_DPAD_UP -> { turn(-1); return true }
-                KeyEvent.KEYCODE_DPAD_RIGHT -> { turn(if (book.rtl) -1 else 1); return true }
-                KeyEvent.KEYCODE_DPAD_LEFT -> { turn(if (book.rtl) 1 else -1); return true }
-            }
+        if (doc != null && !panelShown && settings.volumeKeys) when (keyCode) {
+            KeyEvent.KEYCODE_VOLUME_DOWN -> { turn(1); return true }
+            KeyEvent.KEYCODE_VOLUME_UP -> { turn(-1); return true }
         }
-        return super.onKeyDown(keyCode, event)
+        return ::keys.isInitialized && keys.down(keyCode, event) || super.onKeyDown(keyCode, event)
+    }
+
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        if (::keys.isInitialized) data += keys.list(textSize = pane != null, epub = false)
+    }
+
+    private val keyHost = object : ReaderKeys.Host {
+        override val keysReady get() = doc != null
+        override val keysRtl get() = book.rtl
+        override val menuIsOpen get() = menuShown
+        override val panelIsOpen get() = panelShown
+        override val cardIsOpen get() = markCard != null || returnPill != null || search.active
+        override fun goBack() = this@ReaderActivity.goBack()
+        override fun turn(d: Int) = this@ReaderActivity.turn(d)
+        override fun toEdge(end: Boolean) {
+            val t = pane
+            clearPick()
+            if (t == null) reader.goTo(if (end) max(0, count - 1) else 0) else t.goToTextPage(if (end) t.total else 1)
+        }
+        override fun openSearch() = search.open()
+        override fun nextFound(d: Int) = search.next(d)
+        override fun openGoTo() = goToDialog()
+        override fun toggleBookmark() = this@ReaderActivity.toggleBookmark()
+        override fun copyPicked(): Boolean {
+            val words = pickedWords ?: return false
+            clearPick()
+            copy(words)
+            return true
+        }
+        override fun pickAll() {
+            if (menuShown) setMenu(false)
+            pane?.view?.pickScreen() ?: reader.pickPage()
+        }
+        override fun zoom(d: Int) { if (pane != null) onTextSize(d) else reader.zoomStep(d) }
+        override fun menuByKey(open: Boolean) {
+            setMenu(open)
+            if (open) searchButton?.requestFocus()
+        }
+        override fun nextMark(d: Int, none: () -> Unit) {
+            val v = pane?.view
+            if (v != null) v.nextMark(d, none) else if (!reader.nextMark(d)) none()
+        }
+        override fun openMark() = pane?.view?.openMark() ?: reader.openMark()
+    }
+
+    /** The words the card on the page is about, for Ctrl+C. */
+    private var pickedWords: String? = null
+
+    /** The slider was moved with the keyboard: go there once it stops. */
+    private val seekSoon = Runnable { seek?.let { goToSeek(it.progress) } }
+
+    private fun goToSeek(at: Int) {
+        val t = pane
+        when {
+            t == null -> reader.goTo(at)
+            reading.pdfNumbers -> t.goTo(at)
+            else -> t.goToTextPage(at + 1)
+        }
+    }
+
+    /** Text view: a size up (1) or down (-1), or back to the usual one (0). */
+    override fun onTextSize(d: Int) {
+        if (!reading.stepTextSize(d)) return
+        root.removeCallbacks(restyleSoon)
+        root.postDelayed(restyleSoon, 120)
+        if (panelShown) rebuildPanelKeepingScroll() else rebuildPanel()
     }
 
     private fun turn(d: Int) {
@@ -325,6 +395,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             pill.setTrailing(if (visible) LineIcon.Kind.EYE_OFF else LineIcon.Kind.EYE)
         }
         pill.edit.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        pill.getChildAt(pill.childCount - 1).contentDescription = getString(R.string.show_password)
         pill.edit.typeface = CalmType.regular
         pill.edit.imeOptions = EditorInfo.IME_ACTION_DONE
 
@@ -334,7 +405,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             gravity = Gravity.CENTER_VERTICAL
             addView(check)
             addView(calmText(getString(R.string.remember_pw), 15f, c.text).apply { setPaddingRelative(dp(12), 0, 0, 0) })
-            setOnClickListener { check.checked = !check.checked }
+            switchRow(c, check, dpf(14f), android.widget.CheckBox::class.java, { check.checked }) { check.checked = !check.checked }
         }
 
         val dlg = CalmDialog(this, c).badge(LineIcon.Kind.LOCK).title(getString(R.string.pdf_protected)).message(book.title)
@@ -701,6 +772,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         hideMarkCard()
         val v = pane?.view
         if (text == null || anchor == null || v == null) return
+        pickedWords = text
         showMarkCard(anchor, null) { pick ->
             when {
                 pick == PICK_COPY -> { v.clearPick(); copy(text) }
@@ -821,17 +893,18 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     // =====================================================================
 
     private fun buildChrome() {
+        val inPanel = panel?.focusedPlace() ?: -1
         topBar?.let { root.removeView(it) }
         bottomBar?.let { root.removeView(it) }
         panel?.let { root.removeView(it) }
 
         // ---- top card: back, title + progress, Aa ----
         // on a narrow screen (a foldable's cover screen) the title gets its own line under the buttons
-        val card = TopCard(this).apply {
+        val card = TopCard(this, dp(CHROME_WIDTH)).apply {
             background = cardBackground(c, 26f)
             soften(c, 6f)
             setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
-            isClickable = true
+            swallowTaps()
         }
         val buttons = card.row
         buttons.addView(circleButton(c, LineIcon.Kind.BACK, raised = false) { finish() }.apply {
@@ -846,32 +919,34 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         col.addView(titleView)
         col.addView(subView)
         card.addTitle(col)
-        buttons.addView(circleButton(c, LineIcon.Kind.SEARCH, sizeDp = 44, raised = false) { if (doc != null) search.open() }.apply {
+        buttons.addView(circleButton(c, LineIcon.Kind.SEARCH, raised = false) { if (doc != null) search.open() }.apply {
+            searchButton = this
             background = null
             contentDescription = getString(R.string.search_in_book)
         })
-        val bm = circleButton(c, LineIcon.Kind.BOOKMARK, sizeDp = 44, raised = false) { toggleBookmark() }.apply { background = null }
+        val bm = circleButton(c, LineIcon.Kind.BOOKMARK, raised = false) { toggleBookmark() }.apply { background = null }
         buttons.addView(bm)
         bookmarkButton = bm
-        buttons.addView(circleButton(c, LineIcon.Kind.LIST, sizeDp = 44, raised = false) { showNotes() }.apply {
+        buttons.addView(circleButton(c, LineIcon.Kind.LIST, raised = false) { showNotes() }.apply {
             background = null
             contentDescription = getString(R.string.notes_title)
         })
         buttons.addView(View(this), LinearLayout.LayoutParams(dp(4), 1))
         buttons.addView(circleButton(c, null, "Aa", raised = false) { setPanel(!panelShown) }.apply {
+            aaButton = this
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             contentDescription = getString(R.string.reading_settings)
         })
-        root.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP))
+        root.addView(card, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL))
         topBar = card
 
         // ---- bottom card: page, percent, go to page, slider ----
-        val bottom = LinearLayout(this).apply {
+        val bottom = CappedCard(this, dp(CHROME_WIDTH)).apply {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 26f)
             soften(c, 6f)
             setPaddingRelative(dp(20), dp(12), dp(12), dp(10))
-            isClickable = true
+            swallowTaps()
         }
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         // the page label is a button too: one tap opens the page selector, and in Text view it
@@ -880,7 +955,9 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         hintLabel = calmText("", 12.5f, c.text2).apply { maxLines = 1; setPaddingRelative(0, dp(2), 0, 0); visibility = View.GONE }
         val numbers = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPaddingRelative(dp(10), dp(7), dp(14), dp(7))
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            setPaddingRelative(dp(10), dp(5), dp(14), dp(5))
             pressable(c, dpf(20f))
             setOnClickListener { if (pane != null) switchNumbers() else goToDialog() }
             contentDescription = getString(R.string.go_to_page)
@@ -902,12 +979,15 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         bottom.addView(row)
         val sb = SeekBar(this).apply {
             calm(c)
+            contentDescription = getString(R.string.go_to_page)
             layoutDirection = if (book.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             setPaddingRelative(dp(10), dp(12), dp(14), dp(8))
         }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, progress: Int, fromUser: Boolean) {
                 if (!fromUser) return
+                root.removeCallbacks(seekSoon)
+                if (!seekTracking) root.postDelayed(seekSoon, 350)
                 val t = pane
                 showNumber(when {
                     t == null -> getString(R.string.page_of, progress + 1, book.pageCount)
@@ -920,16 +1000,11 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             override fun onStartTrackingTouch(s: SeekBar) { seekTracking = true }
             override fun onStopTrackingTouch(s: SeekBar) {
                 seekTracking = false
-                val t = pane
-                when {
-                    t == null -> reader.goTo(s.progress)
-                    reading.pdfNumbers -> t.goTo(s.progress)
-                    else -> t.goToTextPage(s.progress + 1)
-                }
+                goToSeek(s.progress)
             }
         })
-        bottom.addView(sb, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM))
+        bottom.addView(sb, LinearLayout.LayoutParams(MATCH_PARENT, dp(48)))
+        root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         bottomBar = bottom
         seek = sb
 
@@ -937,7 +1012,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val sheet = CappedScrollView(this, 0.74f, dp(620)).apply {
             onSwipeDown = { closeSheetBySwipe() }
             isVerticalScrollBarEnabled = false
-            isClickable = true
+            swallowTaps()
             visibility = View.GONE
             val r = dpf(30f)
             background = GradientDrawable().apply {
@@ -964,6 +1039,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         card.visibility = if (menuShown) View.VISIBLE else View.GONE
         bottom.visibility = if (menuShown && !panelShown) View.VISIBLE else View.GONE
         sheet.visibility = if (panelShown) View.VISIBLE else View.GONE
+        if (panelShown) sheet.focusPlace(inPanel)
         search.restyle(c)
         liftSearchBar()
     }
@@ -989,6 +1065,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             it.layoutParams = lp
         }
         panelBody?.setPaddingRelative(dp(22), dp(12), dp(22), insetB + dp(24))
+        panel?.below = insetB + dp(12)
         if (::search.isInitialized) search.place(insetL, insetR, insetB)
     }
 
@@ -1072,6 +1149,8 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         reader.menuOpen = show
         pane?.view?.let { it.menuOpen = show; if (show) it.clearPick() }
         if (!show && panelShown) setPanel(false)
+        // no key is lost on a button that is on its way out
+        if (!show) keys.backToPage(topBar, bottomBar, panel)
         topBar?.let { fade(it, show, animate, fromTop = true) }
         bottomBar?.let { fade(it, show && !panelShown, animate, fromTop = false) }
         if (show) window.insetsController?.show(WindowInsets.Type.systemBars()) else hideSystemBars()
@@ -1149,6 +1228,8 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         panel?.slide(show)
         bottomBar?.let { fade(it, !show && menuShown, true, fromTop = false) }
         if (show) { panel?.scrollTo(0, 0); scrollToChosenSwatch() }
+        // opened or closed with the keyboard: it goes on in the sheet, and back at the button
+        if (!root.isInTouchMode) { if (show) panelBody?.requestFocus() else if (menuShown) aaButton?.requestFocus() }
         liftSearchBar()
     }
 
@@ -1196,10 +1277,10 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         head.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
         head.addView(FrameLayout(this).apply {
             addView(icon(LineIcon.Kind.CLOSE, c.text2, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-            pressable(c, dpf(22f))
+            pressable(c, dpf(24f))
             contentDescription = getString(R.string.cancel)
             setOnClickListener { dlg.dismiss() }
-        }, LinearLayout.LayoutParams(dp(44), dp(44)))
+        }, LinearLayout.LayoutParams(dp(48), dp(48)))
         dlg.add(head, 0)
 
         // the number box: "42 | of 318"
@@ -1259,6 +1340,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             background = roundRect(android.graphics.Color.TRANSPARENT, dpf(100f), c.outline, dp(1))
+            minimumHeight = dp(48)
             setPaddingRelative(dp(12), dp(10), dp(12), dp(10))
             val ic = icon(kind, c.text, 16)
             val tx = calmText(label, 14f, c.text, CalmType.medium).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END }
@@ -1372,6 +1454,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     override fun onSelection(sel: TextSel?, anchor: RectF?) {
         if (sel == null || anchor == null) { hideMarkCard(); return }
+        pickedWords = sel.text
         showMarkCard(anchor, null) { color ->
             when {
                 color == PICK_COPY -> { copy(sel.text); reader.clearSelection() }
@@ -1390,6 +1473,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     private fun highlightCard(h: Highlight, anchor: RectF) {
         val text = wordsOf(h)
+        pickedWords = text
         showMarkCard(anchor, h) { color ->
             when {
                 color == PICK_COPY -> copy(text)
@@ -1475,19 +1559,24 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
      * (the AI app chosen in Settings), More (the phone's other actions for selected text), and for a saved highlight also Remove. [onPick] gets the colour index or one of the PICK_ codes.
      */
     private fun showMarkCard(anchor: RectF, existing: Highlight?, onPick: (Int) -> Unit) {
+        val words = pickedWords
         hideMarkCard()
+        pickedWords = words
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+            orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 24f)
             soften(c, 8f)
             setPaddingRelative(dp(8), dp(4), dp(8), dp(4))
-            isClickable = true
+            swallowTaps()
         }
-        // 44dp buttons, a little smaller when the cover screen can't fit them all on one line
+        // one line, or on a narrow screen (a foldable's cover screen) the colours over the actions
+        val slot = dp(48)
         val slots = Notes.COLORS.size + 4 + (if (existing != null) 1 else 0)
         val room = root.width - insetL - insetR - dp(16) - dp(16) - dp(9)
-        val slot = (if (room > 0) room / slots else dp(44)).coerceIn(dp(32), dp(44))
+        val oneLine = room <= 0 || room >= slots * slot
+        fun line() = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }.also { card.addView(it) }
+        val colours = line()
+        val actions = if (oneLine) colours else line()
         Notes.COLORS.forEachIndexed { i, col ->
             val chosen = existing?.color == i
             val dot = FrameLayout(this).apply {
@@ -1499,22 +1588,22 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
                     }
                 }
                 addView(swatch, FrameLayout.LayoutParams(dp(26), dp(26), Gravity.CENTER))
-                pressable(c, dpf(22f))
+                pressable(c, dpf(24f))
                 contentDescription = getString(Notes.COLOR_NAMES[i])
                 setOnClickListener { hideMarkCard(); onPick(i) }
             }
-            card.addView(dot, LinearLayout.LayoutParams(slot, slot))
+            colours.addView(dot, LinearLayout.LayoutParams(slot, slot))
         }
-        card.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(dp(1), dp(24)).apply {
+        if (oneLine) colours.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(dp(1), dp(24)).apply {
             marginStart = dp(4); marginEnd = dp(4)
         })
         fun action(kind: LineIcon.Kind, pick: Int, label: String) {
-            val b = circleButton(c, kind, sizeDp = 44, raised = false) { hideMarkCard(); onPick(pick) }.apply {
+            val b = circleButton(c, kind, raised = false) { hideMarkCard(); onPick(pick) }.apply {
                 background = null
                 contentDescription = label
                 tooltipText = label
             }
-            card.addView(b, LinearLayout.LayoutParams(slot, slot))
+            actions.addView(b, LinearLayout.LayoutParams(slot, slot))
         }
         fun action(kind: LineIcon.Kind, pick: Int, label: Int) = action(kind, pick, getString(label))
         fun askAction(app: AiApp) = action(LineIcon.Kind.SPARKLE, PICK_ASK, getString(R.string.ask_ai, app.label))
@@ -1529,6 +1618,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
     }
 
     private fun hideMarkCard() {
+        pickedWords = null
         val card = markCard ?: return
         markCard = null
         PickedText.remove(root, card)
@@ -1627,7 +1717,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         })
         col.addView(calmText(sub, 12.5f, c.text2).apply { setPaddingRelative(0, dp(4), 0, 0) })
         row.addView(col, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        row.addView(circleButton(c, LineIcon.Kind.TRASH, sizeDp = 44, raised = false) { onRemove() }.apply {
+        row.addView(circleButton(c, LineIcon.Kind.TRASH, raised = false) { onRemove() }.apply {
             background = null
             (getChildAt(0) as? android.widget.ImageView)?.setImageDrawable(LineIcon(LineIcon.Kind.TRASH, c.text2))
             contentDescription = getString(R.string.remove)
@@ -1641,6 +1731,12 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     private fun rebuildPanel() {
         val col = panelBody ?: return
+        val at = col.focusedPlace()
+        fillPanel(col)
+        col.focusPlace(at)
+    }
+
+    private fun fillPanel(col: LinearLayout) {
         col.removeAllViews()
 
         col.addView(View(this).apply { background = roundRect(c.line, dpf(2f)) }, LinearLayout.LayoutParams(dp(40), dp(4)).apply {
@@ -1653,6 +1749,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         var selectedSwatch: View? = null
         for (p in Themes.presets) swatches.addView(swatch(p).also { if (p.id == reading.theme) selectedSwatch = it })
         val swatchScroll = HorizontalScrollView(this).apply {
+            isFocusable = false // the colours in it are the stops
             isHorizontalScrollBarEnabled = false
             clipToPadding = false
             addView(swatches)
@@ -1861,7 +1958,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+            setPaddingRelative(dp(6), dp(4), dp(6), dp(7))
             pressable(c, dpf(16f))
             setOnClickListener {
                 reading.theme = p.id
@@ -1877,7 +1974,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             soften(c, 2f)
             if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
         }
-        box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(4), dp(4), dp(4), dp(8)) })
+        box.addView(circle, LinearLayout.LayoutParams(dp(52), dp(52)).apply { setMargins(dp(2), dp(2), dp(2), dp(8)) })
         box.addView(calmText(getString(p.labelRes), 13f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
         box.addView(calmText("#%06X".format(paper and 0xFFFFFF), 10.5f, c.text3).apply { setPaddingRelative(0, dp(3), 0, 0) })
         return box
@@ -1887,11 +1984,11 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(0, dp(12), 0, 0)
+            setPaddingRelative(0, dp(8), 0, 0)
         }
         row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
         val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
-        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value; contentDescription = label }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 valueText.text = getString(R.string.number, p)
@@ -1900,7 +1997,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) { rebuildPanelKeepingScroll() }
         })
-        row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
+        row.addView(sb, LinearLayout.LayoutParams(0, dp(48), 1f))
         row.addView(valueText, LinearLayout.LayoutParams(dp(34), WRAP_CONTENT))
         return row
     }
@@ -1916,7 +2013,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         val g = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = roundRect(c.bg, dpf(20f), c.line, dp(1))
-            setPaddingRelative(dp(16), dp(4), dp(12), dp(4))
+            setPaddingRelative(dp(4), dp(4), dp(4), dp(4))
         }
         col.addView(g, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return g
@@ -1924,14 +2021,14 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     private fun toggleRow(group: LinearLayout, label: String, sub: String?, value: Boolean, onChange: (Boolean) -> Unit): CalmToggle {
         if (group.childCount > 0) {
-            group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
+            group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply { marginStart = dp(12); marginEnd = dp(8) })
         }
         val toggle = CalmToggle(this, c).apply { setInitial(value); this.onChange = onChange }
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(0, dp(13), 0, dp(13))
-            setOnClickListener { toggle.performClick() }
+            setPaddingRelative(dp(12), dp(13), dp(8), dp(13))
+            switchRow(c, toggle, dpf(16f), android.widget.Switch::class.java, { toggle.checked }) { toggle.performClick() }
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         texts.addView(calmText(label, 15.5f, c.text))

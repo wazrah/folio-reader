@@ -11,7 +11,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.LocaleList
 import android.text.TextUtils
+import android.util.SparseArray
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -43,6 +45,9 @@ class SettingsActivity : Activity() {
     private lateinit var c: CalmColors
     private lateinit var settings: Settings
     private lateinit var root: FrameLayout
+    private lateinit var scroll: RoomyScrollView
+    private lateinit var columns: SectionColumns
+    /** The section being built. */
     private lateinit var content: LinearLayout
     private var bottomInset = 0
 
@@ -59,24 +64,41 @@ class SettingsActivity : Activity() {
         window.insetsController?.setSystemBarsAppearance(if (night) 0 else mask, mask)
     }
 
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_ESCAPE) { if (event.repeatCount == 0) finish(); return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    private fun block() = LinearLayout(this).apply {
+        orientation = LinearLayout.VERTICAL
+        clipChildren = false
+        clipToPadding = false
+    }
+
     private fun build() {
+        // built again after a choice: stay at the same place, with the focus on the same row
+        val place = if (::root.isInitialized) root.focusedPlace() else -1
+        val scrolled = if (::scroll.isInitialized) SparseArray<android.os.Parcelable>().also { scroll.saveHierarchyState(it) } else null
         root = FrameLayout(this).apply { setBackgroundColor(c.bg) }
-        val scroll = ScrollView(this).apply { id = R.id.settings_scroll; isVerticalScrollBarEnabled = false; clipToPadding = false }
-        content = LinearLayout(this).apply {
+        scroll = RoomyScrollView(this).apply { id = R.id.settings_scroll; isVerticalScrollBarEnabled = false; clipToPadding = false }
+        // on a very wide screen the page stays in the middle, and doesn't run from edge to edge
+        val page = CappedCard(this, dp(1200)).apply {
             orientation = LinearLayout.VERTICAL
             clipChildren = false
             clipToPadding = false
         }
-        scroll.addView(content, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        scroll.addView(page, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.CENTER_HORIZONTAL))
         root.addView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
         // header: back button, then the big light title like the library
-        content.addView(circleButton(c, LineIcon.Kind.BACK) { finish() }.apply {
+        page.addView(circleButton(c, LineIcon.Kind.BACK) { finish() }.apply {
             contentDescription = getString(R.string.back_to_library)
         })
-        content.addView(calmText(getString(R.string.settings), 38f, c.text, CalmType.light).apply {
+        page.addView(calmText(getString(R.string.settings), 38f, c.text, CalmType.light).apply {
             setPaddingRelative(0, dp(18), 0, 0)
         })
+        columns = SectionColumns(this)
+        page.addView(columns, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         // 01. Appearance
         section(getString(R.string.s_appearance))
@@ -128,6 +150,7 @@ class SettingsActivity : Activity() {
         // 05. Reading defaults: every book follows these until something is changed in Aa while
         // reading it; that change stays with that book only.
         section(getString(R.string.s_reading_layout))
+        columns.second = content // the longest one
         subhead(getString(R.string.def_page_colour), first = true)
         val paper = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         content.addView(paper, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -210,7 +233,7 @@ class SettingsActivity : Activity() {
         about.addView(LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(0, dp(14), 0, dp(14))
+            setPaddingRelative(dp(12), dp(14), dp(12), dp(14))
             addView(iconBadge(c, LineIcon.Kind.BOOK, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
@@ -229,10 +252,14 @@ class SettingsActivity : Activity() {
         setContentView(root)
         root.setOnApplyWindowInsetsListener { _, insets ->
             val b = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
-            content.setPadding(b.left + dp(20), b.top + dp(16), b.right + dp(20), b.bottom + dp(40))
+            page.setPadding(b.left + dp(20), b.top + dp(16), b.right + dp(20), b.bottom + dp(40))
             bottomInset = b.bottom
+            scroll.above = b.top + dp(8)
+            scroll.below = b.bottom + dp(12)
             insets
         }
+        scrolled?.let { scroll.restoreHierarchyState(it) }
+        root.focusPlace(place)
     }
 
     // =====================================================================
@@ -326,6 +353,8 @@ class SettingsActivity : Activity() {
     // =====================================================================
 
     private fun section(title: String) {
+        content = block()
+        columns.addView(content)
         content.addView(sectionLabel(c, title), LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply {
             topMargin = dp(30); bottomMargin = dp(14)
         })
@@ -349,6 +378,12 @@ class SettingsActivity : Activity() {
 
     /** The default page colour: the swatches, and Warmth and Dim under them for Custom. */
     private fun buildPaper(box: LinearLayout) {
+        val place = box.focusedPlace()
+        fillPaper(box)
+        box.focusPlace(place)
+    }
+
+    private fun fillPaper(box: LinearLayout) {
         box.removeAllViews()
         val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         var chosen: View? = null
@@ -358,7 +393,7 @@ class SettingsActivity : Activity() {
             val item = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER_HORIZONTAL
-                setPaddingRelative(dp(4), dp(2), dp(4), dp(2))
+                setPaddingRelative(dp(6), dp(4), dp(6), dp(7))
                 pressable(c, dpf(16f))
                 setOnClickListener {
                     if (settings.theme == p.id) return@setOnClickListener
@@ -375,12 +410,12 @@ class SettingsActivity : Activity() {
                     setStroke(if (sel) dp(3) else dp(1), if (sel) c.accent else c.line)
                 }
                 if (sel) addView(icon(LineIcon.Kind.CHECK, if (p.dark) 0xFFD2D6CF.toInt() else c.accent, 18), FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), dp(4), dp(4), dp(6)) })
+            }, LinearLayout.LayoutParams(dp(44), dp(44)).apply { setMargins(dp(4), dp(2), dp(4), dp(6)) })
             item.addView(calmText(getString(p.labelRes), 12.5f, if (sel) c.text else c.text2, if (sel) CalmType.semibold else CalmType.regular))
             row.addView(item)
             if (sel) chosen = item
         }
-        val sv = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(row) }
+        val sv = HorizontalScrollView(this).apply { isFocusable = false; isHorizontalScrollBarEnabled = false; clipToPadding = false; addView(row) }
         box.addView(sv, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         chosen?.let { ch -> sv.post { if (sv.scrollX == 0) sv.scrollTo((ch.left - dp(24)).coerceAtLeast(0), 0) } }
         if (settings.theme == "custom") {
@@ -393,11 +428,11 @@ class SettingsActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(dp(4), dp(10), 0, 0)
+            setPaddingRelative(dp(4), dp(6), 0, 0)
         }
         row.addView(calmText(label, 14.5f, c.text, CalmType.medium), LinearLayout.LayoutParams(dp(72), WRAP_CONTENT))
         val valueText = calmText(getString(R.string.number, value), 13f, c.text2, CalmType.medium)
-        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value }
+        val sb = SeekBar(this).apply { calm(c); max = maxValue; progress = value; contentDescription = label }
         sb.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
                 valueText.text = getString(R.string.number, p)
@@ -406,7 +441,7 @@ class SettingsActivity : Activity() {
             override fun onStartTrackingTouch(s: SeekBar) {}
             override fun onStopTrackingTouch(s: SeekBar) { onDone() }
         })
-        row.addView(sb, LinearLayout.LayoutParams(0, dp(40), 1f))
+        row.addView(sb, LinearLayout.LayoutParams(0, dp(48), 1f))
         row.addView(valueText, LinearLayout.LayoutParams(dp(34), WRAP_CONTENT))
         return row
     }
@@ -419,7 +454,7 @@ class SettingsActivity : Activity() {
             gravity = Gravity.CENTER_VERTICAL
             background = cardBackground(c, 22f)
             soften(c, 2f)
-            setPaddingRelative(dp(8), dp(8), dp(8), dp(8))
+            setPaddingRelative(dp(6), dp(6), dp(6), dp(6))
         }
         val value = calmText(getString(R.string.percent, settings.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
         fun change(d: Int) {
@@ -429,13 +464,13 @@ class SettingsActivity : Activity() {
             settings.epubZoom = n
             value.text = getString(R.string.percent, n)
         }
-        row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(-1) }.apply {
+        row.addView(circleButton(c, null, "A", raised = false) { change(-1) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             (getChildAt(0) as? TextView)?.textSize = 13f
             contentDescription = getString(R.string.smaller_text)
         })
         row.addView(value, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        row.addView(circleButton(c, null, "A", sizeDp = 44, raised = false) { change(1) }.apply {
+        row.addView(circleButton(c, null, "A", raised = false) { change(1) }.apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
             (getChildAt(0) as? TextView)?.textSize = 21f
             contentDescription = getString(R.string.bigger_text)
@@ -450,14 +485,14 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             background = cardBackground(c, 22f)
             soften(c, 2f)
-            setPaddingRelative(dp(16), dp(2), dp(16), dp(2))
+            setPaddingRelative(dp(4), dp(4), dp(4), dp(4))
         }
         content.addView(g, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         return g
     }
 
     private fun divider(group: LinearLayout) {
-        if (group.childCount > 0) group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
+        if (group.childCount > 0) group.addView(View(this).apply { setBackgroundColor(c.line) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)).apply { marginStart = dp(12); marginEnd = dp(12) })
     }
 
     private fun langRow(group: LinearLayout, label: String, sub: String?, selected: Boolean, onClick: () -> Unit) {
@@ -466,8 +501,8 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
-            setPaddingRelative(0, dp(10), 0, dp(10))
-            pressable(c, dpf(14f))
+            setPaddingRelative(dp(12), dp(10), dp(12), dp(10))
+            pressable(c, dpf(18f))
             setOnClickListener { if (!selected) onClick() }
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -490,8 +525,8 @@ class SettingsActivity : Activity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = dp(56)
-            setPaddingRelative(0, dp(12), 0, dp(12))
-            setOnClickListener { toggle.performClick() }
+            setPaddingRelative(dp(12), dp(12), dp(8), dp(12))
+            switchRow(c, toggle, dpf(18f), android.widget.Switch::class.java, { toggle.checked }) { toggle.performClick() }
         }
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(0, 0, dp(12), 0) }
         texts.addView(calmText(label, 16f, c.text))
@@ -506,9 +541,9 @@ class SettingsActivity : Activity() {
         val row = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPaddingRelative(0, dp(14), 0, dp(14))
+            setPaddingRelative(dp(12), dp(14), dp(12), dp(14))
             alpha = if (enabled) 1f else 0.55f
-            if (enabled) { pressable(c, dpf(14f)); setOnClickListener { onClick() } }
+            if (enabled) { pressable(c, dpf(18f)); setOnClickListener { onClick() } }
         }
         row.addView(iconBadge(c, kind, 44), LinearLayout.LayoutParams(dp(44), dp(44)))
         val texts = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPaddingRelative(dp(16), 0, dp(8), 0) }

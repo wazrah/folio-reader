@@ -8,12 +8,21 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
 
+/** One text size up (1) or down (-1), or back to the usual one (0); false when it stays as it is. */
+fun BookSettings.stepTextSize(d: Int): Boolean {
+    val zooms = EpubReaderActivity.ZOOMS
+    val i = zooms.indexOfFirst { it >= epubZoom }.let { if (it < 0) zooms.size - 1 else it }
+    val n = if (d == 0) 100 else zooms[(i + d).coerceIn(0, zooms.size - 1)]
+    if (n == epubZoom) return false
+    epubZoom = n
+    return true
+}
+
 /**
  * The text part of the "Aa" sheet: size, font, line spacing and margins, for EPUBs and for a PDF
  * in Text view. [changed] runs after each change.
  */
 fun Activity.textControls(col: LinearLayout, c: CalmColors, reading: BookSettings, publisherFont: Boolean = true, changed: () -> Unit) {
-    val zooms = EpubReaderActivity.ZOOMS
     val row = LinearLayout(this).apply {
         orientation = LinearLayout.HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
@@ -22,14 +31,11 @@ fun Activity.textControls(col: LinearLayout, c: CalmColors, reading: BookSetting
     }
     val value = calmText(getString(R.string.percent, reading.epubZoom), 15f, c.text, CalmType.medium).apply { gravity = Gravity.CENTER }
     fun change(d: Int) {
-        val i = zooms.indexOfFirst { it >= reading.epubZoom }.let { if (it < 0) zooms.size - 1 else it }
-        val n = zooms[(i + d).coerceIn(0, zooms.size - 1)]
-        if (n == reading.epubZoom) return
-        reading.epubZoom = n
-        value.text = getString(R.string.percent, n)
+        if (!reading.stepTextSize(d)) return
+        value.text = getString(R.string.percent, reading.epubZoom)
         changed()
     }
-    fun button(size: Float, label: Int, d: Int) = circleButton(c, null, "A", sizeDp = 44, raised = false) { change(d) }.apply {
+    fun button(size: Float, label: Int, d: Int) = circleButton(c, null, "A", raised = false) { change(d) }.apply {
         background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(c.mist) }
         (getChildAt(0) as? TextView)?.textSize = size
         contentDescription = getString(label)
