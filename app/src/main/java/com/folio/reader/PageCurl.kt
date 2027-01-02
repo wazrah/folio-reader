@@ -1,28 +1,5 @@
 package com.folio.reader
 
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Path
-import kotlin.math.hypot
-
-/**
- * Draws [shade], whose gradient begins at the crease through ([x], [y]) and has faded out [w]
- * further on in the direction ([nx], [ny]), only as far as it can be seen. The rest of the page would
- * be painted with nothing, in every frame of a turn.
- */
-fun Canvas.drawCreaseShade(x: Float, y: Float, nx: Float, ny: Float, w: Float, shade: Paint, path: Path) {
-    val far = 2f * hypot(width.toFloat(), height.toFloat())
-    val ux = -ny * far
-    val uy = nx * far
-    path.reset()
-    path.moveTo(x + ux - nx * far, y + uy - ny * far)
-    path.lineTo(x - ux - nx * far, y - uy - ny * far)
-    path.lineTo(x - ux + nx * w, y - uy + ny * w)
-    path.lineTo(x + ux + nx * w, y + uy + ny * w)
-    path.close()
-    drawPath(path, shade)
-}
-
 /**
  * Geometry of a sheet being peeled back from one corner.
  *

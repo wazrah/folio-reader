@@ -1868,11 +1868,15 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
 
     /** Under the page turn: why pages slide although Curl is chosen. */
     private var turnNote: View? = null
+    /** How Curl works, which means nothing while pages slide. Only under the page turn of Page view. */
+    private var curlNote: View? = null
 
     private fun turnNote() = note(getString(R.string.save_battery_turn)).also { turnNote = it; showTurnNote() }
 
     private fun showTurnNote() {
-        turnNote?.visibility = if (saver.turn(reading.turnStyle) != reading.turnStyle) View.VISIBLE else View.GONE
+        val slides = saver.turn(reading.turnStyle) != reading.turnStyle
+        turnNote?.visibility = if (slides) View.VISIBLE else View.GONE
+        curlNote?.visibility = if (slides) View.GONE else View.VISIBLE
     }
 
     /** Battery Saver went on or off, or "Save battery" did. */
@@ -1905,7 +1909,7 @@ class ReaderActivity : Activity(), ReaderView.Listener, PdfTextPane.Host {
         section(sideBySide, getString(R.string.s_page_turn))
         sideBySide.addView(turnChoice())
         sideBySide.addView(turnNote())
-        sideBySide.addView(note(getString(R.string.curl_note)))
+        sideBySide.addView(note(getString(R.string.curl_note)).also { curlNote = it; showTurnNote() })
 
         // 05. This book
         section(col, getString(R.string.s_this_book))

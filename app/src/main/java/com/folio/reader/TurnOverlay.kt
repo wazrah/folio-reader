@@ -278,7 +278,7 @@ class TurnOverlay(context: Context) : View(context) {
         drawSpine(c, 0f, height.toFloat())
         val wb = min(dp(42f), lift * 0.3f).coerceAtLeast(1f)
         shade.shader = LinearGradient(dx, dy, dx + nx * wb, dy + ny * wb, Themes.withAlpha(Color.BLACK, ((if (dark) 150 else 95) * strength).roundToInt()), 0, Shader.TileMode.CLAMP)
-        c.drawCreaseShade(dx, dy, nx, ny, wb, shade, pathStrip)
+        c.drawPaint(shade)
         c.restore()
 
         // fold reflection across the crease
@@ -314,7 +314,7 @@ class TurnOverlay(context: Context) : View(context) {
         c.restore()
         val wf = min(dp(34f), lift * 0.25f).coerceAtLeast(1f)
         shade.shader = LinearGradient(dx, dy, dx - nx * wf, dy - ny * wf, Themes.withAlpha(Color.BLACK, ((if (dark) 110 else 60) * strength).roundToInt()), 0, Shader.TileMode.CLAMP)
-        c.drawCreaseShade(dx, dy, -nx, -ny, wf, shade, pathStrip)
+        c.drawPaint(shade)
         c.restore()
     }
 

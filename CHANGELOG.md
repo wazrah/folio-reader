@@ -28,7 +28,6 @@ For keyboards, mice and large screens, after Google's list for foldable phones a
 - On an unfolded phone or a tablet, Settings shows its sections in two columns, and the reader's menu, the search box and
   the library's tabs no longer stretch from edge to edge. A book's menu opens beside the book.
 - A search through a book waits while Folio is in the background or the screen is off.
-- Curling a page takes less drawing. It looks the same.
 - Every button is at least 48 dp high and wide. On a narrow cover screen the card of a picked word has two lines, so that
   its buttons keep their size.
 
