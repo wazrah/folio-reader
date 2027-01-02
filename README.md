@@ -123,6 +123,8 @@ phone.
   turning the page keeps the zoom and the column you're reading, and starts at the top of the next page.
 - **Keep screen on** while you read. A book left open lets the screen sleep after 10 minutes
   without a touch.
+- **Save battery**: while the phone's Battery Saver is on, the screen can sleep after 3 minutes, pages
+  slide instead of curling, and Text shows "about" page numbers instead of working through the whole book.
 - Tapping Folio's icon brings back the book you were reading.
 - **Right-to-left page order** for Arabic books, switched on by itself when a book's text or
   language is Arabic, and an option to show the cover on its own.

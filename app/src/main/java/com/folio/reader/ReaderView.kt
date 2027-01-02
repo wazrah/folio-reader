@@ -1160,7 +1160,7 @@ class ReaderView(context: Context) : View(context) {
             dx, dy, dx + nx * wb, dy + ny * wb,
             Themes.withAlpha(Color.BLACK, (shadowA * strength).roundToInt()), 0, Shader.TileMode.CLAMP
         )
-        c.drawPaint(shadePaint)
+        c.drawCreaseShade(dx, dy, nx, ny, wb, shadePaint, pathStrip)
         c.restore()
 
         // reflection across the crease: where each point of the sheet lands when folded over
@@ -1213,7 +1213,7 @@ class ReaderView(context: Context) : View(context) {
             dx, dy, dx - nx * wf, dy - ny * wf,
             Themes.withAlpha(Color.BLACK, ((if (dark) 110 else 60) * strength).roundToInt()), 0, Shader.TileMode.CLAMP
         )
-        c.drawPaint(shadePaint)
+        c.drawCreaseShade(dx, dy, -nx, -ny, wf, shadePaint, pathStrip)
         c.restore()
     }
 
